@@ -28,6 +28,10 @@ SwiftUI、Windows 走 WinUI 3，拒绝跨平台套壳。演进全在本仓 git �
 - 执行席（子代理/协作者）完成开发后**只推 Gitee** 开发分支
 - 协调席从 Gitee 拉分支评审，合流后 `git push` 一条命令双发（GitHub+Gitee）
 - 远程配置：`origin`（fetch=GitHub，push=GitHub+Gitee 双发）、`gitee`（fetch=Gitee，拉执行席分支用）
+- **Windows 环境取码路径**：Windows 电脑（小T）无 GitHub 访问，经 SSH 访问
+  Gitee（`git@gitee.com:folowind/airlane.git`，SSH 已通）；Windows 侧为纯
+  验证席位（构建/运行/互传回执），**不改代码不推分支**——代码修复一律
+  回流协调席侧执行，修复后推 Gitee 供 Windows `git pull` 重验
 
 ## 代码产出最终形态纪律（代码 / 注释 / commit message 全域生效）
 

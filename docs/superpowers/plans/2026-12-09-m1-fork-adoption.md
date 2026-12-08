@@ -213,27 +213,32 @@ git add -A && git commit -m "feat(windows): AirLane 品牌化（包身份+扩展
 ### Task 6: Windows 构建回执派工包 + 收尾
 
 **Files:**
-- Modify: `AGENTS.md`（验证命令节：macos 域 `cd macos && swift build && swift test`；windows 域 `cd windows && dotnet build AirLane.slnx`（回执环境 .NET 11 RC））
+- Modify: `AGENTS.md`（验证命令节：macos 域 `cd macos && swift build && swift test`；windows 域 `cd windows && dotnet build AirLane.slnx`（回执环境 .NET 11 RC）；Windows 取码路径节）
 - Modify: `README.md`（技术栈描述更新为 fork 实况）
 
 **Interfaces:**
-- Consumes: Task 5 的 windows 域源码
+- Consumes: Task 5 的 windows 域源码（已推 Gitee `feature/m1-fork-adoption`）
 - Produces: 交 BOSS 的 Windows 派工提示词与回执提示词（下方代码块）
+
+**Windows 取码机制（Windows 无 GitHub 访问）：**
+- 基础代码备料全部在协调席侧完成（Task 1 Windows 侧落库 + Task 5 品牌化），推 `feature/m1-fork-adoption` 至 Gitee
+- Windows 电脑（小T）经 SSH 访问 Gitee：clone → checkout → 构建/运行/互传 → 回执，**不改代码不推分支**；构建问题回执后由协调席侧执行席修复再推 Gitee，Windows `git pull` 重验
 
 - [ ] **Step 1: AGENTS.md / README.md 更新并 commit**（`docs: 验证命令与 README 对齐 fork 实况`）
 
 - [ ] **Step 2: 派工提示词（交付 BOSS，代码块）**
 
 ```text
-任务目标：Windows 环境编译运行 AirLane Windows 端（fork 自 Tonarink，源码已在 feature/m1-fork-adoption 分支 windows/ 目录）
-分支名：feature/m1-fork-adoption（从 git@gitee.com:folowind/airlane.git 拉取）
-环境要求：Windows 10 2004+ / .NET 11 RC SDK（11.0.100-rc.3，global.json 已锁定，dotnet 会自动提示安装）
+任务目标：Windows 环境编译运行 AirLane Windows 端并互传验收（纯验证席位，不改代码不推分支；基础代码已在 Gitee 仓 feature/m1-fork-adoption 分支 windows/ 目录备齐）
+取码方式（只走 Gitee，SSH 已通）：
+  git clone git@gitee.com:folowind/airlane.git
+  cd airlane && git checkout feature/m1-fork-adoption
+环境要求：Windows 10 2004+ / .NET 11 RC SDK（11.0.100-rc.3，global.json 已锁定，dotnet 自动提示安装）
 验收命令：
-  git fetch gitee && git checkout feature/m1-fork-adoption
-  cd windows && dotnet build AirLane.slnx           # 预期：零 error，记录 warning 数
+  cd windows && dotnet build AirLane.slnx            # 预期：零 error，记录 warning 数
   运行 src/Tonarink.App 产物（或 dotnet run --project src/Tonarink.App）  # 预期：托盘图标 + 主窗口，显示名 AirLane
   与手机 LocalSend 互传：手机→电脑 收一文件；电脑→手机 发一文件
-回执要求（按回执提示词格式）：构建输出摘要 + 运行截图 + 互传详情（方向/文件大小/结果）
+失败处理：构建/运行问题如实记入回执，由协调席侧修复后推 Gitee，你 git pull 后重新验证（不自行改码）
 回执提示词（完成后填写交回协调席）：
   分支名：feature/m1-fork-adoption（本机验证，无代码改动）
   完成态：<全部通过 / 哪项失败+现象>
