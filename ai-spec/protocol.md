@@ -1,0 +1,81 @@
+# LocalSend v2.2 协议核实要点
+
+实现任何协议面前必读。规范源：https://github.com/localsend/protocol（v2.2）。
+本文件是核实后的实施要点，与规范冲突时以规范为准并回写本文件。
+
+## 网络常量
+
+| 项 | 值 |
+|---|---|
+| 发现（UDP 组播） | `224.0.0.167:53317`（组播组 224.0.0.0/24） |
+| 传输（TCP HTTP） | `53317`（TCP/UDP 同端口，均可配置） |
+| 备用发现（Legacy） | 向所有本地 IP 逐个 `POST /register` |
+| 传输加密 | HTTPS 自签证书（每设备即时生成） |
+
+注意：发现走 UDP 组播，**不是 mDNS/DNS-SD**，无服务名与 TXT 记录。
+
+## 设备信息对象（register/announce 通用）
+
+```
+alias（设备别名）、version（协议版本 "2.0"）、deviceModel（可空）、
+deviceType（可空）、fingerprint、port、protocol、download（可选，默认 false）、
+announce（仅组播 announce 携带，true 才触发对端回应）
+```
+
+- fingerprint = HTTPS 证书的 **SHA-256 哈希**；HTTP 模式下为随机字符串
+  （避免自我发现）
+- deviceType 枚举含 mobile/desktop/headless/web/server
+
+## API 端点（`/api/localsend/v2/`）
+
+| 端点 | 方法 | 作用 |
+|---|---|---|
+| `/register` | POST | 发现注册（双向） |
+| `/prepare-upload` | POST | 上传前元数据协商（可带 `?pin=`） |
+| `/upload?sessionId=&fileId=&token=` | POST | 发送二进制文件体，可并行 |
+| `/cancel?sessionId=` | POST | 取消会话 |
+| `/prepare-download` | POST | 反向传输：请求文件元数据（可带 `?sessionId=`、`?pin=`） |
+| `/download?sessionId=&fileId=` | GET | 反向传输：获取二进制数据（浏览器下载场景） |
+| `/info` | GET | 调试（旧发现路由，已被 register 取代） |
+
+文件传输为纯二进制 body，无 multipart。
+
+## prepare-upload 结构
+
+- 请求：`info`（设备信息）+ `files` 映射：`id`、`fileName`、`size`、`fileType`、
+  `sha256`（可空）、`preview`（可空）、`metadata`（可空，含 modified/accessed）
+- 响应：`sessionId` + 文件 ID→token 映射
+- 接收方可全收/部分收/拒绝（只回接受的文件 token）
+
+## PIN 验证
+
+- 通过查询参数 `?pin=123456` 传入；错误/缺失返回 **401**
+- 接收方开启 PIN 后，发送方 prepare-upload 必须带 pin
+
+## 错误码
+
+204（成功无内容）/ 400 / 401（PIN 错误）/ 403 / 409 / 422（sha256 校验失败）/
+429 / 500
+
+## 会话时序
+
+**Upload 流**：
+1. 启动时发组播 announce（announce=true 才触发响应）
+2. 对端回 POST /register（或组播回退）
+3. 发送方 POST /prepare-upload（元数据）
+4. 接收方返回 sessionId + 每文件 token
+5. 并行 POST /upload 传各文件（sha256 校验失败返回 422）
+6. POST /cancel 可中止
+
+**Download 流**（接收方无 LocalSend 时）：
+发送方开 HTTP 服务器 → 浏览器访问 `http://<ip>:<port>` → POST
+/prepare-download 获取列表（可带 sessionId 刷新恢复）→ GET /download 并行取文件。
+
+**关键约束**：Download API（浏览器下载）必须走**未加密 HTTP**——浏览器拒绝
+自签证书。
+
+## 兼容性
+
+- 现有 LocalSend 客户端（含移动端）均在 v2.2；v3 仍在草案阶段，AirLane
+  首版对齐 v2.2
+- 兼容验证方式：手机 LocalSend ↔ AirLane 双向发/收实测
