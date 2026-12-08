@@ -1103,7 +1103,8 @@ struct AirLaneSettingsView: View {
                 )
 
             SettingsInlineCommandRow(
-                title: "Open AirLane Repository",
+                // 上游 AirSend 的 Android 伴生仓（vendored fork 指向来源，非 AirLane 自有仓）
+                title: "Open AirSend Repository",
                 symbolName: "arrow.up.right.square",
                 action: { store.actions.openAndroidRepository() }
             )

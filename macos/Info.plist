@@ -21,7 +21,7 @@
     <key>CFBundleExecutable</key>
     <string>AirLane</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>LocalSend needs to access your local network to discover and transfer files to other devices.</string>
+    <string>AirLane needs to access your local network to discover and transfer files to other devices.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

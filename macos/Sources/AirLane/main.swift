@@ -207,7 +207,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     private let selectedTargetRecoveryInterval: TimeInterval = 30.0
     private let maximumPreferredDiscoveryHosts = 12
     private let knownHostRetentionInterval: TimeInterval = 900.0
-    private let androidAirLaneRepository = "https://github.com/Avi7ii/AirLane"
+    // 上游 AirSend 的 Android 伴生仓（vendored fork 指向来源，非 AirLane 自有仓）
+    private let androidCompanionRepository = "https://github.com/Avi7ii/AirSend"
     
     private struct DeviceGroupViewModel {
         let key: String
@@ -402,10 +403,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     private func isAndroidModuleDevice(_ device: Device) -> Bool {
         let alias = device.alias.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let type = (device.deviceType ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if alias.contains("airlane") && (alias.contains("module") || alias.contains("android mod")) {
+        // 双匹配：对端伴生模块存在 airlane/airsend 新旧两态别名，均需识别
+        let isCompanionModuleAlias = alias.contains("airlane") || alias.contains("airsend")
+        if isCompanionModuleAlias && (alias.contains("module") || alias.contains("android mod")) {
             return true
         }
-        return alias.contains("airlane") && type == "headless"
+        return isCompanionModuleAlias && type == "headless"
     }
     
     private func normalizedAndroidModuleModelName(_ rawModel: String?) -> String {
@@ -444,7 +447,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     
     private func displaySubtitle(for group: DeviceGroupViewModel) -> String {
         if isAndroidModuleDevice(group.primary) {
-            return "airlane module"
+            // 副标题中性：双匹配下对端别名可能是 airlane 或 airsend 前缀
+            return "companion module"
         }
         return group.primary.deviceModel ?? ""
     }
@@ -1155,7 +1159,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
 
     private func updateStatusItemIcon(showDot: Bool) {
         guard let button = statusItem.button else { return }
-        let baseImage = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "LocalSend")
+        let baseImage = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "AirLane")
         
         if !showDot {
             button.image = baseImage
@@ -2237,7 +2241,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         
         if let button = statusItem.button {
             // Use a system symbol for the icon
-            button.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "LocalSend")
+            button.image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "AirLane")
             button.imagePosition = .imageOnly
 
             let dropView = DropTargetView(frame: button.bounds)
@@ -4157,7 +4161,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     }
 
     private func openAndroidRepository() {
-        guard let url = URL(string: androidAirLaneRepository) else { return }
+        guard let url = URL(string: androidCompanionRepository) else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -4174,7 +4178,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
 
         此设置需要 Root 级集成（Magisk + LSPosed），适用于有 Android 修改经验的用户。
 
-        仓库：\(androidAirLaneRepository)
+        仓库：\(androidCompanionRepository)
         """ : """
         \(description)
 
@@ -4182,7 +4186,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
 
         This setup requires root-level integration (Magisk + LSPosed) and is intended for users with Android modding experience.
 
-        Repository: \(androidAirLaneRepository)
+        Repository: \(androidCompanionRepository)
         """
         alert.addButton(withTitle: AirLaneLocalization.localized("Open Repository"))
         alert.addButton(withTitle: AirLaneLocalization.localized("Continue"))
@@ -4438,7 +4442,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     private func enableWakelock(reasonID: String = "legacy-transfer") {
         activePowerAssertionReasons.insert(reasonID)
         guard wakelockAssertionID == 0 else { return }
-        let reason = "LocalSend is transferring files" as CFString
+        let reason = "AirLane is transferring files" as CFString
         let result = IOPMAssertionCreateWithName(kIOPMAssertionTypeNoIdleSleep as CFString,
                                                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                                 reason,

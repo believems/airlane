@@ -244,7 +244,7 @@ enum AirLaneLocalization {
         "Reset Identity": "重置身份",
         "Clear Devices": "清除设备",
         "Version": "版本",
-        "Open AirLane Repository": "打开 AirLane 仓库",
+        "Open AirSend Repository": "打开 AirSend 仓库",
         "Visible": "可见",
         "Remembered": "已记住",
         "Transport": "传输协议",
