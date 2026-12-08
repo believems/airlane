@@ -1,0 +1,35 @@
+Tonarink and LocalSendDotNet
+Copyright 2026 kusutori and contributors.
+
+Tonarink is an independent, unofficial application built on LocalSendDotNet.Core,
+an independent implementation of the LocalSend protocol.
+
+LocalSend is a separate project created by Tien Do Nam and contributors and is
+licensed under the Apache License, Version 2.0.
+
+Tonarink and LocalSendDotNet are not affiliated with or endorsed by the official
+LocalSend project. References to LocalSend are used for protocol compatibility
+and identification purposes.
+
+We thank Tien Do Nam and all LocalSend contributors for creating LocalSend and
+making its protocol and source code available to the community.
+
+Material Icons
+Copyright Google LLC
+
+Tonarink includes the Material Icons font from the Google Material Design Icons
+project. Material Icons is licensed under the Apache License, Version 2.0.
+
+Microsoft PowerToys
+Copyright Microsoft Corporation and PowerToys contributors.
+
+Tonarink can optionally invoke the Peek utility provided by Microsoft PowerToys
+for file previews. PowerToys is a separate application, is not bundled with
+Tonarink, and is licensed under the MIT License.
+
+QuickLook
+Copyright 2017-2026 QL-Win contributors.
+
+Tonarink can optionally communicate with QuickLook for file previews. QuickLook
+is a separate application, is not bundled with Tonarink, and is licensed under
+the GNU General Public License, Version 3.

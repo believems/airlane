@@ -1,0 +1,7 @@
+<Project Sdk="MSTest.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/LocalSendDotNet.Core/LocalSendDotNet.Core.csproj" />
+    <None Include="PublicApiBaseline.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../tools/LocalSendDotNet.ApiSurface/ApiSurface.cs" Link="ApiSurface.cs" />
+  </ItemGroup>
+</Project>
