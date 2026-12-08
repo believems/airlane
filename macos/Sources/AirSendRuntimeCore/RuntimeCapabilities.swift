@@ -39,6 +39,5 @@ public enum AirSendRuntimeCapabilities {
         "system_share",
         "drop_zone",
         "campus_fallback",
-        "sparkle_updates",
     ]
 }
