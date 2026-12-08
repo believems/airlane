@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+.xcuserdata/
+DerivedData/
+build/
+*.xcworkspace/xcuserdata/
+Swiftpm/
+
+# Windows / .NET
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# 通用
+*.log
+.idea/
+.env
