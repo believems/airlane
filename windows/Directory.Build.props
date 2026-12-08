@@ -2,10 +2,10 @@
   <PropertyGroup>
     <!-- Shared branding metadata. Keep runtime consumers on the generated
          assembly attributes instead of repeating names and URLs in code. -->
-    <Product Condition="'$(Product)' == ''">Tonarink</Product>
-    <Company Condition="'$(Company)' == ''">kusutori</Company>
+    <Product Condition="'$(Product)' == ''">AirLane</Product>
+    <Company Condition="'$(Company)' == ''">AirLane</Company>
     <Authors Condition="'$(Authors)' == ''">$(Company)</Authors>
-    <RepositoryUrl Condition="'$(RepositoryUrl)' == ''">https://github.com/kusutori/Tonarink</RepositoryUrl>
+    <RepositoryUrl Condition="'$(RepositoryUrl)' == ''">https://github.com/believems/airlane</RepositoryUrl>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

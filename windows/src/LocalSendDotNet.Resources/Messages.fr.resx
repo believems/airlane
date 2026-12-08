@@ -110,7 +110,7 @@
   <data name="InvalidJson" xml:space="preserve"><value>Demande JSON invalide</value></data>
   <data name="WebPinPrompt" xml:space="preserve"><value>Saisir le PIN</value></data>
   <data name="WebPick" xml:space="preserve"><value>Choisir les fichiers à envoyer</value></data>
-  <data name="WebWaiting" xml:space="preserve"><value>En attente de Tonarink…</value></data>
+  <data name="WebWaiting" xml:space="preserve"><value>En attente de AirLane…</value></data>
   <data name="WebIncorrectPin" xml:space="preserve"><value>PIN incorrect</value></data>
   <data name="WebDeclined" xml:space="preserve"><value>Le destinataire a refusé</value></data>
   <data name="WebTimedOut" xml:space="preserve"><value>Le délai de la demande est dépassé</value></data>

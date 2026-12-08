@@ -87,7 +87,7 @@ internal static class WebShareHtml
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Tonarink</title>
+        <title>AirLane</title>
         <style>
         :root { color-scheme: light dark; }
         * { box-sizing: border-box; }
@@ -104,7 +104,7 @@ internal static class WebShareHtml
         </head>
         <body>
         <main>
-          <h1>Tonarink</h1>
+          <h1>AirLane</h1>
           <button id="pick" type="button"><span class="icon">↑</span><span id="pickText"></span></button>
           <input id="files" type="file" multiple>
           <p id="status" class="status"></p>

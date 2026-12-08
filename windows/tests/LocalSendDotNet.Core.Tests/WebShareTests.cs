@@ -85,7 +85,7 @@ public sealed class WebShareTests
             var page = await client.GetAsync($"http://127.0.0.1:{port}/");
             Assert.AreEqual(HttpStatusCode.OK, page.StatusCode);
             var html = await page.Content.ReadAsStringAsync();
-            Assert.Contains("Tonarink", html, StringComparison.Ordinal);
+            Assert.Contains("AirLane", html, StringComparison.Ordinal);
             Assert.Contains("prepare-download", html, StringComparison.Ordinal);
         }
         finally { Directory.Delete(root, recursive: true); }
@@ -235,7 +235,7 @@ public sealed class WebShareTests
 
     private static LocalSendNode CreateNode(string root, int port) => new(new LocalSendOptions
     {
-        Alias = "Tonarink",
+        Alias = "AirLane",
         DataDirectory = Path.Combine(root, "data"),
         DownloadDirectory = Path.Combine(root, "downloads"),
         Port = port,

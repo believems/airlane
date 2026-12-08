@@ -110,7 +110,7 @@
   <data name="InvalidJson" xml:space="preserve"><value>JSON 请求无效</value></data>
   <data name="WebPinPrompt" xml:space="preserve"><value>请输入 PIN</value></data>
   <data name="WebPick" xml:space="preserve"><value>选择并上传文件</value></data>
-  <data name="WebWaiting" xml:space="preserve"><value>等待 Tonarink 接收…</value></data>
+  <data name="WebWaiting" xml:space="preserve"><value>等待 AirLane 接收…</value></data>
   <data name="WebIncorrectPin" xml:space="preserve"><value>PIN 不正确</value></data>
   <data name="WebDeclined" xml:space="preserve"><value>接收方已拒绝</value></data>
   <data name="WebTimedOut" xml:space="preserve"><value>等待接收超时</value></data>

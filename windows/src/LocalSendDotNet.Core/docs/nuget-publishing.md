@@ -14,8 +14,8 @@ owned by the nuget.org user or organization that will own this package:
 
 | Field | Value |
 | --- | --- |
-| Repository owner | `kusutori` |
-| Repository | `Tonarink` |
+| Repository owner | `believems` |
+| Repository | `airlane` |
 | Workflow file | `publish-nuget.yml` |
 | Environment | `release` |
 

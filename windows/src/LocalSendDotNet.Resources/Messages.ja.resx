@@ -110,7 +110,7 @@
   <data name="InvalidJson" xml:space="preserve"><value>JSON リクエストが無効です</value></data>
   <data name="WebPinPrompt" xml:space="preserve"><value>PIN を入力してください</value></data>
   <data name="WebPick" xml:space="preserve"><value>アップロードするファイルを選択</value></data>
-  <data name="WebWaiting" xml:space="preserve"><value>Tonarink の応答を待っています…</value></data>
+  <data name="WebWaiting" xml:space="preserve"><value>AirLane の応答を待っています…</value></data>
   <data name="WebIncorrectPin" xml:space="preserve"><value>PIN が違います</value></data>
   <data name="WebDeclined" xml:space="preserve"><value>受信側が拒否しました</value></data>
   <data name="WebTimedOut" xml:space="preserve"><value>リクエストがタイムアウトしました</value></data>
