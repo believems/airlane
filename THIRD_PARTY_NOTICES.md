@@ -13,5 +13,5 @@
 - 来源仓：<https://github.com/kusutori/Tonarink>
 - 快照 commit：`8de1b9da3bcd5c695e2ada0aeb5a8d5335b463ea`
 - 许可证：Apache-2.0（Copyright 2026 kusutori and contributors，全文与上游 NOTICE 原样归档于 `windows/LICENSE`、`windows/NOTICE`）
-- 取入/砍除范围：取 `src/` 六项目（LocalSendDotNet.Core、Tonarink.App、Tonarink.Application、Tonarink.CommandLine、Tonarink.ExplorerCommand、LocalSendDotNet.Resources）与根级构建文件（两个 slnx、Directory.Build.props、Directory.Packages.props、NuGet.Config、global.json）及两测试项目（LocalSendDotNet.Core.Tests、Tonarink.App.WinUI.Tests）；砍除 Web/Widget/Cli/Hybrid 等边角项目及根级文档、网站、商店、工具类杂物
+- 取入/砍除范围：取 `src/` 六项目（LocalSendDotNet.Core、Tonarink.App、Tonarink.Application、Tonarink.CommandLine、Tonarink.ExplorerCommand、LocalSendDotNet.Resources）、根级构建文件（两个 slnx、Directory.Build.props、Directory.Packages.props、NuGet.Config、global.json）、两测试项目（LocalSendDotNet.Core.Tests、Tonarink.App.WinUI.Tests）、其硬依赖的 TestSupport 支撑库（Tonarink.TestSupport）与 tests 级构建配置（tests/Directory.Build.props）；砍除 Web/Widget/Cli/Hybrid 等边角项目及根级文档、网站、商店、工具类杂物
 - 使用声明：本仓依 Apache-2.0 许可证取用上述快照，仅作自用开发基线，不对外分发；对外分发时须随附 LICENSE 与 NOTICE（含 NOTICE 内第三方声明保留），并标注相对快照的修改
