@@ -4,31 +4,31 @@
 import PackageDescription
 
 let package = Package(
-    name: "AirSend-macOS",
+    name: "AirLane",
     platforms: [
         .macOS(.v15)
     ],
     products: [
-        .library(name: "AirSendUpdater", targets: ["AirSendUpdater"]),
+        .library(name: "AirLaneUpdater", targets: ["AirLaneUpdater"]),
     ],
     targets: [
         .target(
-            name: "AirSendUpdater"
+            name: "AirLaneUpdater"
         ),
         .target(
-            name: "AirSendDragHandoff"
+            name: "AirLaneDragHandoff"
         ),
         .target(
-            name: "AirSendAutomationSupport"
+            name: "AirLaneAutomationSupport"
         ),
         .target(
-            name: "AirSendConsoleSupport"
+            name: "AirLaneConsoleSupport"
         ),
         .target(
-            name: "AirSendDiscoverySupport"
+            name: "AirLaneDiscoverySupport"
         ),
         .target(
-            name: "AirSendRuntimeCore",
+            name: "AirLaneRuntimeCore",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
             ]
@@ -36,14 +36,14 @@ let package = Package(
         // Targets are the basic building blocks of a package, defining a module or a test suite.
         // Targets can depend on other targets in this package and products from dependencies.
         .executableTarget(
-            name: "AirSend",
+            name: "AirLane",
             dependencies: [
-                "AirSendDragHandoff",
-                "AirSendAutomationSupport",
-                "AirSendConsoleSupport",
-                "AirSendDiscoverySupport",
-                "AirSendRuntimeCore",
-                "AirSendUpdater",
+                "AirLaneDragHandoff",
+                "AirLaneAutomationSupport",
+                "AirLaneConsoleSupport",
+                "AirLaneDiscoverySupport",
+                "AirLaneRuntimeCore",
+                "AirLaneUpdater",
             ],
             exclude: [
                 "icon.svg",
@@ -56,46 +56,46 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "AirSendUpdaterSelfTests",
+            name: "AirLaneUpdaterSelfTests",
             dependencies: [
-                "AirSendUpdater",
+                "AirLaneUpdater",
             ],
-            path: "Tests/AirSendUpdaterSelfTests"
+            path: "Tests/AirLaneUpdaterSelfTests"
         ),
         .executableTarget(
-            name: "AirSendDragHandoffSelfTests",
+            name: "AirLaneDragHandoffSelfTests",
             dependencies: [
-                "AirSendDragHandoff",
+                "AirLaneDragHandoff",
             ],
-            path: "Tests/AirSendDragHandoffSelfTests"
+            path: "Tests/AirLaneDragHandoffSelfTests"
         ),
         .executableTarget(
-            name: "AirSendAutomationSupportSelfTests",
+            name: "AirLaneAutomationSupportSelfTests",
             dependencies: [
-                "AirSendAutomationSupport",
+                "AirLaneAutomationSupport",
             ],
-            path: "Tests/AirSendAutomationSupportSelfTests"
+            path: "Tests/AirLaneAutomationSupportSelfTests"
         ),
         .executableTarget(
-            name: "AirSendConsoleSupportSelfTests",
+            name: "AirLaneConsoleSupportSelfTests",
             dependencies: [
-                "AirSendConsoleSupport",
+                "AirLaneConsoleSupport",
             ],
-            path: "Tests/AirSendConsoleSupportSelfTests"
+            path: "Tests/AirLaneConsoleSupportSelfTests"
         ),
         .executableTarget(
-            name: "AirSendDiscoverySupportSelfTests",
+            name: "AirLaneDiscoverySupportSelfTests",
             dependencies: [
-                "AirSendDiscoverySupport",
+                "AirLaneDiscoverySupport",
             ],
-            path: "Tests/AirSendDiscoverySupportSelfTests"
+            path: "Tests/AirLaneDiscoverySupportSelfTests"
         ),
         .executableTarget(
-            name: "AirSendRuntimeCoreSelfTests",
+            name: "AirLaneRuntimeCoreSelfTests",
             dependencies: [
-                "AirSendRuntimeCore",
+                "AirLaneRuntimeCore",
             ],
-            path: "Tests/AirSendRuntimeCoreSelfTests"
+            path: "Tests/AirLaneRuntimeCoreSelfTests"
         ),
     ]
 )

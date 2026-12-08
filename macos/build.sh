@@ -2,13 +2,13 @@
 set -euo pipefail
 export COPYFILE_DISABLE=1
 
-APP_NAME="AirSend"
-EXECUTABLE_NAME="AirSend"
+APP_NAME="AirLane"
+EXECUTABLE_NAME="AirLane"
 ICON_PATH="AppIcon.icns"
 DIST_DIR="dist"
 CODESIGN_ARGS=()
-ARTIFACT_ZIP="${AIRSEND_ARTIFACT_ZIP:-}"
-BUILD_CONFIGURATION="${AIRSEND_BUILD_CONFIGURATION:-release}"
+ARTIFACT_ZIP="${AIRLANE_ARTIFACT_ZIP:-}"
+BUILD_CONFIGURATION="${AIRLANE_BUILD_CONFIGURATION:-release}"
 
 clean_bundle_xattrs() {
     local bundle_path="$1"
@@ -41,7 +41,7 @@ echo "🚀 Building $APP_NAME ($BUILD_CONFIGURATION mode)..."
 swift build -c "$BUILD_CONFIGURATION"
 BUILD_DIR="${BUILD_DIR:-$(swift build -c "$BUILD_CONFIGURATION" --show-bin-path)}"
 
-TMP_ROOT=$(mktemp -d /tmp/airsend-build.XXXXXX)
+TMP_ROOT=$(mktemp -d /tmp/airlane-build.XXXXXX)
 APP_BUNDLE="$TMP_ROOT/$APP_NAME.app"
 DIST_BUNDLE="$DIST_DIR/$APP_NAME.app"
 
