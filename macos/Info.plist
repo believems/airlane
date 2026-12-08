@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.example.AirSend-macOS</string>
+    <key>CFBundleName</key>
+    <string>AirSend</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>5.0.2</string>
+    <key>CFBundleVersion</key>
+    <string>502</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>CFBundleExecutable</key>
+    <string>AirSend</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>LocalSend needs to access your local network to discover and transfer files to other devices.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_localsend._tcp</string>
+        <string>_localsend._udp</string>
+    </array>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
+    <key>SUFeedURL</key>
+    <string>https://raw.githubusercontent.com/Avi7ii/AirSend/main/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>cnTnkg1FvLIcHP5cM54ev8EncohRIA1hisQyACF8dOc=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+</dict>
+</plist>
