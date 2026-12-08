@@ -17,6 +17,11 @@ SwiftUI、Windows 走 WinUI 3，拒绝跨平台套壳。演进全在本仓 git �
 
 ## GitHub 访问分工（本协作线铁律）
 
+**协调席职责（1.0 版本定档）**：协调席只负责协调、安排与验收任务，
+不亲自实施；一切动手工作（编码/批量修改/构建验证执行）一律派后台
+子代理推进。协调席保留：任务拆解与派发、评审与验收、GitHub 岗操作
+（issue/PR/release/push）、交接提示词的生成与流转。
+
 **只有协调席能访问 GitHub**，其余协作者一律走 Gitee（国内直连）：
 
 - issue / PR / release / tag / GitHub push 等全部 GitHub 操作由协调席代理执行
