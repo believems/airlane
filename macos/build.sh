@@ -6,7 +6,6 @@ APP_NAME="AirSend"
 EXECUTABLE_NAME="AirSend"
 ICON_PATH="AppIcon.icns"
 DIST_DIR="dist"
-SPARKLE_FRAMEWORK_NAME="Sparkle.framework"
 CODESIGN_ARGS=()
 ARTIFACT_ZIP="${AIRSEND_ARTIFACT_ZIP:-}"
 BUILD_CONFIGURATION="${AIRSEND_BUILD_CONFIGURATION:-release}"
@@ -22,48 +21,6 @@ clean_bundle_xattrs() {
     while IFS= read -r -d '' item; do
         xattr -c "$item" 2>/dev/null || true
     done < <(find -H "$bundle_path" -xattr -print0 2>/dev/null)
-
-    local sparkle="$bundle_path/Contents/Frameworks/$SPARKLE_FRAMEWORK_NAME"
-    for item in \
-        "$bundle_path" \
-        "$sparkle" \
-        "$sparkle/Versions/B" \
-        "$sparkle/Versions/B/Updater.app" \
-        "$sparkle/Versions/B/XPCServices/Downloader.xpc" \
-        "$sparkle/Versions/B/XPCServices/Installer.xpc" \
-        "$sparkle/Versions/Current/Updater.app" \
-        "$sparkle/Versions/Current/XPCServices/Downloader.xpc" \
-        "$sparkle/Versions/Current/XPCServices/Installer.xpc"
-    do
-        [ -e "$item" ] && xattr -c "$item" 2>/dev/null || true
-    done
-}
-
-find_sparkle_framework() {
-    local swiftpm_framework="$BUILD_DIR/$SPARKLE_FRAMEWORK_NAME"
-    local artifact_framework=".build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/$SPARKLE_FRAMEWORK_NAME"
-
-    if [ -d "$swiftpm_framework" ]; then
-        echo "$swiftpm_framework"
-        return 0
-    fi
-
-    if [ -d "$artifact_framework" ]; then
-        echo "$artifact_framework"
-        return 0
-    fi
-
-    echo "❌ Missing Sparkle.framework. Run swift build first." >&2
-    return 1
-}
-
-ensure_framework_rpath() {
-    local executable_path="$1"
-    local rpath="@executable_path/../Frameworks"
-
-    if ! otool -l "$executable_path" | grep -q "$rpath"; then
-        install_name_tool -add_rpath "$rpath" "$executable_path"
-    fi
 }
 
 resolve_codesign_args() {
@@ -78,24 +35,6 @@ resolve_codesign_args() {
         echo "⚠️  Certificate '$identity' not found, using ad-hoc signing"
         CODESIGN_ARGS=(--force --sign -)
     fi
-}
-
-sign_path() {
-    local path="$1"
-    if [ -e "$path" ]; then
-        codesign "${CODESIGN_ARGS[@]}" "$path"
-    fi
-}
-
-sign_sparkle_framework() {
-    local sparkle="$1"
-    local version_dir="$sparkle/Versions/B"
-
-    sign_path "$version_dir/Autoupdate"
-    sign_path "$version_dir/Updater.app"
-    sign_path "$version_dir/XPCServices/Downloader.xpc"
-    sign_path "$version_dir/XPCServices/Installer.xpc"
-    sign_path "$version_dir"
 }
 
 echo "🚀 Building $APP_NAME ($BUILD_CONFIGURATION mode)..."
@@ -115,11 +54,9 @@ echo "📦 Packaging $APP_NAME.app..."
 rm -rf "$APP_NAME.app" "$DIST_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
 mkdir -p "$APP_BUNDLE/Contents/Resources"
-mkdir -p "$APP_BUNDLE/Contents/Frameworks"
 
 # Copy Executable (Rename to match Info.plist CFBundleExecutable)
 cp -X "$BUILD_DIR/$EXECUTABLE_NAME" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
-ensure_framework_rpath "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
 # Copy Info.plist
 cp -X Info.plist "$APP_BUNDLE/Contents/Info.plist"
@@ -131,17 +68,9 @@ if [ ! -f "$ICON_PATH" ]; then
 fi
 cp -X "$ICON_PATH" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
-SPARKLE_SOURCE=$(find_sparkle_framework)
-SPARKLE_DEST="$APP_BUNDLE/Contents/Frameworks/$SPARKLE_FRAMEWORK_NAME"
-rm -rf "$SPARKLE_DEST"
-/usr/bin/ditto "$SPARKLE_SOURCE" "$SPARKLE_DEST"
-chmod -R a+rX "$SPARKLE_DEST"
-
 clean_bundle_xattrs "$APP_BUNDLE"
 
-# Sign Sparkle's nested helpers before signing the app bundle.
 resolve_codesign_args
-sign_sparkle_framework "$SPARKLE_DEST"
 codesign "${CODESIGN_ARGS[@]}" --deep "$APP_BUNDLE"
 clean_bundle_xattrs "$APP_BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"

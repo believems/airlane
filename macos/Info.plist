@@ -22,11 +22,6 @@
     <string>AirSend</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>LocalSend needs to access your local network to discover and transfer files to other devices.</string>
-    <key>NSBonjourServices</key>
-    <array>
-        <string>_localsend._tcp</string>
-        <string>_localsend._udp</string>
-    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>
@@ -36,11 +31,5 @@
     </dict>
     <key>CFBundleIconFile</key>
     <string>AppIcon.icns</string>
-    <key>SUFeedURL</key>
-    <string>https://raw.githubusercontent.com/Avi7ii/AirSend/main/appcast.xml</string>
-    <key>SUPublicEDKey</key>
-    <string>cnTnkg1FvLIcHP5cM54ev8EncohRIA1hisQyACF8dOc=</string>
-    <key>SUEnableAutomaticChecks</key>
-    <true/>
 </dict>
 </plist>

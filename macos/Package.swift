@@ -11,9 +11,6 @@ let package = Package(
     products: [
         .library(name: "AirSendUpdater", targets: ["AirSendUpdater"]),
     ],
-    dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.9.3"),
-    ],
     targets: [
         .target(
             name: "AirSendUpdater"
@@ -47,15 +44,11 @@ let package = Package(
                 "AirSendDiscoverySupport",
                 "AirSendRuntimeCore",
                 "AirSendUpdater",
-                .product(name: "Sparkle", package: "Sparkle"),
             ],
             exclude: [
                 "icon.svg",
                 "m3-icon-dynamic-rose-1024px.png",
                 "m3-icon-dynamic-rose.svg",
-            ],
-            swiftSettings: [
-                .define("ENABLE_SPARKLE"),
             ],
             linkerSettings: [
                  .linkedFramework("SystemConfiguration"),
