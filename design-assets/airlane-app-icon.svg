@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">AirLane</title>
+  <desc id="desc">AirLane app icon: a paper plane in aviation-blue gradients climbing toward the upper right, trailing three fading contrail arcs.</desc>
+  <defs>
+    <linearGradient id="planeTop" x1="858" y1="168" x2="138" y2="610" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7DB0FF"/>
+      <stop offset="1" stop-color="#3566E0"/>
+    </linearGradient>
+    <linearGradient id="planeBottom" x1="858" y1="168" x2="712" y2="872" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2E55D8"/>
+      <stop offset="1" stop-color="#1A3AA6"/>
+    </linearGradient>
+    <linearGradient id="trail" x1="80" y1="980" x2="460" y2="720" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9CC5FF" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#9CC5FF" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#9CC5FF" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(53 -64)">
+    <path d="M100 900Q300 760 430 700" stroke="url(#trail)" stroke-width="26" stroke-linecap="round"/>
+    <path d="M60 980Q280 840 440 776" stroke="url(#trail)" stroke-width="18" stroke-linecap="round"/>
+    <path d="M150 990Q320 880 420 810" stroke="url(#trail)" stroke-width="13" stroke-linecap="round"/>
+    <path fill="url(#planeBottom)" d="M858 168L466 759L712 872Z"/>
+    <path fill="url(#planeTop)" d="M858 168L138 610L466 759Z"/>
+    <path d="M858 168L466 759" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="22" stroke-linecap="round"/>
+  </g>
+</svg>
