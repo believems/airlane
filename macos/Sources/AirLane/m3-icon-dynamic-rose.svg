@@ -39,17 +39,17 @@
 
       <!-- ============================================== -->
       <!-- LAYER 3: THE SUPER CLEAN CORE HUB               -->
-      <!-- No concentric circles, no central sparkle       -->
+      <!-- 无同心圆环，无中心星形装饰 -->
       <!-- Custom overlapping negative space effect logic  -->
       <!-- ============================================== -->
       <g transform="rotate(45)" filter="url(#m3-shadow-high)">
         <rect x="-100" y="-100" width="200" height="200" rx="60" fill="#420616" />
         <rect x="-40" y="-40" width="80" height="80" rx="32" fill="#FFC2D4" />
       </g>
-      <!-- NO SPARKLE HERE ANYMORE -->
+      <!-- 中心区仅保留双层嵌套圆角方形 -->
 
       <!-- ============================================== -->
-      <!-- LAYER 4: ORBITING SATELLITE SPARKLES            -->
+      <!-- LAYER 4: 四角平衡装饰星形 -->
       <!-- Maintained for corner balance                   -->
       <!-- ============================================== -->
       <g transform="translate(-320, -320) rotate(15)" filter="url(#m3-shadow)"><path d="M 0,-40 Q 0,0 40,0 Q 0,0 0,40 Q 0,0 -40,0 Q 0,0 0,-40 Z" fill="#D9486C" /></g>

@@ -24,7 +24,7 @@ clean_bundle_xattrs() {
 }
 
 resolve_codesign_args() {
-    local identity="${SIGNING_IDENTITY:-GetBackMyWindowsCert}"
+    local identity="${SIGNING_IDENTITY:--}"
 
     if security find-identity -v -p codesigning | grep -q "$identity"; then
         CODESIGN_ARGS=(--force --sign "$identity")
