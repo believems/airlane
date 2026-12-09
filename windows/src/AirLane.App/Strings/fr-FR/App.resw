@@ -162,6 +162,25 @@
   <data name="SendToAddress" xml:space="preserve"><value>Envoyer à une adresse</value></data>
   <data name="UseRecentAddress" xml:space="preserve"><value>Utiliser l’adresse récente {address}</value></data>
   <data name="NetworkStartFailed" xml:space="preserve"><value>Impossible de démarrer le service réseau</value></data>
+  <data name="DiagnosticCapabilitiesValue" xml:space="preserve"><value>{count, plural, =0 {Aucune disponible} one {# disponible} other {# disponibles}}</value></data>
+  <data name="DiagnosticRuntimeValue" xml:space="preserve"><value>Protocole v{version}</value></data>
+  <data name="DiagnosticStatusIdle" xml:space="preserve"><value>Inactif</value></data>
+  <data name="DiagnosticStatusActive" xml:space="preserve"><value>Actif</value></data>
+  <data name="DiagnosticStatusNeedsAttention" xml:space="preserve"><value>À vérifier</value></data>
+  <data name="DiagnosticStatusWritable" xml:space="preserve"><value>Inscriptible</value></data>
+  <data name="DiagnosticStatusCompatibilityMode" xml:space="preserve"><value>Mode de compatibilité</value></data>
+  <data name="DiagnosticStatusReady" xml:space="preserve"><value>Prêt</value></data>
+  <data name="DiagnosticStatusStopped" xml:space="preserve"><value>Arrêté</value></data>
+  <data name="DiagnosticStatusListening" xml:space="preserve"><value>À l'écoute</value></data>
+  <data name="DiagnosticStatusUnavailable" xml:space="preserve"><value>Indisponible</value></data>
+  <data name="DiagnosticStatusAvailable" xml:space="preserve"><value>Disponible</value></data>
+  <data name="DiagnosticCapabilitiesTitle" xml:space="preserve"><value>Fonctionnalités</value></data>
+  <data name="DiagnosticRuntimeTitle" xml:space="preserve"><value>Exécution</value></data>
+  <data name="DiagnosticAutomationTitle" xml:space="preserve"><value>Automatisation</value></data>
+  <data name="DiagnosticStorageTitle" xml:space="preserve"><value>Stockage</value></data>
+  <data name="DiagnosticTlsTitle" xml:space="preserve"><value>Identité TLS</value></data>
+  <data name="DiagnosticReceiverTitle" xml:space="preserve"><value>Récepteur</value></data>
+  <data name="DiagnosticNetworkTitle" xml:space="preserve"><value>Chemin réseau</value></data>
   <data name="DiscoveryScanHint" xml:space="preserve"><value>Détection multicast indisponible ; recherche des appareils sur le réseau local</value></data>
   <data name="NodeDisconnected" xml:space="preserve"><value>Déconnecté</value></data>
   <data name="NetworkStatus" xml:space="preserve"><value>État du réseau</value></data>
@@ -299,6 +318,12 @@
   <data name="SettingsDeviceNameDescription" xml:space="preserve"><value>Nom affiché sur les autres appareils ; enregistrer puis démarrer ou redémarrer le serveur pour appliquer</value></data>
   <data name="SettingsDeviceType" xml:space="preserve"><value>Type d’appareil</value></data>
   <data name="SettingsDeviceTypeDescription" xml:space="preserve"><value>Choisir comment cet appareil apparaît sur les autres appareils</value></data>
+  <data name="SettingsDiagnosticsExportFailed" xml:space="preserve"><value>Impossible d'exporter les diagnostics : {error}</value></data>
+  <data name="SettingsDiagnosticsClearConfirm" xml:space="preserve"><value>Cela supprime l'historique des journaux de diagnostic locaux. Exportez-le d'abord si nécessaire pour le dépannage.</value></data>
+  <data name="SettingsDiagnosticsClear" xml:space="preserve"><value>Effacer les journaux</value></data>
+  <data name="SettingsDiagnosticsExport" xml:space="preserve"><value>Exporter les journaux</value></data>
+  <data name="SettingsDiagnosticsRun" xml:space="preserve"><value>Exécuter les diagnostics</value></data>
+  <data name="SettingsDiagnostics" xml:space="preserve"><value>Diagnostics</value></data>
   <data name="SettingsDiscoveryTimeout" xml:space="preserve"><value>Délai de détection des appareils</value></data>
   <data name="SettingsDiscoveryTimeoutDescription" xml:space="preserve"><value>Délai d’attente pour chaque sonde d’appareil, en millisecondes</value></data>
   <data name="SettingsEncryption" xml:space="preserve"><value>Chiffrement</value></data>

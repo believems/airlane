@@ -166,6 +166,25 @@
   <data name="SendToAddress" xml:space="preserve"><value>Send to address</value></data>
   <data name="UseRecentAddress" xml:space="preserve"><value>Use recent address {address}</value></data>
   <data name="NetworkStartFailed" xml:space="preserve"><value>Could not start the network service</value></data>
+  <data name="DiagnosticCapabilitiesValue" xml:space="preserve"><value>{count, plural, =0 {None available} one {# available} other {# available}}</value></data>
+  <data name="DiagnosticRuntimeValue" xml:space="preserve"><value>Protocol v{version}</value></data>
+  <data name="DiagnosticStatusIdle" xml:space="preserve"><value>Idle</value></data>
+  <data name="DiagnosticStatusActive" xml:space="preserve"><value>Active</value></data>
+  <data name="DiagnosticStatusNeedsAttention" xml:space="preserve"><value>Needs attention</value></data>
+  <data name="DiagnosticStatusWritable" xml:space="preserve"><value>Writable</value></data>
+  <data name="DiagnosticStatusCompatibilityMode" xml:space="preserve"><value>Compatibility mode</value></data>
+  <data name="DiagnosticStatusReady" xml:space="preserve"><value>Ready</value></data>
+  <data name="DiagnosticStatusStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="DiagnosticStatusListening" xml:space="preserve"><value>Listening</value></data>
+  <data name="DiagnosticStatusUnavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="DiagnosticStatusAvailable" xml:space="preserve"><value>Available</value></data>
+  <data name="DiagnosticCapabilitiesTitle" xml:space="preserve"><value>Capabilities</value></data>
+  <data name="DiagnosticRuntimeTitle" xml:space="preserve"><value>Runtime</value></data>
+  <data name="DiagnosticAutomationTitle" xml:space="preserve"><value>Automation</value></data>
+  <data name="DiagnosticStorageTitle" xml:space="preserve"><value>Storage</value></data>
+  <data name="DiagnosticTlsTitle" xml:space="preserve"><value>TLS identity</value></data>
+  <data name="DiagnosticReceiverTitle" xml:space="preserve"><value>Receiver</value></data>
+  <data name="DiagnosticNetworkTitle" xml:space="preserve"><value>Network path</value></data>
   <data name="DiscoveryScanHint" xml:space="preserve"><value>Multicast discovery is unavailable; scanning the local network for nearby devices</value></data>
   <data name="NodeDisconnected" xml:space="preserve"><value>Disconnected</value></data>
   <data name="NetworkStatus" xml:space="preserve"><value>Network status</value></data>
@@ -303,6 +322,12 @@
   <data name="SettingsDeviceNameDescription" xml:space="preserve"><value>Name shown to other devices; save and start or restart the server to apply</value></data>
   <data name="SettingsDeviceType" xml:space="preserve"><value>Device type</value></data>
   <data name="SettingsDeviceTypeDescription" xml:space="preserve"><value>Choose how this device is represented on other devices</value></data>
+  <data name="SettingsDiagnosticsExportFailed" xml:space="preserve"><value>Could not export diagnostics: {error}</value></data>
+  <data name="SettingsDiagnosticsClearConfirm" xml:space="preserve"><value>This removes the local diagnostic log history. Export first if you need it for troubleshooting.</value></data>
+  <data name="SettingsDiagnosticsClear" xml:space="preserve"><value>Clear logs</value></data>
+  <data name="SettingsDiagnosticsExport" xml:space="preserve"><value>Export logs</value></data>
+  <data name="SettingsDiagnosticsRun" xml:space="preserve"><value>Run diagnostics</value></data>
+  <data name="SettingsDiagnostics" xml:space="preserve"><value>Diagnostics</value></data>
   <data name="SettingsDiscoveryTimeout" xml:space="preserve"><value>Device discovery timeout</value></data>
   <data name="SettingsDiscoveryTimeoutDescription" xml:space="preserve"><value>Time to wait for each nearby-device probe, in milliseconds</value></data>
   <data name="SettingsEncryption" xml:space="preserve"><value>Encryption</value></data>

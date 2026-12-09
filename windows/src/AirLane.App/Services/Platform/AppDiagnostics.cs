@@ -18,6 +18,41 @@ static partial class AppDiagnostics
 
     public static void Initialize() => EnsureLogFile();
 
+    /// <summary>清空诊断日志并补写当前会话头，保持文件可继续追加。</summary>
+    public static void ClearLogs()
+    {
+        lock (Gate)
+        {
+            try
+            {
+                Directory.CreateDirectory(AppPlatform.DataDirectory);
+                File.WriteAllText(
+                    LogFilePath,
+                    $"{DateTimeOffset.Now:O} [Information] [{AppIdentity.Name}] Session started{Environment.NewLine}");
+                _sessionStarted = true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"[{AppIdentity.Name}] Could not clear the application log: {exception.Message}");
+            }
+        }
+    }
+
+    public static string ReadLog()
+    {
+        lock (Gate)
+        {
+            try
+            {
+                return File.Exists(LogFilePath) ? File.ReadAllText(LogFilePath) : string.Empty;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return $"[Warning] [{AppIdentity.Name}] Could not read the application log: {exception.Message}";
+            }
+        }
+    }
+
     public static void EnsureLogFile()
     {
         lock (Gate)

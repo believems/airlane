@@ -162,6 +162,25 @@
   <data name="SendToAddress" xml:space="preserve"><value>주소로 보내기</value></data>
   <data name="UseRecentAddress" xml:space="preserve"><value>최근 주소 {address} 사용</value></data>
   <data name="NetworkStartFailed" xml:space="preserve"><value>네트워크 서비스를 시작하지 못했습니다</value></data>
+  <data name="DiagnosticCapabilitiesValue" xml:space="preserve"><value>{count, plural, =0 {사용 가능한 기능 없음} other {#개 사용 가능}}</value></data>
+  <data name="DiagnosticRuntimeValue" xml:space="preserve"><value>프로토콜 v{version}</value></data>
+  <data name="DiagnosticStatusIdle" xml:space="preserve"><value>유휴</value></data>
+  <data name="DiagnosticStatusActive" xml:space="preserve"><value>활성</value></data>
+  <data name="DiagnosticStatusNeedsAttention" xml:space="preserve"><value>주의 필요</value></data>
+  <data name="DiagnosticStatusWritable" xml:space="preserve"><value>쓰기 가능</value></data>
+  <data name="DiagnosticStatusCompatibilityMode" xml:space="preserve"><value>호환 모드</value></data>
+  <data name="DiagnosticStatusReady" xml:space="preserve"><value>준비됨</value></data>
+  <data name="DiagnosticStatusStopped" xml:space="preserve"><value>중지됨</value></data>
+  <data name="DiagnosticStatusListening" xml:space="preserve"><value>수신 대기 중</value></data>
+  <data name="DiagnosticStatusUnavailable" xml:space="preserve"><value>사용 불가</value></data>
+  <data name="DiagnosticStatusAvailable" xml:space="preserve"><value>사용 가능</value></data>
+  <data name="DiagnosticCapabilitiesTitle" xml:space="preserve"><value>기능</value></data>
+  <data name="DiagnosticRuntimeTitle" xml:space="preserve"><value>런타임</value></data>
+  <data name="DiagnosticAutomationTitle" xml:space="preserve"><value>자동화</value></data>
+  <data name="DiagnosticStorageTitle" xml:space="preserve"><value>저장소</value></data>
+  <data name="DiagnosticTlsTitle" xml:space="preserve"><value>TLS ID</value></data>
+  <data name="DiagnosticReceiverTitle" xml:space="preserve"><value>수신기</value></data>
+  <data name="DiagnosticNetworkTitle" xml:space="preserve"><value>네트워크 경로</value></data>
   <data name="DiscoveryScanHint" xml:space="preserve"><value>멀티캐스트 검색을 사용할 수 없어 로컬 네트워크를 스캔합니다</value></data>
   <data name="NodeDisconnected" xml:space="preserve"><value>연결 끊김</value></data>
   <data name="NetworkStatus" xml:space="preserve"><value>네트워크 상태</value></data>
@@ -299,6 +318,12 @@
   <data name="SettingsDeviceNameDescription" xml:space="preserve"><value>다른 기기에 표시할 이름이며 저장 후 서버를 시작하거나 다시 시작하면 적용</value></data>
   <data name="SettingsDeviceType" xml:space="preserve"><value>기기 유형</value></data>
   <data name="SettingsDeviceTypeDescription" xml:space="preserve"><value>다른 기기에 표시할 이 기기의 유형 선택</value></data>
+  <data name="SettingsDiagnosticsExportFailed" xml:space="preserve"><value>진단을 내보내지 못했습니다: {error}</value></data>
+  <data name="SettingsDiagnosticsClearConfirm" xml:space="preserve"><value>로컬 진단 로그 기록을 제거합니다. 문제 해결에 필요하다면 먼저 내보내세요.</value></data>
+  <data name="SettingsDiagnosticsClear" xml:space="preserve"><value>로그 지우기</value></data>
+  <data name="SettingsDiagnosticsExport" xml:space="preserve"><value>로그 내보내기</value></data>
+  <data name="SettingsDiagnosticsRun" xml:space="preserve"><value>진단 실행</value></data>
+  <data name="SettingsDiagnostics" xml:space="preserve"><value>진단</value></data>
   <data name="SettingsDiscoveryTimeout" xml:space="preserve"><value>기기 검색 제한 시간</value></data>
   <data name="SettingsDiscoveryTimeoutDescription" xml:space="preserve"><value>각 주변 기기의 응답을 기다리는 시간(밀리초)</value></data>
   <data name="SettingsEncryption" xml:space="preserve"><value>암호화</value></data>

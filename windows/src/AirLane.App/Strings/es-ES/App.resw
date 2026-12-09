@@ -162,6 +162,25 @@
   <data name="SendToAddress" xml:space="preserve"><value>Enviar a una dirección</value></data>
   <data name="UseRecentAddress" xml:space="preserve"><value>Usar la dirección reciente {address}</value></data>
   <data name="NetworkStartFailed" xml:space="preserve"><value>No se pudo iniciar el servicio de red</value></data>
+  <data name="DiagnosticCapabilitiesValue" xml:space="preserve"><value>{count, plural, =0 {Ninguna disponible} one {# disponible} other {# disponibles}}</value></data>
+  <data name="DiagnosticRuntimeValue" xml:space="preserve"><value>Protocolo v{version}</value></data>
+  <data name="DiagnosticStatusIdle" xml:space="preserve"><value>Inactivo</value></data>
+  <data name="DiagnosticStatusActive" xml:space="preserve"><value>Activo</value></data>
+  <data name="DiagnosticStatusNeedsAttention" xml:space="preserve"><value>Requiere atención</value></data>
+  <data name="DiagnosticStatusWritable" xml:space="preserve"><value>Escribible</value></data>
+  <data name="DiagnosticStatusCompatibilityMode" xml:space="preserve"><value>Modo de compatibilidad</value></data>
+  <data name="DiagnosticStatusReady" xml:space="preserve"><value>Listo</value></data>
+  <data name="DiagnosticStatusStopped" xml:space="preserve"><value>Detenido</value></data>
+  <data name="DiagnosticStatusListening" xml:space="preserve"><value>Escuchando</value></data>
+  <data name="DiagnosticStatusUnavailable" xml:space="preserve"><value>No disponible</value></data>
+  <data name="DiagnosticStatusAvailable" xml:space="preserve"><value>Disponible</value></data>
+  <data name="DiagnosticCapabilitiesTitle" xml:space="preserve"><value>Capacidades</value></data>
+  <data name="DiagnosticRuntimeTitle" xml:space="preserve"><value>Tiempo de ejecución</value></data>
+  <data name="DiagnosticAutomationTitle" xml:space="preserve"><value>Automatización</value></data>
+  <data name="DiagnosticStorageTitle" xml:space="preserve"><value>Almacenamiento</value></data>
+  <data name="DiagnosticTlsTitle" xml:space="preserve"><value>Identidad TLS</value></data>
+  <data name="DiagnosticReceiverTitle" xml:space="preserve"><value>Receptor</value></data>
+  <data name="DiagnosticNetworkTitle" xml:space="preserve"><value>Ruta de red</value></data>
   <data name="DiscoveryScanHint" xml:space="preserve"><value>Detección multidifusión no disponible; buscando dispositivos en la red local</value></data>
   <data name="NodeDisconnected" xml:space="preserve"><value>Desconectado</value></data>
   <data name="NetworkStatus" xml:space="preserve"><value>Estado de la red</value></data>
@@ -299,6 +318,12 @@
   <data name="SettingsDeviceNameDescription" xml:space="preserve"><value>Nombre mostrado en otros dispositivos; guarda e inicia o reinicia el servidor para aplicarlo</value></data>
   <data name="SettingsDeviceType" xml:space="preserve"><value>Tipo de dispositivo</value></data>
   <data name="SettingsDeviceTypeDescription" xml:space="preserve"><value>Elegir cómo se muestra este dispositivo en los demás</value></data>
+  <data name="SettingsDiagnosticsExportFailed" xml:space="preserve"><value>No se pudieron exportar los diagnósticos: {error}</value></data>
+  <data name="SettingsDiagnosticsClearConfirm" xml:space="preserve"><value>Esto elimina el historial local de registros de diagnóstico. Expórtalo primero si lo necesitas para resolver problemas.</value></data>
+  <data name="SettingsDiagnosticsClear" xml:space="preserve"><value>Borrar registros</value></data>
+  <data name="SettingsDiagnosticsExport" xml:space="preserve"><value>Exportar registros</value></data>
+  <data name="SettingsDiagnosticsRun" xml:space="preserve"><value>Ejecutar diagnósticos</value></data>
+  <data name="SettingsDiagnostics" xml:space="preserve"><value>Diagnósticos</value></data>
   <data name="SettingsDiscoveryTimeout" xml:space="preserve"><value>Tiempo de espera de detección</value></data>
   <data name="SettingsDiscoveryTimeoutDescription" xml:space="preserve"><value>Tiempo de espera de cada consulta a un dispositivo, en milisegundos</value></data>
   <data name="SettingsEncryption" xml:space="preserve"><value>Cifrado</value></data>

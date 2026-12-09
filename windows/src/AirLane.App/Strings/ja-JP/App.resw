@@ -162,6 +162,25 @@
   <data name="SendToAddress" xml:space="preserve"><value>アドレスを指定して送信</value></data>
   <data name="UseRecentAddress" xml:space="preserve"><value>最近使用した {address} を選択</value></data>
   <data name="NetworkStartFailed" xml:space="preserve"><value>ネットワークサービスを開始できませんでした</value></data>
+  <data name="DiagnosticCapabilitiesValue" xml:space="preserve"><value>{count, plural, =0 {利用可能な機能なし} other {# 項目利用可能}}</value></data>
+  <data name="DiagnosticRuntimeValue" xml:space="preserve"><value>プロトコル v{version}</value></data>
+  <data name="DiagnosticStatusIdle" xml:space="preserve"><value>アイドル</value></data>
+  <data name="DiagnosticStatusActive" xml:space="preserve"><value>稼働中</value></data>
+  <data name="DiagnosticStatusNeedsAttention" xml:space="preserve"><value>要対応</value></data>
+  <data name="DiagnosticStatusWritable" xml:space="preserve"><value>書き込み可能</value></data>
+  <data name="DiagnosticStatusCompatibilityMode" xml:space="preserve"><value>互換モード</value></data>
+  <data name="DiagnosticStatusReady" xml:space="preserve"><value>準備完了</value></data>
+  <data name="DiagnosticStatusStopped" xml:space="preserve"><value>停止</value></data>
+  <data name="DiagnosticStatusListening" xml:space="preserve"><value>リッスン中</value></data>
+  <data name="DiagnosticStatusUnavailable" xml:space="preserve"><value>利用不可</value></data>
+  <data name="DiagnosticStatusAvailable" xml:space="preserve"><value>利用可能</value></data>
+  <data name="DiagnosticCapabilitiesTitle" xml:space="preserve"><value>機能</value></data>
+  <data name="DiagnosticRuntimeTitle" xml:space="preserve"><value>ランタイム</value></data>
+  <data name="DiagnosticAutomationTitle" xml:space="preserve"><value>オートメーション</value></data>
+  <data name="DiagnosticStorageTitle" xml:space="preserve"><value>ストレージ</value></data>
+  <data name="DiagnosticTlsTitle" xml:space="preserve"><value>TLS ID</value></data>
+  <data name="DiagnosticReceiverTitle" xml:space="preserve"><value>レシーバー</value></data>
+  <data name="DiagnosticNetworkTitle" xml:space="preserve"><value>ネットワーク経路</value></data>
   <data name="DiscoveryScanHint" xml:space="preserve"><value>マルチキャスト検出が利用できないため、ローカルネットワークをスキャンしています</value></data>
   <data name="NodeDisconnected" xml:space="preserve"><value>未接続</value></data>
   <data name="NetworkStatus" xml:space="preserve"><value>ネットワークの状態</value></data>
@@ -299,6 +318,12 @@
   <data name="SettingsDeviceNameDescription" xml:space="preserve"><value>他のデバイスに表示する名前 · 保存してサーバーを開始または再起動すると反映</value></data>
   <data name="SettingsDeviceType" xml:space="preserve"><value>デバイスの種類</value></data>
   <data name="SettingsDeviceTypeDescription" xml:space="preserve"><value>他のデバイスに表示する種類を選択</value></data>
+  <data name="SettingsDiagnosticsExportFailed" xml:space="preserve"><value>診断をエクスポートできませんでした：{error}</value></data>
+  <data name="SettingsDiagnosticsClearConfirm" xml:space="preserve"><value>ローカルの診断ログ履歴を削除します。トラブルシューティングに必要な場合は先にエクスポートしてください。</value></data>
+  <data name="SettingsDiagnosticsClear" xml:space="preserve"><value>ログをクリア</value></data>
+  <data name="SettingsDiagnosticsExport" xml:space="preserve"><value>ログをエクスポート</value></data>
+  <data name="SettingsDiagnosticsRun" xml:space="preserve"><value>診断を実行</value></data>
+  <data name="SettingsDiagnostics" xml:space="preserve"><value>診断</value></data>
   <data name="SettingsDiscoveryTimeout" xml:space="preserve"><value>デバイス検出のタイムアウト</value></data>
   <data name="SettingsDiscoveryTimeoutDescription" xml:space="preserve"><value>各デバイスの応答を待つ時間（ミリ秒）</value></data>
   <data name="SettingsEncryption" xml:space="preserve"><value>暗号化</value></data>

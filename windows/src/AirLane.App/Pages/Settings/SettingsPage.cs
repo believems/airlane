@@ -91,7 +91,8 @@ sealed class SettingsPage : Component<SettingsPageProps>
                             ApplyAndRestart, Props.StopServer)) : null,
                         includeAllSections ? Component<ExperimentalSettingsSection, ExperimentalSettingsSectionProps>(new(
                             Props.Settings, Props.UpdateSettings, setStatusMessage)) : null,
-                        includeAllSections ? Component<AboutSettingsSection>() : null)
+                        includeAllSections ? Component<AboutSettingsSection, AboutSettingsSectionProps>(new(
+                            Props.Runtime, Props.Settings, setStatusMessage)) : null)
                     .Padding(AppLayout.PagePadding))
             .HorizontalContentAlignment(HorizontalAlignment.Stretch)
             .AutomationName(t.Message(new("App", "SettingsTitle")))
