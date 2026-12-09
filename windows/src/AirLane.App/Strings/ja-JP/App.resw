@@ -88,7 +88,7 @@
   <data name="FavoriteDeviceName" xml:space="preserve"><value>お気に入りのデバイス名</value></data>
   <data name="FavoriteIpAddress" xml:space="preserve"><value>お気に入りの IP アドレス</value></data>
   <data name="FavoritePort" xml:space="preserve"><value>お気に入りのポート</value></data>
-  <data name="FavoritesEmpty" xml:space="preserve"><value>お気に入りのデバイスはありません</value></data>
+  <data name="FavoritesEmpty" xml:space="preserve"><value>お気に入りのデバイスはまだありません。デバイスの詳細からお気に入りに登録するとここに表示されます</value></data>
   <data name="FavoritesTitle" xml:space="preserve"><value>お気に入り</value></data>
   <data name="NewFavorite" xml:space="preserve"><value>新規</value></data>
   <data name="MultipleReceivers" xml:space="preserve"><value>複数のデバイスに送信</value></data>
@@ -103,7 +103,7 @@
   <data name="HistoryDeleteAllConfirm" xml:space="preserve"><value>受信履歴を削除しますか？</value></data>
   <data name="HistoryDeleteAllConfirmMessage" xml:space="preserve"><value>ローカルの履歴を削除します。保存済みのファイルは削除されません</value></data>
   <data name="HistoryDeleteItem" xml:space="preserve"><value>履歴から削除</value></data>
-  <data name="HistoryEmpty" xml:space="preserve"><value>受信履歴はありません</value></data>
+  <data name="HistoryEmpty" xml:space="preserve"><value>受信履歴はまだありません。受信したファイルはここに自動的に記録されます</value></data>
   <data name="HistoryEntryActions" xml:space="preserve"><value>{file} の操作</value></data>
   <data name="HistoryInfo" xml:space="preserve"><value>情報</value></data>
   <data name="HistoryInfoFileName" xml:space="preserve"><value>ファイル名</value></data>
@@ -324,8 +324,8 @@
   <data name="SettingsMulticast" xml:space="preserve"><value>マルチキャストアドレス</value></data>
   <data name="SettingsMulticastDescription" xml:space="preserve"><value>デバイス検出に使用する IPv4 マルチキャストグループ</value></data>
   <data name="SettingsMulticastWarning" xml:space="preserve"><value>カスタムアドレスはすべてのデバイスで一致させてください · 既定値: {group}</value></data>
-  <data name="SettingsMinimizeToTray" xml:space="preserve"><value>閉じるときにトレイへ最小化</value></data>
-  <data name="SettingsMinimizeToTrayDescription" xml:space="preserve"><value>メインウィンドウを非表示にしてバックグラウンドで実行</value></data>
+  <data name="SettingsMinimizeToTray" xml:space="preserve"><value>トレイで実行</value></data>
+  <data name="SettingsMinimizeToTrayDescription" xml:space="preserve"><value>起動後と閉じた後もトレイに常駐し、メインウィンドウはいつでもトレイから開ける</value></data>
   <data name="SettingsTrayClickOpensFlyout" xml:space="preserve"><value>トレイアイコンのクリック動作</value></data>
   <data name="SettingsTrayClickOpensFlyoutDescription" xml:space="preserve"><value>トレイアイコンをクリックしたときに開く画面を選択</value></data>
   <data name="SettingsTrayClickOpenPanel" xml:space="preserve"><value>トレイパネルを開く</value></data>
@@ -396,7 +396,7 @@
   <data name="TrayFromPeer" xml:space="preserve"><value>{peer} から</value></data>
   <data name="TrayHistoryTab" xml:space="preserve"><value>履歴</value></data>
   <data name="TrayNearbyTab" xml:space="preserve"><value>近くのデバイス</value></data>
-  <data name="TrayNoDevices" xml:space="preserve"><value>近くにデバイスがありません</value></data>
+  <data name="TrayNoDevices" xml:space="preserve"><value>近くにデバイスがありません。相手側のデバイスが同じネットワークで AirLane または LocalSend を起動しているか確認してください</value></data>
   <data name="TrayOpen" xml:space="preserve"><value>AirLane を開く</value></data>
   <data name="TrayMenuOpen" xml:space="preserve"><value>開く</value></data>
   <data name="TrayReportBug" xml:space="preserve"><value>不具合を報告</value></data>
@@ -406,6 +406,7 @@
   <data name="TrayReceiveOff" xml:space="preserve"><value>オフ</value></data>
   <data name="TrayReceiveOn" xml:space="preserve"><value>オン</value></data>
   <data name="TrayReceiveService" xml:space="preserve"><value>受信サービス</value></data>
+  <data name="TrayServiceStoppedHint" xml:space="preserve"><value>受信サービスはオフです。上のスイッチをオンにすると付近のデバイスを検出できます</value></data>
   <data name="TrayToPeer" xml:space="preserve"><value>{peer} へ</value></data>
   <data name="TrayTooltip" xml:space="preserve"><value>AirLane</value></data>
   <data name="TrayWaitingReceive" xml:space="preserve"><value>受信待機中</value></data>

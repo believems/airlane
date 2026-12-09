@@ -166,7 +166,7 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
             return Caption(
                     runtime.NodeState == LocalSendNodeState.Running
                         ? t.Message(new("App", "SearchingDevices"))
-                        : t.Message(new("App", "TrayNoDevices")))
+                        : t.Message(new("App", "TrayServiceStoppedHint")))
                 .Foreground(Theme.SecondaryText)
                 .TextWrapping(TextWrapping.WrapWholeWords);
         }

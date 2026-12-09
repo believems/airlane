@@ -88,7 +88,7 @@
   <data name="FavoriteDeviceName" xml:space="preserve"><value>Favorite device name</value></data>
   <data name="FavoriteIpAddress" xml:space="preserve"><value>Favorite device IP address</value></data>
   <data name="FavoritePort" xml:space="preserve"><value>Favorite device port</value></data>
-  <data name="FavoritesEmpty" xml:space="preserve"><value>No favorite devices yet</value></data>
+  <data name="FavoritesEmpty" xml:space="preserve"><value>No favorite devices yet; mark a device as favorite from its details to pin it here</value></data>
   <data name="FavoritesTitle" xml:space="preserve"><value>Favorites</value></data>
   <data name="NewFavorite" xml:space="preserve"><value>New</value></data>
   <data name="MultipleReceivers" xml:space="preserve"><value>Send to multiple devices</value></data>
@@ -103,7 +103,7 @@
   <data name="HistoryDeleteAllConfirm" xml:space="preserve"><value>Delete receive history?</value></data>
   <data name="HistoryDeleteAllConfirmMessage" xml:space="preserve"><value>This removes the local history list. Files already saved on disk are not deleted.</value></data>
   <data name="HistoryDeleteItem" xml:space="preserve"><value>Remove from history</value></data>
-  <data name="HistoryEmpty" xml:space="preserve"><value>No receive history yet</value></data>
+  <data name="HistoryEmpty" xml:space="preserve"><value>No receive history yet; received files are listed here automatically</value></data>
   <data name="HistoryEntryActions" xml:space="preserve"><value>Actions for {file}</value></data>
   <data name="HistoryInfo" xml:space="preserve"><value>Info</value></data>
   <data name="HistoryInfoFileName" xml:space="preserve"><value>File name</value></data>
@@ -328,8 +328,8 @@
   <data name="SettingsMulticast" xml:space="preserve"><value>Multicast address</value></data>
   <data name="SettingsMulticastDescription" xml:space="preserve"><value>IPv4 multicast group address used for device discovery</value></data>
   <data name="SettingsMulticastWarning" xml:space="preserve"><value>Custom multicast addresses must match on all devices; the default is {group}</value></data>
-  <data name="SettingsMinimizeToTray" xml:space="preserve"><value>Minimize to tray on close</value></data>
-  <data name="SettingsMinimizeToTrayDescription" xml:space="preserve"><value>Hide the main window and keep running in the background</value></data>
+  <data name="SettingsMinimizeToTray" xml:space="preserve"><value>Run in the tray</value></data>
+  <data name="SettingsMinimizeToTrayDescription" xml:space="preserve"><value>Stay in the tray after launch and on close; open the main window from the tray anytime</value></data>
   <data name="SettingsTrayClickOpensFlyout" xml:space="preserve"><value>Tray icon click action</value></data>
   <data name="SettingsTrayClickOpensFlyoutDescription" xml:space="preserve"><value>Choose what opens when you click the tray icon</value></data>
   <data name="SettingsTrayClickOpenPanel" xml:space="preserve"><value>Open tray panel</value></data>
@@ -400,7 +400,7 @@
   <data name="TrayFromPeer" xml:space="preserve"><value>From {peer}</value></data>
   <data name="TrayHistoryTab" xml:space="preserve"><value>History</value></data>
   <data name="TrayNearbyTab" xml:space="preserve"><value>Nearby</value></data>
-  <data name="TrayNoDevices" xml:space="preserve"><value>No nearby devices</value></data>
+  <data name="TrayNoDevices" xml:space="preserve"><value>No nearby devices; make sure the other device runs AirLane or LocalSend on the same network</value></data>
   <data name="TrayOpen" xml:space="preserve"><value>Open AirLane</value></data>
   <data name="TrayMenuOpen" xml:space="preserve"><value>Open</value></data>
   <data name="TrayReportBug" xml:space="preserve"><value>Report a bug</value></data>
@@ -410,6 +410,7 @@
   <data name="TrayReceiveOff" xml:space="preserve"><value>Off</value></data>
   <data name="TrayReceiveOn" xml:space="preserve"><value>On</value></data>
   <data name="TrayReceiveService" xml:space="preserve"><value>Receive service</value></data>
+  <data name="TrayServiceStoppedHint" xml:space="preserve"><value>The receive service is off; turn it on above to find nearby devices</value></data>
   <data name="TrayToPeer" xml:space="preserve"><value>To {peer}</value></data>
   <data name="TrayTooltip" xml:space="preserve"><value>AirLane</value></data>
   <data name="TrayWaitingReceive" xml:space="preserve"><value>Waiting to receive</value></data>

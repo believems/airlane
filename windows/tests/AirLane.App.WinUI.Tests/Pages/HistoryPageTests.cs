@@ -27,14 +27,14 @@ public sealed class HistoryPageTests
         var page = new PageFixture(directory.Path, store);
         try
         {
-            await UntilAsync(() => page.Texts.Contains("No receive history yet") && store.SubscriberCount == 1);
+            await UntilAsync(() => page.Texts.Contains("No receive history yet; received files are listed here automatically") && store.SubscriberCount == 1);
             Assert.IsFalse(page.ClearButton.IsEnabled);
             var first = Entry(directory.Path, "first.txt");
             var second = Entry(directory.Path, "second.txt");
             store.Replace(first, second);
             await UntilAsync(() => page.RowButtons.Count == 2);
             Assert.IsTrue(page.ClearButton.IsEnabled);
-            Assert.IsFalse(page.Texts.Contains("No receive history yet"));
+            Assert.IsFalse(page.Texts.Contains("No receive history yet; received files are listed here automatically"));
             var secondButton = page.RowButton(second);
             Assert.IsTrue(secondButton.Focus(FocusState.Programmatic));
             store.Replace(second);
@@ -43,7 +43,7 @@ public sealed class HistoryPageTests
                 "Removing a different record must not discard keyboard focus on the retained row.");
             Assert.IsFalse(page.Texts.Contains(first.FileName));
             store.Replace();
-            await UntilAsync(() => page.Texts.Contains("No receive history yet") && !page.ClearButton.IsEnabled);
+            await UntilAsync(() => page.Texts.Contains("No receive history yet; received files are listed here automatically") && !page.ClearButton.IsEnabled);
             Assert.AreEqual(1, store.SubscriberCount);
             Assert.IsEmpty(store.Removed);
             Assert.AreEqual(0, store.ClearCount, "External notifications aren't user clear commands.");
@@ -105,7 +105,7 @@ public sealed class HistoryPageTests
         Assert.AreEqual(confirm ? 0 : 1, store.Entries.Count);
         Assert.AreEqual("Owned received bytes", File.ReadAllText(entry.Path));
         if (confirm)
-            await UntilAsync(() => page.Texts.Contains("No receive history yet") && !page.ClearButton.IsEnabled);
+            await UntilAsync(() => page.Texts.Contains("No receive history yet; received files are listed here automatically") && !page.ClearButton.IsEnabled);
         else
             Assert.IsTrue(page.ClearButton.IsEnabled);
     }
@@ -142,7 +142,7 @@ public sealed class HistoryPageTests
         var store = new MemoryHistoryStore();
         var missing = Guid.NewGuid();
         await using var page = new PageFixture(directory.Path, store, missing);
-        await UntilAsync(() => page.Consumed.Count == 1 && page.Texts.Contains("No receive history yet"));
+        await UntilAsync(() => page.Consumed.Count == 1 && page.Texts.Contains("No receive history yet; received files are listed here automatically"));
         Assert.AreEqual(missing, page.Consumed.Single());
         Assert.IsNull(page.OpenDialog);
         Assert.IsEmpty(store.Removed);
@@ -166,7 +166,7 @@ public sealed class HistoryPageTests
                 && oldStore.SubscriberCount == 0);
             Assert.IsFalse(page.Texts.Contains(oldEntry.FileName));
             await WithMenuAsync(page.RowButton(newEntry), items => Invoke(items.Single(item => item.Text == "Remove from history")));
-            await UntilAsync(() => page.Texts.Contains("No receive history yet"));
+            await UntilAsync(() => page.Texts.Contains("No receive history yet; received files are listed here automatically"));
             Assert.AreSequenceEqual(new[] { newEntry.Id }, newStore.Removed);
             Assert.IsEmpty(oldStore.Removed);
             Assert.AreSequenceEqual(new[] { oldEntry }, oldStore.Entries);

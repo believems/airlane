@@ -88,7 +88,7 @@
   <data name="FavoriteDeviceName" xml:space="preserve"><value>Nombre del dispositivo favorito</value></data>
   <data name="FavoriteIpAddress" xml:space="preserve"><value>Dirección IP del dispositivo favorito</value></data>
   <data name="FavoritePort" xml:space="preserve"><value>Puerto del dispositivo favorito</value></data>
-  <data name="FavoritesEmpty" xml:space="preserve"><value>No hay dispositivos favoritos</value></data>
+  <data name="FavoritesEmpty" xml:space="preserve"><value>No hay dispositivos favoritos; marque un dispositivo como favorito desde sus detalles para fijarlo aquí</value></data>
   <data name="FavoritesTitle" xml:space="preserve"><value>Favoritos</value></data>
   <data name="NewFavorite" xml:space="preserve"><value>Nuevo</value></data>
   <data name="MultipleReceivers" xml:space="preserve"><value>Enviar a varios dispositivos</value></data>
@@ -103,7 +103,7 @@
   <data name="HistoryDeleteAllConfirm" xml:space="preserve"><value>¿Eliminar el historial de recepción?</value></data>
   <data name="HistoryDeleteAllConfirmMessage" xml:space="preserve"><value>Solo se elimina la lista local. Los archivos guardados no se eliminan.</value></data>
   <data name="HistoryDeleteItem" xml:space="preserve"><value>Quitar del historial</value></data>
-  <data name="HistoryEmpty" xml:space="preserve"><value>No hay historial de recepción</value></data>
+  <data name="HistoryEmpty" xml:space="preserve"><value>No hay historial de recepción; los archivos recibidos se enumeran aquí automáticamente</value></data>
   <data name="HistoryEntryActions" xml:space="preserve"><value>Acciones para {file}</value></data>
   <data name="HistoryInfo" xml:space="preserve"><value>Información</value></data>
   <data name="HistoryInfoFileName" xml:space="preserve"><value>Nombre del archivo</value></data>
@@ -324,8 +324,8 @@
   <data name="SettingsMulticast" xml:space="preserve"><value>Dirección de multidifusión</value></data>
   <data name="SettingsMulticastDescription" xml:space="preserve"><value>Dirección del grupo de multidifusión IPv4 para detectar dispositivos</value></data>
   <data name="SettingsMulticastWarning" xml:space="preserve"><value>Las direcciones personalizadas deben coincidir en todos los dispositivos; predeterminada: {group}</value></data>
-  <data name="SettingsMinimizeToTray" xml:space="preserve"><value>Minimizar a la bandeja al cerrar</value></data>
-  <data name="SettingsMinimizeToTrayDescription" xml:space="preserve"><value>Ocultar la ventana principal y seguir en segundo plano</value></data>
+  <data name="SettingsMinimizeToTray" xml:space="preserve"><value>Ejecutar en la bandeja</value></data>
+  <data name="SettingsMinimizeToTrayDescription" xml:space="preserve"><value>Permanecer en la bandeja tras el inicio y al cerrar; la ventana principal se abre en cualquier momento desde la bandeja</value></data>
   <data name="SettingsTrayClickOpensFlyout" xml:space="preserve"><value>Acción al hacer clic en el icono de la bandeja</value></data>
   <data name="SettingsTrayClickOpensFlyoutDescription" xml:space="preserve"><value>Elegir qué se abre al hacer clic en el icono de la bandeja</value></data>
   <data name="SettingsTrayClickOpenPanel" xml:space="preserve"><value>Abrir panel de la bandeja</value></data>
@@ -396,7 +396,7 @@
   <data name="TrayFromPeer" xml:space="preserve"><value>De {peer}</value></data>
   <data name="TrayHistoryTab" xml:space="preserve"><value>Historial</value></data>
   <data name="TrayNearbyTab" xml:space="preserve"><value>Cercanos</value></data>
-  <data name="TrayNoDevices" xml:space="preserve"><value>No hay dispositivos cercanos</value></data>
+  <data name="TrayNoDevices" xml:space="preserve"><value>No hay dispositivos cercanos; compruebe que el otro dispositivo ejecute AirLane o LocalSend en la misma red</value></data>
   <data name="TrayOpen" xml:space="preserve"><value>Abrir AirLane</value></data>
   <data name="TrayMenuOpen" xml:space="preserve"><value>Abrir</value></data>
   <data name="TrayReportBug" xml:space="preserve"><value>Informar de un error</value></data>
@@ -406,6 +406,7 @@
   <data name="TrayReceiveOff" xml:space="preserve"><value>Desactivado</value></data>
   <data name="TrayReceiveOn" xml:space="preserve"><value>Activado</value></data>
   <data name="TrayReceiveService" xml:space="preserve"><value>Servicio de recepción</value></data>
+  <data name="TrayServiceStoppedHint" xml:space="preserve"><value>El servicio de recepción está desactivado; actívelo arriba para encontrar dispositivos cercanos</value></data>
   <data name="TrayToPeer" xml:space="preserve"><value>A {peer}</value></data>
   <data name="TrayTooltip" xml:space="preserve"><value>AirLane</value></data>
   <data name="TrayWaitingReceive" xml:space="preserve"><value>Esperando recepción</value></data>

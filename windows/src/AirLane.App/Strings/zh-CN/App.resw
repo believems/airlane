@@ -88,7 +88,7 @@
   <data name="FavoriteDeviceName" xml:space="preserve"><value>收藏设备名称</value></data>
   <data name="FavoriteIpAddress" xml:space="preserve"><value>收藏设备 IP 地址</value></data>
   <data name="FavoritePort" xml:space="preserve"><value>收藏设备端口</value></data>
-  <data name="FavoritesEmpty" xml:space="preserve"><value>暂无收藏设备</value></data>
+  <data name="FavoritesEmpty" xml:space="preserve"><value>暂无收藏设备；在设备详情中设为收藏后即可固定在此</value></data>
   <data name="FavoritesTitle" xml:space="preserve"><value>收藏夹</value></data>
   <data name="NewFavorite" xml:space="preserve"><value>新建</value></data>
   <data name="MultipleReceivers" xml:space="preserve"><value>发送给多个设备</value></data>
@@ -103,7 +103,7 @@
   <data name="HistoryDeleteAllConfirm" xml:space="preserve"><value>删除接收历史？</value></data>
   <data name="HistoryDeleteAllConfirmMessage" xml:space="preserve"><value>这只会清空本机历史列表，不会删除已经保存到磁盘的文件。</value></data>
   <data name="HistoryDeleteItem" xml:space="preserve"><value>从历史记录中删除</value></data>
-  <data name="HistoryEmpty" xml:space="preserve"><value>暂无接收历史</value></data>
+  <data name="HistoryEmpty" xml:space="preserve"><value>暂无接收历史；收到的文件会自动记录在这里</value></data>
   <data name="HistoryEntryActions" xml:space="preserve"><value>{file} 的操作</value></data>
   <data name="HistoryInfo" xml:space="preserve"><value>信息</value></data>
   <data name="HistoryInfoFileName" xml:space="preserve"><value>文件名</value></data>
@@ -328,8 +328,8 @@
   <data name="SettingsMulticast" xml:space="preserve"><value>多播地址</value></data>
   <data name="SettingsMulticastDescription" xml:space="preserve"><value>用于发现附近设备的 IPv4 多播组地址</value></data>
   <data name="SettingsMulticastWarning" xml:space="preserve"><value>自定义多播地址需与其他设备一致，默认地址为 {group}</value></data>
-  <data name="SettingsMinimizeToTray" xml:space="preserve"><value>关闭时最小化到托盘</value></data>
-  <data name="SettingsMinimizeToTrayDescription" xml:space="preserve"><value>隐藏主窗口并继续在后台运行</value></data>
+  <data name="SettingsMinimizeToTray" xml:space="preserve"><value>在托盘中运行</value></data>
+  <data name="SettingsMinimizeToTrayDescription" xml:space="preserve"><value>启动后驻留托盘，关闭窗口时不再退出；主窗口可随时从托盘打开</value></data>
   <data name="SettingsTrayClickOpensFlyout" xml:space="preserve"><value>托盘图标单击操作</value></data>
   <data name="SettingsTrayClickOpensFlyoutDescription" xml:space="preserve"><value>选择单击托盘图标时打开的界面</value></data>
   <data name="SettingsTrayClickOpenPanel" xml:space="preserve"><value>打开托盘面板</value></data>
@@ -400,7 +400,7 @@
   <data name="TrayFromPeer" xml:space="preserve"><value>来自 {peer}</value></data>
   <data name="TrayHistoryTab" xml:space="preserve"><value>历史</value></data>
   <data name="TrayNearbyTab" xml:space="preserve"><value>附近</value></data>
-  <data name="TrayNoDevices" xml:space="preserve"><value>附近没有设备</value></data>
+  <data name="TrayNoDevices" xml:space="preserve"><value>附近没有设备；请确认对方设备已在同一网络打开 AirLane 或 LocalSend</value></data>
   <data name="TrayOpen" xml:space="preserve"><value>打开 AirLane</value></data>
   <data name="TrayMenuOpen" xml:space="preserve"><value>打开</value></data>
   <data name="TrayReportBug" xml:space="preserve"><value>报告 Bug</value></data>
@@ -410,6 +410,7 @@
   <data name="TrayReceiveOff" xml:space="preserve"><value>关闭</value></data>
   <data name="TrayReceiveOn" xml:space="preserve"><value>开启</value></data>
   <data name="TrayReceiveService" xml:space="preserve"><value>接收服务</value></data>
+  <data name="TrayServiceStoppedHint" xml:space="preserve"><value>接收服务已停止；在上方开启后即可发现附近设备</value></data>
   <data name="TrayToPeer" xml:space="preserve"><value>发送到 {peer}</value></data>
   <data name="TrayTooltip" xml:space="preserve"><value>AirLane</value></data>
   <data name="TrayWaitingReceive" xml:space="preserve"><value>等待接收</value></data>

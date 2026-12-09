@@ -70,6 +70,9 @@ public sealed class NetworkInterfacesPageTests
         {
             LanguageIndex = 2,
             Alias = "isolated draft",
+            // Pin the unrelated-setting baseline so the flip below stays a
+            // real change regardless of the product default.
+            MinimizeToTray = false,
             NetworkWhitelist = allowlist ? patterns : null,
             NetworkBlacklist = allowlist ? null : patterns
         });
