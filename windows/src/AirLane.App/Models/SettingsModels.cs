@@ -97,8 +97,8 @@ sealed record AppSettings(
     public static readonly AppSettings Default = new(
         Alias: string.IsNullOrWhiteSpace(Environment.UserName) ? Environment.MachineName : Environment.UserName,
         AutoSave: AutoSaveMode.Off,
-        // Ask keeps the historical confirm-every-request behavior for existing installs.
-        ReceiveAccess: ReceiveAccessMode.Ask,
+        // 对齐 macOS ReceivePolicy 默认 full_access；老存档的显式档位由解析层保留。
+        ReceiveAccess: ReceiveAccessMode.FullAccess,
         ThemeIndex: 0,
         LanguageIndex: 0,
         MinimizeToTray: true,

@@ -10,15 +10,15 @@ namespace AirLane.App.WinUI.Tests;
 public sealed class ReceiveAccessTests
 {
     [TestMethod]
-    public void EmptySettingsFallBackToAskAndInvalidValuesKeepTheDefault()
+    public void EmptySettingsFallBackToFullAccessAndInvalidValuesKeepTheDefault()
     {
         var legacy = JsonSerializer.Deserialize("{}", AppSettingsJsonContext.Default.AppSettingsFile)!.ToSettings();
-        Assert.AreEqual(ReceiveAccessMode.Ask, legacy.ReceiveAccess, "Ask preserves the confirm-every-request behavior of existing installs.");
+        Assert.AreEqual(ReceiveAccessMode.FullAccess, legacy.ReceiveAccess, "New installs follow the shared macOS full-access default.");
 
         var invalid = JsonSerializer.Deserialize(
-            """{"receive-access":"surprise"}""",
+            """{"ReceiveAccess":"surprise"}""",
             AppSettingsJsonContext.Default.AppSettingsFile)!.ToSettings();
-        Assert.AreEqual(ReceiveAccessMode.Ask, invalid.ReceiveAccess);
+        Assert.AreEqual(ReceiveAccessMode.FullAccess, invalid.ReceiveAccess);
 
         var caseInsensitive = JsonSerializer.Deserialize(
             """{"ReceiveAccess":"TRUSTED_ONLY"}""",
