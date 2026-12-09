@@ -119,7 +119,8 @@ static class SendPageVisuals
         IntlAccessor t,
         LocalSendNodeState state,
         string? discoveryWarning,
-        bool isWideLayout)
+        bool isWideLayout,
+        Element? searchingAnimation = null)
     {
         var description = state switch
         {
@@ -136,7 +137,7 @@ static class SendPageVisuals
         return Grid(
                 columns: [GridSize.Star()],
                 rows: [GridSize.Star(isWideLayout ? 3 : 1), GridSize.Star(isWideLayout ? 2 : 1)],
-                Component<SendDiscoveryVisual, SendDiscoveryVisualProps>(new(state))
+                (searchingAnimation ?? Component<SendDiscoveryVisual, SendDiscoveryVisualProps>(new(state)))
                     .HAlign(HorizontalAlignment.Center)
                     .VAlign(VerticalAlignment.Bottom)
                     .Grid(row: 0),

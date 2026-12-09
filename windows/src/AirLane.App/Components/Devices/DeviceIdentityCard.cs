@@ -21,7 +21,8 @@ sealed record DeviceIdentityCardProps(
     string? SecondaryAutomationName = null,
     Action<FrameworkElement?>? OnSecondaryClick = null,
     bool IsFavorite = false,
-    string? NavigationAnimationKey = null);
+    string? NavigationAnimationKey = null,
+    Action<FrameworkElement?>? ElementChanged = null);
 
 sealed class DeviceIdentityCard : Component<DeviceIdentityCardProps>
 {
@@ -82,6 +83,7 @@ sealed class DeviceIdentityCard : Component<DeviceIdentityCardProps>
             .OnMountAdd(element =>
             {
                 cardRef.Current = element;
+                Props.ElementChanged?.Invoke(element);
             })
             .OnUnmountAdd(ReleaseCard);
 
@@ -113,6 +115,7 @@ sealed class DeviceIdentityCard : Component<DeviceIdentityCardProps>
                 return;
 
             cardRef.Current = null;
+            Props.ElementChanged?.Invoke(null);
         }
     }
 }

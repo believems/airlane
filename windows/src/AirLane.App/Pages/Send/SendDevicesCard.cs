@@ -25,7 +25,8 @@ sealed record SendDevicesCardProps(
     Action<LocalSendDevice, FrameworkElement?> SelectDevice,
     Action<LocalSendDevice> OpenDetails,
     Action<LocalSendDevice, FavoriteDevice?> ChangeFavorite,
-    Action<LocalSendDevice> VerifyDevice);
+    Action<LocalSendDevice> VerifyDevice,
+    Element? SearchingAnimation = null);
 
 sealed class SendDevicesCard : Component<SendDevicesCardProps>
 {
@@ -39,7 +40,8 @@ sealed class SendDevicesCard : Component<SendDevicesCardProps>
                     t,
                     Props.Runtime.NodeState,
                     Props.Runtime.DiscoveryWarning,
-                    Props.IsWideLayout)
+                    Props.IsWideLayout,
+                    Props.SearchingAnimation)
                 .VAlign(VerticalAlignment.Stretch),
             _ => VStack(8,
             [
