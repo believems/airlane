@@ -79,6 +79,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     private var currentTransferProgress: Double = 0
     private var currentTransferTarget: String = ""
     private var transferProgressMenuItem: NSMenuItem?
+    private var statusItemBadgeView: StatusItemBadgeView?
     private var isStatusMenuOpen = false
     private var pendingStatusMenuRefresh = false
     private var settingsWindowController: AirLaneSettingsWindowController?
@@ -1201,6 +1202,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     private func refreshStatusItemActivityIndicator() {
         let hasActiveTransfer = runtimeTransfersByID.values.contains { !$0.status.isTerminal }
         updateStatusItemIcon(showDot: isRequestingInBackground || hasActiveTransfer)
+        statusItemBadgeView?.update(count: StatusItemBadgeView.badgeCount(for: Array(runtimeTransfersByID.values)))
     }
 
     func saveDevices() {
@@ -2367,6 +2369,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             dropView.autoresizingMask = [.width, .height]
             dropView.delegate = self
             button.addSubview(dropView)
+
+            let badgeView = StatusItemBadgeView()
+            badgeView.autoresizingMask = [.minXMargin, .minYMargin]
+            button.addSubview(badgeView)
+            statusItemBadgeView = badgeView
         }
 
         // Initialize Drop Zone Window
@@ -4763,6 +4770,78 @@ private final class SelfTestExitState: @unchecked Sendable {
     var code: Int32 = 0
 }
 
+/// Menu bar count badge overlay on the status item button: in-flight
+/// incoming file transfers (pending confirmation included, text messages
+/// excluded, capped at 9+), mirroring the Windows taskbar overlay semantics.
+final class StatusItemBadgeView: NSView {
+    static let maximumVisibleCount = 9
+
+    private let label = NSTextField(labelWithString: "")
+    private let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .bold)
+    private var count = 0
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.systemRed.cgColor
+        label.font = badgeFont
+        label.textColor = .white
+        label.alignment = .center
+        label.backgroundColor = .clear
+        label.isBordered = false
+        addSubview(label)
+        isHidden = true
+        renderCount()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Nil while hidden; the visible badge text otherwise.
+    var displayedText: String? {
+        isHidden ? nil : label.stringValue
+    }
+
+    func update(count newCount: Int) {
+        count = max(newCount, 0)
+        isHidden = count == 0
+        renderCount()
+    }
+
+    /// Badge count over a transfer-record snapshot: files of in-flight
+    /// incoming transfers, including those still awaiting confirmation.
+    /// Text-only deliveries (preview-based clipboard messages) do not count.
+    nonisolated static func badgeCount(for records: [TransferRecord]) -> Int {
+        records
+            .filter { $0.direction == .incoming && !$0.status.isTerminal && $0.previewText == nil }
+            .reduce(0) { $0 + $1.files.count }
+    }
+
+    private func renderCount() {
+        let text = count > Self.maximumVisibleCount ? "\(Self.maximumVisibleCount)+" : "\(count)"
+        label.stringValue = text
+        let textSize = (text as NSString).size(withAttributes: [.font: badgeFont])
+        let badgeWidth = ceil(textSize.width) + 10
+        let badgeHeight: CGFloat = 13
+        frame.size = NSSize(width: badgeWidth, height: badgeHeight)
+        if let superviewBounds = superview?.bounds {
+            frame.origin = NSPoint(
+                x: superviewBounds.maxX - badgeWidth - 2,
+                y: superviewBounds.maxY - badgeHeight - 1
+            )
+        }
+        layer?.cornerRadius = badgeHeight / 2
+        layer?.masksToBounds = true
+        label.frame = NSRect(
+            x: (badgeWidth - ceil(textSize.width)) / 2,
+            y: (badgeHeight - ceil(textSize.height)) / 2,
+            width: ceil(textSize.width),
+            height: ceil(textSize.height)
+        )
+    }
+}
+
 private final class SelfTestTextCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var value: String?
@@ -4965,6 +5044,81 @@ private enum SelfTestRunner {
                 revealURLs: [firstFile]
             )
             await service.postTransferFailed(title: "selftest", body: "selftest")
+        }
+
+        // Menu bar badge semantics: files of in-flight incoming transfers
+        // (pending confirmation included), text deliveries excluded, 9+ cap,
+        // hidden at zero.
+        let badgeCase = await runCase("STATUS_BADGE_COUNT") {
+            let file = { (id: String) in
+                TransferFileRecord(id: id, name: "\(id).bin", mimeType: "application/octet-stream", size: 1)
+            }
+            let peer = PeerIdentity(id: "peer", alias: "Phone")
+            let pending = TransferRecord(
+                direction: .incoming,
+                source: .remotePeer,
+                peer: peer,
+                files: [file("a"), file("b")],
+                status: .awaitingAcceptance
+            )
+            let transferring = TransferRecord(
+                direction: .incoming,
+                source: .remotePeer,
+                peer: peer,
+                files: [file("c")],
+                status: .transferring
+            )
+            let textMessage = TransferRecord(
+                direction: .incoming,
+                source: .remotePeer,
+                peer: peer,
+                files: [TransferFileRecord(id: "t", name: "clipboard.txt", mimeType: "text/plain", size: 12)],
+                status: .awaitingAcceptance,
+                previewText: "hello"
+            )
+            let outgoing = TransferRecord(
+                direction: .outgoing,
+                source: .filePicker,
+                peer: peer,
+                files: [file("d"), file("e"), file("f")],
+                status: .transferring
+            )
+            let finished = TransferRecord(
+                direction: .incoming,
+                source: .remotePeer,
+                peer: peer,
+                files: [file("g"), file("h")],
+                status: .completed
+            )
+            let count = StatusItemBadgeView.badgeCount(for: [pending, transferring, textMessage, outgoing, finished])
+            guard count == 3 else {
+                throw selfTestError(43, "Badge count was \(count), expected 3")
+            }
+
+            var zeroHidden = false
+            var cappedText: String?
+            var digitText: String?
+            await MainActor.run {
+                let badgeView = StatusItemBadgeView()
+                badgeView.update(count: 0)
+                zeroHidden = badgeView.displayedText == nil
+                badgeView.update(count: 12)
+                cappedText = badgeView.displayedText
+                badgeView.update(count: 7)
+                digitText = badgeView.displayedText
+            }
+            guard zeroHidden else {
+                throw selfTestError(44, "Zero count must hide the badge")
+            }
+            guard cappedText == "9+" else {
+                throw selfTestError(45, "Counts above 9 must cap at 9+")
+            }
+            guard digitText == "7" else {
+                throw selfTestError(46, "Counts up to 9 must render as digits")
+            }
+        }
+        guard badgeCase.success else {
+            throw selfTestError(47, "STATUS_BADGE_COUNT failed: \(badgeCase.errorDescription ?? "nil")")
         }
 
         let port = UInt16(54_000 + Int.random(in: 0..<1_000))
