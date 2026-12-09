@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 双端品牌统一级对齐落地：macOS 通知模块（含 ask 策略修复）+ 图标资产工厂；Windows 视觉资产/文案/版本落位。版本 0.1。
+**Goal:** 双端形态对齐级落地：macOS 通知模块（含 ask 策略修复）+ 图标资产工厂；Windows 托盘优先形态调整+视觉资产/文案/版本落位。版本 0.1。
 
-**Architecture:** macOS 域在本机施工（feature/m1-fork-adoption 分支延续，含图标资产工厂产出推 Gitee）；Windows 域在 Windows 侧执行（feature/m1-windows 分支延续，Gitee 取码，编码+构建+验证闭环回执）。
+**Architecture:** macOS 域在本机施工（feature/m1-fork-adoption 分支延续，含图标资产工厂产出推 Gitee）；Windows 域在 Windows 侧执行（feature/m1-windows 分支延续，Gitee 取码，编码+构建+验证闭环回执）。形态对齐（BOSS 二次拍板）：Windows 默认启动托盘+flyout 日常主界面+主窗口管理台化（spec F 节）。
 
 **Tech Stack:** macOS——Swift（UserNotifications / NSAlert 决策通道）、iconutil 资产链；Windows——Reactor C#、MSIX 资产、dotnet。
 
@@ -74,6 +74,19 @@
 - [ ] Step 2: 门禁全跑（build+SelfTests+残留 grep）
 - [ ] Step 3: Commit `chore(macos): 0.1 版本落位（版本三键+bundle id 定稿）`
 - [ ] Step 4: 协调席验收（回执后 git show 核验）→ 通知三场景实测留给 BOSS（GUI 配合项，用 build.sh 产物）
+
+### Task W0: Windows 形态对齐——托盘优先管理台化（Windows 侧，BOSS 手动）
+
+**Files:**
+- Modify: 启动行为（AppShell.cs 启动路径 / AppSettingsService 默认值——「最小化到托盘」升级为默认，启动不弹主窗口；偏好可逆）
+- Modify: 托盘 flyout 强化确认（TrayFlyoutPanel 设备行/拖拽直发/传输卡为日常主界面；视觉语言与 macOS 菜单设备项同构微调——可选）
+- Verify: 主窗口保留全部页面（管理台可达性不减）
+
+- [ ] Step 1: 启动默认到托盘（设置默认值调整；启动路径不弹 AppShell 主窗）
+- [ ] Step 2: flyout 视觉与设备行样式对齐（紧凑行：图标+名称+状态点——与 macOS 菜单栏设备项同构）
+- [ ] Step 3: `dotnet build AirLane.slnx` 零 error + 运行验证（启动仅托盘图标，flyout 可用，主窗口可从托盘菜单打开）
+- [ ] Step 4: Commit `feat(windows): 托盘优先形态（默认启动托盘+flyout 主界面+主窗口管理台化）`
+- [ ] Step 5: 推 Gitee + 回执（含启动行为截图：无主窗弹出+托盘 flyout 展开）
 
 ### Task W1: Windows 视觉资产替换（Windows 侧，BOSS 手动）
 
