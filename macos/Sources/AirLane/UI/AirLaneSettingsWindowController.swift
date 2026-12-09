@@ -120,6 +120,8 @@ struct AirLaneSettingsSnapshot: Equatable {
     var receivedHistory: [AirLaneTransferSummary]
     var receivePolicy: String
     var notificationsEnabled: Bool
+    var pinEnabled: Bool
+    var pinCode: String
     var downloadDestination: String
     var mediaDestination: String
     var screenshotWatchFolder: String
@@ -154,6 +156,8 @@ final class AirLaneSettingsStore: ObservableObject {
         let runDiagnostics: () -> Void
         let setReceivePolicy: (String) -> Void
         let setNotificationsEnabled: (Bool) -> Void
+        let setPinEnabled: (Bool) -> Void
+        let setPinCode: () -> Void
         let setHistoryLimitPerDirection: (Int) -> Void
         let trustKnownDevice: () -> Void
         let revokeTrustedPeer: (String) -> Void

@@ -918,6 +918,29 @@ struct AirLaneSettingsView: View {
             )
 
             SettingsToggleRow(
+                title: "PIN Protection",
+                detail: "Require a PIN before a sender can start an upload. Set a code to activate it.",
+                isOn: Binding(
+                    get: { snapshot.pinEnabled },
+                    set: { store.actions.setPinEnabled($0) }
+                )
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=receiving-pin",
+                order: startOrder + 1
+            )
+
+            SettingsInlineCommandRow(
+                title: "Set PIN…",
+                symbolName: "key.horizontal",
+                action: { store.actions.setPinCode() }
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=receiving-pin-code",
+                order: startOrder + 2
+            )
+
+            SettingsToggleRow(
                 title: "Notifications",
                 detail: "Alert for incoming requests and transfer results.",
                 isOn: Binding(
@@ -927,7 +950,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=receiving-notifications",
-                order: startOrder + 1
+                order: startOrder + 3
             )
 
             SettingsDestinationRow(
@@ -937,7 +960,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=receiving-files",
-                order: startOrder + 2
+                order: startOrder + 4
             )
 
             SettingsDestinationRow(
@@ -947,7 +970,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=receiving-media",
-                order: startOrder + 3
+                order: startOrder + 5
             )
 
         case .settingsTrustedDevices:

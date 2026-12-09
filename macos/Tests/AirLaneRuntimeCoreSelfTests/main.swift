@@ -168,6 +168,25 @@ struct AirLaneRuntimeCoreSelfTests {
         let notificationRoundTrip = try await store.load()
         try expect(notificationRoundTrip.configuration.notificationsEnabled == false, "notification preference should round-trip")
 
+        // Configurations written before the PIN fields existed must load with
+        // the PIN gate off instead of being treated as corrupt.
+        var prePinJSON = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(notificationConfiguration)) as? [String: Any]
+        prePinJSON?.removeValue(forKey: "pinEnabled")
+        prePinJSON?.removeValue(forKey: "pinCode")
+        try JSONSerialization.data(withJSONObject: prePinJSON ?? [:]).write(to: fileURL)
+        let prePinLoaded = try await store.load()
+        try expect(prePinLoaded.configuration.pinEnabled == false, "legacy configuration should default the PIN gate off")
+        try expect(prePinLoaded.configuration.pinCode.isEmpty, "legacy configuration should default the PIN code empty")
+        try expect(prePinLoaded.warning == nil, "legacy configuration should not be treated as corrupt")
+
+        var pinConfiguration = prePinLoaded.configuration
+        pinConfiguration.pinEnabled = true
+        pinConfiguration.pinCode = " 4321 "
+        try await store.save(pinConfiguration)
+        let pinRoundTrip = try await store.load()
+        try expect(pinRoundTrip.configuration.pinEnabled == true, "PIN preference should round-trip")
+        try expect(pinRoundTrip.configuration.pinCode == "4321", "PIN code should be trimmed when persisted")
+
         configuration.preferredTargetID = "peer-1"
         configuration.receivePolicy = .trustedOnly
         configuration.trustedPeerFingerprints = ["AA:BB", "aabb"]

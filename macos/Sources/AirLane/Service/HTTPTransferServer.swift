@@ -91,8 +91,13 @@ actor HTTPTransferServer {
     // Receiver Interception Callbacks
     var onTransferRequest: (@Sendable (TransferRequest) async -> Bool)?
     var getSaveDirectory: (@Sendable (FileDto) -> URL)?
+    // PIN gate: runs inside handlePrepareUpload before the request is parsed
+    // or registered, so a rejected sender (wrong or missing ?pin=) gets 401
+    // and never reaches the receive decision callback — ask-policy
+    // notifications only fire for senders that cleared the gate.
+    var onPinValidation: (@Sendable (String?) async -> Bool)?
     private var listenerState = "stopped"
-    
+
     // Receiver Progress Callbacks
     var onProgress: (@Sendable (String, Double) -> Void)?
     var onTransferComplete: (@Sendable (String, Bool, String?) -> Void)?
@@ -103,6 +108,10 @@ actor HTTPTransferServer {
     
     func setOnTransferRequest(_ callback: @escaping @Sendable (TransferRequest) async -> Bool) {
         self.onTransferRequest = callback
+    }
+
+    func setOnPinValidation(_ callback: (@Sendable (String?) async -> Bool)?) {
+        self.onPinValidation = callback
     }
     
     func setGetSaveDirectory(_ callback: @escaping @Sendable (FileDto) -> URL) {
@@ -989,6 +998,16 @@ actor HTTPTransferServer {
     }
     
     private func handlePrepareUpload(request: HTTPRawRequest) async -> HTTPRawResponse {
+        // PIN gate runs before parsing or registering the request: a rejected
+        // sender answers 401 without a transfer record, without staging, and
+        // without waking the receive decision callback.
+        if let validatePin = onPinValidation {
+            let submittedPin = request.queryParams["pin"]
+            guard await validatePin(submittedPin) else {
+                logTransfer("🔐 PIN rejected for prepare-upload from \(request.queryParams["pin"] == nil ? "peer without pin" : "peer with wrong pin").")
+                return HTTPRawResponse(statusCode: 401, body: "Unauthorized".data(using: .utf8)!)
+            }
+        }
         do {
             let dto = try JSONDecoder().decode(PrepareUploadRequestDto.self, from: request.body)
             guard !dto.files.isEmpty, dto.files.count <= 512 else {

@@ -48,6 +48,8 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
     public var transportPreference: TransportPreference
     public var historyLimitPerDirection: Int
     public var notificationsEnabled: Bool
+    public var pinEnabled: Bool
+    public var pinCode: String
 
     public init(
         version: Int = airLaneConfigurationVersion,
@@ -63,7 +65,9 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         mediaDestination: String = "~/Downloads",
         transportPreference: TransportPreference = .https,
         historyLimitPerDirection: Int = 30,
-        notificationsEnabled: Bool = true
+        notificationsEnabled: Bool = true,
+        pinEnabled: Bool = false,
+        pinCode: String = ""
     ) {
         self.version = version
         self.preferredTargetID = preferredTargetID
@@ -79,11 +83,14 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         self.transportPreference = transportPreference
         self.historyLimitPerDirection = historyLimitPerDirection
         self.notificationsEnabled = notificationsEnabled
+        self.pinEnabled = pinEnabled
+        self.pinCode = pinCode
     }
 
-    // Configurations persisted before the notifications field existed lack the
-    // key; they decode with the default (enabled) instead of failing the
-    // strict decode and discarding the whole file. All other keys stay strict.
+    // Configurations persisted before the notifications and PIN fields
+    // existed lack those keys; they decode with the defaults instead of
+    // failing the strict decode and discarding the whole file. All other
+    // keys stay strict.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decode(Int.self, forKey: .version)
@@ -100,6 +107,8 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         transportPreference = try container.decode(TransportPreference.self, forKey: .transportPreference)
         historyLimitPerDirection = try container.decode(Int.self, forKey: .historyLimitPerDirection)
         notificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
+        pinEnabled = try container.decodeIfPresent(Bool.self, forKey: .pinEnabled) ?? false
+        pinCode = try container.decodeIfPresent(String.self, forKey: .pinCode) ?? ""
     }
 
     public func normalized() throws -> AirLaneRuntimeConfiguration {
@@ -113,6 +122,7 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         let preferredTargetID = preferredTargetID?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let downloadDestination = downloadDestination.trimmingCharacters(in: .whitespacesAndNewlines)
         let mediaDestination = mediaDestination.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pinCode = pinCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !downloadDestination.isEmpty else {
             throw RuntimeConfigurationError.invalidDestination("downloadDestination")
         }
@@ -152,7 +162,9 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
             mediaDestination: mediaDestination,
             transportPreference: transportPreference,
             historyLimitPerDirection: historyLimitPerDirection,
-            notificationsEnabled: notificationsEnabled
+            notificationsEnabled: notificationsEnabled,
+            pinEnabled: pinEnabled,
+            pinCode: pinCode
         )
     }
 

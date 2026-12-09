@@ -38,6 +38,7 @@ actor FileSender {
         case invalidURL
         case noFiles
         case declined(Int)
+        case pinRejected
         case unexpectedStatus(Int, String)
         case malformedResponse(String)
         case fallbackTooLarge(Int64)
@@ -50,6 +51,8 @@ actor FileSender {
                 return "No readable files were selected"
             case .declined:
                 return "The receiver declined the transfer"
+            case .pinRejected:
+                return "The receiver rejected the PIN"
             case let .unexpectedStatus(status, body):
                 return body.isEmpty ? "The receiver returned HTTP \(status)" : "HTTP \(status): \(body)"
             case let .malformedResponse(message):
@@ -77,6 +80,11 @@ actor FileSender {
     private var onAccepted: (@Sendable () -> Void)?
     private var onCancelled: (@Sendable () -> Void)?
 
+    /// A peer that gated prepare-upload behind a PIN answers 401. The sender
+    /// asks the UI layer for the PIN (device alias in, PIN out; nil means the
+    /// user abandoned the prompt) and retries the request once with ?pin=.
+    private var onPinRequired: (@Sendable (String) async -> String?)?
+
     init(
         fingerprint: String,
         localProtocol: ProtocolType = .https,
@@ -102,6 +110,10 @@ actor FileSender {
 
     func setOnCancelled(_ callback: @escaping @Sendable () -> Void) {
         onCancelled = callback
+    }
+
+    func setOnPinRequired(_ callback: (@Sendable (String) async -> String?)?) {
+        onPinRequired = callback
     }
 
     @discardableResult
@@ -252,7 +264,7 @@ actor FileSender {
                 )
             } catch {
                 guard !isCancellation(error, transferID: transferID) else { throw CancellationError() }
-                guard !isDecline(error), !isCertificateFailure(error), let campusFallback else { throw error }
+                guard !isDecline(error), !isCertificateFailure(error), !Self.isPinRejection(error), let campusFallback else { throw error }
                 logTransfer("⚠️ Direct transfer to \(device.alias) failed; trying bounded campus fallback: \(error.localizedDescription)")
                 if let remoteSession = activeTransfers[transferID]?.remoteSession {
                     await sendRemoteCancellation(remoteSession)
@@ -338,8 +350,7 @@ actor FileSender {
             files: context.files
         )
         let body = try JSONEncoder().encode(requestDTO)
-        let prepareURL = try endpointURL(device: device, scheme: scheme, path: "/api/localsend/v2/prepare-upload")
-        var request = URLRequest(url: prepareURL)
+        var request = URLRequest(url: try prepareUploadURL(device: device, scheme: scheme))
         request.httpMethod = "POST"
         request.httpBody = body
         request.timeoutInterval = 30
@@ -348,12 +359,23 @@ actor FileSender {
         request.setValue("LocalSend/\(appVersion)", forHTTPHeaderField: "User-Agent")
         request.setValue("close", forHTTPHeaderField: "Connection")
 
-        let result = try await performWithOneRetry(
+        var result = try await performWithOneRetry(
             transferID: transferID,
             request: request,
             device: device,
             timeout: 30
         )
+        if result.statusCode == 401 {
+            let submittedPin = try await resolvePeerPin(device: device, rejectedBody: result.body)
+            request.url = try prepareUploadURL(device: device, scheme: scheme, pin: submittedPin)
+            result = try await performWithOneRetry(
+                transferID: transferID,
+                request: request,
+                device: device,
+                timeout: 30
+            )
+            if result.statusCode == 401 { throw SenderError.pinRejected }
+        }
         if result.statusCode == 403 { throw SenderError.declined(result.statusCode) }
         guard result.statusCode == 200 || result.statusCode == 204 else {
             throw SenderError.unexpectedStatus(
@@ -393,6 +415,32 @@ actor FileSender {
                 }
             }
         }
+    }
+
+    private func prepareUploadURL(device: Device, scheme: String, pin: String? = nil) throws -> URL {
+        var components = URLComponents(
+            url: try endpointURL(device: device, scheme: scheme, path: "/api/localsend/v2/prepare-upload"),
+            resolvingAgainstBaseURL: false
+        )!
+        if let pin, !pin.isEmpty {
+            components.queryItems = [URLQueryItem(name: "pin", value: pin)]
+        }
+        guard let url = components.url else { throw SenderError.invalidURL }
+        return url
+    }
+
+    /// The receiver answered prepare-upload with 401. Ask the UI layer for
+    /// the PIN and retry once with ?pin= — a PIN the receiver still rejects
+    /// becomes .pinRejected, while an abandoned prompt cancels the transfer.
+    private func resolvePeerPin(device: Device, rejectedBody: Data) async throws -> String {
+        guard let requestPin = onPinRequired else {
+            throw SenderError.unexpectedStatus(401, String(data: rejectedBody, encoding: .utf8) ?? "")
+        }
+        guard let submittedPin = await requestPin(device.alias),
+              !submittedPin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CancellationError()
+        }
+        return submittedPin.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func upload(
@@ -650,6 +698,15 @@ actor FileSender {
         return false
     }
 
+    /// A PIN rejection is the receiver's deliberate answer, not a connectivity
+    /// failure — campus fallback must not route around the peer's PIN gate.
+    /// Exposed for consumers and self-tests that only see the Error value.
+    static func isPinRejection(_ error: Error) -> Bool {
+        if case SenderError.pinRejected = error { return true }
+        if case let SenderError.unexpectedStatus(status, _) = error, status == 401 { return true }
+        return false
+    }
+
     private func isCertificateFailure(_ error: Error) -> Bool {
         let code = (error as NSError).code
         return [
@@ -678,6 +735,7 @@ actor FileSender {
 
     private func failureCode(for error: Error) -> String {
         if isCertificateFailure(error) { return "certificate_mismatch" }
+        if Self.isPinRejection(error) { return "pin_rejected" }
         if isRetryable(error) { return "network_unavailable" }
         if case SenderError.malformedResponse = error { return "invalid_peer_response" }
         return "send_failed"

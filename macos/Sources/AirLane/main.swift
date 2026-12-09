@@ -774,6 +774,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             receivedHistory: receivedHistory,
             receivePolicy: runtimeConfiguration.receivePolicy.rawValue,
             notificationsEnabled: runtimeConfiguration.notificationsEnabled,
+            pinEnabled: runtimeConfiguration.pinEnabled,
+            pinCode: runtimeConfiguration.pinCode,
             downloadDestination: configuredDownloadDirectory.path,
             mediaDestination: configuredMediaDirectory.path,
             screenshotWatchFolder: ScreenshotWatcher.defaultCaptureDirectory().path,
@@ -861,6 +863,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 },
                 setNotificationsEnabled: { [weak self] enabled in
                     self?.setNotificationsEnabled(enabled)
+                },
+                setPinEnabled: { [weak self] enabled in
+                    self?.setPinEnabled(enabled)
+                },
+                setPinCode: { [weak self] in
+                    self?.showSetPinDialog()
                 },
                 setHistoryLimitPerDirection: { [weak self] limit in
                     self?.setHistoryLimitPerDirection(limit)
@@ -2194,6 +2202,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
     }
 
+    /// PIN gate for incoming prepare-upload requests: admit when the gate is
+    /// off, and compare the submitted ?pin= against the configured code
+    /// otherwise. An enabled gate without a code stays open (the settings UI
+    /// prompts for a code first, and an empty code must not lock the app out).
+    private func shouldAdmitIncomingPin(_ submittedPin: String?) -> Bool {
+        guard runtimeConfiguration.pinEnabled,
+              !runtimeConfiguration.pinCode.isEmpty else { return true }
+        return submittedPin == runtimeConfiguration.pinCode
+    }
+
     private func shouldAcceptIncomingTransfer(_ request: TransferRequest) async -> Bool {
         switch runtimeConfiguration.receivePolicy {
         case .fullAccess:
@@ -2256,6 +2274,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
 
     private func rememberIncomingRequest(_ request: TransferRequest) {
         pendingIncomingRequest = request
+    }
+
+    /// The peer answered prepare-upload with 401: prompt for its PIN with a
+    /// secure input and hand the answer back to the sender. Nil (Cancel)
+    /// abandons the transfer.
+    private func requestPeerPin(for peerAlias: String) -> String? {
+        let input = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        let alert = NSAlert()
+        alert.messageText = AirLaneLocalization.localized("PIN Required")
+        alert.informativeText = AirLaneLocalization.localized("\(peerAlias) requires a PIN before receiving. Enter it to retry the transfer.")
+        alert.alertStyle = .informational
+        alert.accessoryView = input
+        alert.addButton(withTitle: AirLaneLocalization.localized("Retry"))
+        alert.addButton(withTitle: AirLaneLocalization.localized("Cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return input.stringValue
     }
 
     /// 接收完成通知：Show in Finder 揭示实际落盘的接收文件
@@ -2874,6 +2909,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     func startTransferServer() async {
         await updateTransferSaveDirectories()
 
+        await transferServer.setOnPinValidation { [weak self] submittedPin in
+            guard let self else { return true }
+            return await self.shouldAdmitIncomingPin(submittedPin)
+        }
+
         await transferServer.setOnHealthChanged { [weak self] health in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -3122,6 +3162,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             artifactStore: transferArtifactStore
         )
         self.clipboardSender = ClipboardSender(fileSender: fileSender)
+        await fileSender.setOnPinRequired { [weak self] peerAlias in
+            await self?.requestPeerPin(for: peerAlias)
+        }
 
         startDiscovery()
 
@@ -3820,6 +3863,36 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         runtimeConfiguration.notificationsEnabled = enabled
         persistRuntimeConfiguration()
         refreshSettingsWindowIfNeeded()
+    }
+
+    private func setPinEnabled(_ enabled: Bool) {
+        runtimeConfiguration.pinEnabled = enabled
+        persistRuntimeConfiguration()
+        refreshSettingsWindowIfNeeded()
+    }
+
+    private func applyPinCode(_ code: String) {
+        runtimeConfiguration.pinCode = code
+        persistRuntimeConfiguration()
+        refreshSettingsWindowIfNeeded()
+    }
+
+    /// Secure prompt for the receiver PIN. An empty answer is allowed and
+    /// effectively disables the gate (shouldAdmitIncomingPin stays open
+    /// without a code), which the informative text spells out.
+    private func showSetPinDialog() {
+        let input = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        input.stringValue = runtimeConfiguration.pinCode
+        let alert = NSAlert()
+        alert.messageText = AirLaneLocalization.localized("Set Receiver PIN")
+        alert.informativeText = AirLaneLocalization.localized("Senders must include this PIN when they start an upload. Leave it empty to keep the PIN gate off.")
+        alert.alertStyle = .informational
+        alert.accessoryView = input
+        alert.addButton(withTitle: AirLaneLocalization.localized("Save"))
+        alert.addButton(withTitle: AirLaneLocalization.localized("Cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        applyPinCode(input.stringValue)
     }
 
     private func setHistoryLimitPerDirection(_ limit: Int) {
@@ -4659,6 +4732,19 @@ private final class SelfTestTextCapture: @unchecked Sendable {
     }
 }
 
+private final class SelfTestDecisionCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func increment() {
+        lock.withLock { value += 1 }
+    }
+
+    var count: Int {
+        lock.withLock { value }
+    }
+}
+
 private enum SelfTestRunner {
     static func runIfRequested() {
         let env = ProcessInfo.processInfo.environment
@@ -4845,7 +4931,11 @@ private enum SelfTestRunner {
             transferCoordinator: receiverCoordinator
         )
         let clipboardCapture = SelfTestTextCapture()
-        await receiver.setOnTransferRequest { _ in true }
+        let decisionCounter = SelfTestDecisionCounter()
+        await receiver.setOnTransferRequest { _ in
+            decisionCounter.increment()
+            return true
+        }
         await receiver.setGetSaveDirectory { _ in destination }
         await receiver.setOnTextReceived { text in clipboardCapture.store(text) }
         try await receiver.start()
@@ -4936,6 +5026,42 @@ private enum SelfTestRunner {
                 destination: destination,
                 coordinator: receiverCoordinator
             )
+
+            // PIN gate combined scenario, asserted from the decision callback
+            // (the same callback the ask policy alerts hang off): a wrong PIN
+            // gets 401 without a decision; a correct PIN retries and still
+            // drives the decision, so ask notifications are never short-cut.
+            await receiver.setOnPinValidation { submitted in submitted == "2468" }
+            let decisionsBeforeWrongPin = decisionCounter.count
+            let pinRejectingSender = FileSender(
+                fingerprint: "ddeeff",
+                localProtocol: .http,
+                campusFallback: nil,
+                transferCoordinator: senderCoordinator
+            )
+            await pinRejectingSender.setOnPinRequired { _ in "1357" }
+            do {
+                _ = try await pinRejectingSender.sendFiles([firstFile], to: device)
+                throw selfTestError(39, "Wrong PIN upload was accepted")
+            } catch {
+                guard FileSender.isPinRejection(error) else { throw error }
+            }
+            guard decisionCounter.count == decisionsBeforeWrongPin else {
+                throw selfTestError(40, "Rejected PIN reached the receive decision callback")
+            }
+
+            let decisionsBeforeCorrectPin = decisionCounter.count
+            await sender.setOnPinRequired { _ in "2468" }
+            let pinCorrect = await runCase("PIN_CORRECT_RETRY") {
+                _ = try await sender.sendFiles([firstFile], to: device)
+            }
+            guard pinCorrect.success else {
+                throw selfTestError(41, "Correct PIN retry failed: \(pinCorrect.errorDescription ?? "nil")")
+            }
+            guard decisionCounter.count == decisionsBeforeCorrectPin + 1 else {
+                throw selfTestError(42, "Accepted PIN did not reach the receive decision callback")
+            }
+
             await receiver.stop()
         } catch {
             await receiver.stop()
