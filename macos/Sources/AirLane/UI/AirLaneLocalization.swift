@@ -63,6 +63,14 @@ enum AirLaneLocalization {
                 .dropLast()
             return "接收来自 \(sender) 的内容？"
         }
+        if value.hasPrefix("Received from ") {
+            let sender = value.dropFirst("Received from ".count)
+            return "已接收来自 \(sender) 的内容"
+        }
+        if value.hasPrefix("Sent to ") {
+            let target = value.dropFirst("Sent to ".count)
+            return "已发送至 \(target)"
+        }
         if value.hasPrefix("v"), value.hasSuffix(" downloaded") {
             return value.dropLast(" downloaded".count) + " 已下载"
         }
@@ -189,6 +197,12 @@ enum AirLaneLocalization {
         "Send": "发送",
         "Receive": "接收",
         "Clipboard Sync": "剪贴板同步",
+        "Notifications": "通知",
+        "Alert for incoming requests and transfer results.": "接收请求与传输结果的系统通知。",
+        "Ask": "每次询问",
+        "Show in Finder": "在 Finder 中显示",
+        "Receive Failed": "接收失败",
+        "Send Failed": "发送失败",
         "Sync copied text and images to the current Android target.": "将复制的文本和图片同步到当前 Android 目标。",
         "Screenshot Sync": "截图同步",
         "Send new macOS screenshots to one trusted target.": "将新的 macOS 截图发送到一个受信任目标。",

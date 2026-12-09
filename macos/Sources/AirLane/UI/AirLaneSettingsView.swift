@@ -917,6 +917,19 @@ struct AirLaneSettingsView: View {
                 order: startOrder
             )
 
+            SettingsToggleRow(
+                title: "Notifications",
+                detail: "Alert for incoming requests and transfer results.",
+                isOn: Binding(
+                    get: { snapshot.notificationsEnabled },
+                    set: { store.actions.setNotificationsEnabled($0) }
+                )
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=receiving-notifications",
+                order: startOrder + 1
+            )
+
             SettingsDestinationRow(
                 title: "Files",
                 path: snapshot.downloadDestination,
@@ -924,7 +937,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=receiving-files",
-                order: startOrder + 1
+                order: startOrder + 2
             )
 
             SettingsDestinationRow(
@@ -934,7 +947,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=receiving-media",
-                order: startOrder + 2
+                order: startOrder + 3
             )
 
         case .settingsTrustedDevices:
@@ -2905,7 +2918,7 @@ private struct SettingsReceivePolicyRow: View {
             AirLaneText("Receive requests")
             Spacer(minLength: 12)
             SettingsReceivePolicyControl(
-                labels: ["Full Access", "Trusted Only", "Off"],
+                labels: ["Full Access", "Ask", "Trusted Only", "Off"],
                 selectedIndex: Binding(
                     get: { receivePolicyOptions.firstIndex(of: selection) ?? 0 },
                     set: { index in
@@ -2914,7 +2927,7 @@ private struct SettingsReceivePolicyRow: View {
                     }
                 )
             )
-            .frame(width: 264)
+            .frame(width: 312)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -2923,7 +2936,7 @@ private struct SettingsReceivePolicyRow: View {
         }
     }
 
-    private let receivePolicyOptions = ["full_access", "trusted_only", "off"]
+    private let receivePolicyOptions = ["full_access", "ask", "trusted_only", "off"]
 }
 
 private struct SettingsReceivePolicyControl: View {

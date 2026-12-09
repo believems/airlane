@@ -136,15 +136,37 @@ struct AirLaneRuntimeCoreSelfTests {
         try expect(configuration.mediaDestination == "~/Downloads", "media should default to Downloads")
         try expect(configuration.receivePolicy == .fullAccess, "receiving should default to full access")
 
-        var legacyConfiguration = configuration
-        legacyConfiguration.receivePolicy = .ask
+        var askConfiguration = configuration
+        askConfiguration.receivePolicy = .ask
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(legacyConfiguration).write(to: fileURL)
-        let migrated = try await store.load()
-        try expect(migrated.configuration.receivePolicy == .fullAccess, "legacy ask policy should migrate to full access")
-        let migratedData = try Data(contentsOf: fileURL)
-        let migratedJSON = try JSONSerialization.jsonObject(with: migratedData) as? [String: Any]
-        try expect(migratedJSON?["receivePolicy"] as? String == "full_access", "migration should be persisted")
+        try JSONEncoder().encode(askConfiguration).write(to: fileURL)
+        let persisted = try await store.load()
+        try expect(persisted.configuration.receivePolicy == .ask, "ask policy should persist intact for GUI sessions")
+        let persistedData = try Data(contentsOf: fileURL)
+        let persistedJSON = try JSONSerialization.jsonObject(with: persistedData) as? [String: Any]
+        try expect(persistedJSON?["receivePolicy"] as? String == "ask", "ask policy should stay ask in the stored file")
+        try expect(persisted.configuration.headlessAdapted().receivePolicy == .fullAccess, "headless consumers should degrade ask to full access")
+        try expect(persistedJSON?["notificationsEnabled"] as? Bool == true, "notification defaults should be persisted")
+
+        try expect(askConfiguration.headlessAdapted().receivePolicy == .fullAccess, "headless adaptation of ask should accept")
+        try expect(configuration.headlessAdapted().receivePolicy == .fullAccess, "headless adaptation should preserve non-ask policies")
+
+        // Configurations written before the notifications field existed must
+        // load without corrupting the file.
+        var preNotificationsJSON = try JSONSerialization.jsonObject(with: persistedData) as? [String: Any]
+        preNotificationsJSON?.removeValue(forKey: "notificationsEnabled")
+        let preNotificationsData = try JSONSerialization.data(withJSONObject: preNotificationsJSON ?? [:])
+        try preNotificationsData.write(to: fileURL)
+        let legacyLoaded = try await store.load()
+        try expect(legacyLoaded.configuration.notificationsEnabled == true, "legacy configuration should default notifications on")
+        try expect(legacyLoaded.configuration.receivePolicy == .ask, "legacy configuration should keep ask")
+        try expect(legacyLoaded.warning == nil, "legacy configuration should not be treated as corrupt")
+
+        var notificationConfiguration = legacyLoaded.configuration
+        notificationConfiguration.notificationsEnabled = false
+        try await store.save(notificationConfiguration)
+        let notificationRoundTrip = try await store.load()
+        try expect(notificationRoundTrip.configuration.notificationsEnabled == false, "notification preference should round-trip")
 
         configuration.preferredTargetID = "peer-1"
         configuration.receivePolicy = .trustedOnly

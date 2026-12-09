@@ -4,7 +4,9 @@ public let airLaneConfigurationVersion = 1
 
 public enum ReceivePolicy: String, Codable, Sendable, CaseIterable {
     case fullAccess = "full_access"
-    // Legacy 5.0.0 value. Normalization migrates it to full access.
+    // GUI sessions keep .ask intact across persistence (notification +
+    // confirmation alert both adjudicate); headless/CLI consumers degrade it
+    // via headlessAdapted() because there is no UI to ask.
     case ask
     case trustedOnly = "trusted_only"
     case off
@@ -45,6 +47,7 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
     public var mediaDestination: String
     public var transportPreference: TransportPreference
     public var historyLimitPerDirection: Int
+    public var notificationsEnabled: Bool
 
     public init(
         version: Int = airLaneConfigurationVersion,
@@ -59,7 +62,8 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         downloadDestination: String = "~/Downloads",
         mediaDestination: String = "~/Downloads",
         transportPreference: TransportPreference = .https,
-        historyLimitPerDirection: Int = 30
+        historyLimitPerDirection: Int = 30,
+        notificationsEnabled: Bool = true
     ) {
         self.version = version
         self.preferredTargetID = preferredTargetID
@@ -74,6 +78,28 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         self.mediaDestination = mediaDestination
         self.transportPreference = transportPreference
         self.historyLimitPerDirection = historyLimitPerDirection
+        self.notificationsEnabled = notificationsEnabled
+    }
+
+    // Configurations persisted before the notifications field existed lack the
+    // key; they decode with the default (enabled) instead of failing the
+    // strict decode and discarding the whole file. All other keys stay strict.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        preferredTargetID = try container.decodeIfPresent(String.self, forKey: .preferredTargetID)
+        manualPeers = try container.decode([ManualPeer].self, forKey: .manualPeers)
+        trustedPeerFingerprints = try container.decode([String].self, forKey: .trustedPeerFingerprints)
+        receivePolicy = try container.decode(ReceivePolicy.self, forKey: .receivePolicy)
+        clipboardSyncEnabled = try container.decode(Bool.self, forKey: .clipboardSyncEnabled)
+        clipboardImageSyncEnabled = try container.decode(Bool.self, forKey: .clipboardImageSyncEnabled)
+        screenshotSyncEnabled = try container.decode(Bool.self, forKey: .screenshotSyncEnabled)
+        launchAtLoginEnabled = try container.decode(Bool.self, forKey: .launchAtLoginEnabled)
+        downloadDestination = try container.decode(String.self, forKey: .downloadDestination)
+        mediaDestination = try container.decode(String.self, forKey: .mediaDestination)
+        transportPreference = try container.decode(TransportPreference.self, forKey: .transportPreference)
+        historyLimitPerDirection = try container.decode(Int.self, forKey: .historyLimitPerDirection)
+        notificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
     }
 
     public func normalized() throws -> AirLaneRuntimeConfiguration {
@@ -113,12 +139,11 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         }
 
         let trusted = Set(trustedPeerFingerprints.compactMap { normalizeFingerprint($0) }).sorted()
-        let normalizedReceivePolicy: ReceivePolicy = receivePolicy == .ask ? .fullAccess : receivePolicy
         return AirLaneRuntimeConfiguration(
             preferredTargetID: preferredTargetID,
             manualPeers: peersByEndpoint.values.sorted { $0.id < $1.id },
             trustedPeerFingerprints: trusted,
-            receivePolicy: normalizedReceivePolicy,
+            receivePolicy: receivePolicy,
             clipboardSyncEnabled: clipboardSyncEnabled,
             clipboardImageSyncEnabled: clipboardImageSyncEnabled,
             screenshotSyncEnabled: screenshotSyncEnabled,
@@ -126,8 +151,19 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
             downloadDestination: downloadDestination,
             mediaDestination: mediaDestination,
             transportPreference: transportPreference,
-            historyLimitPerDirection: historyLimitPerDirection
+            historyLimitPerDirection: historyLimitPerDirection,
+            notificationsEnabled: notificationsEnabled
         )
+    }
+
+    /// Headless/CLI consumers have no UI to adjudicate an incoming request, so
+    /// .ask degrades to accepting (the pre-ask behavior) at the consumption
+    /// site. GUI callers use the configuration as-is.
+    public func headlessAdapted() -> AirLaneRuntimeConfiguration {
+        guard receivePolicy == .ask else { return self }
+        var adapted = self
+        adapted.receivePolicy = .fullAccess
+        return adapted
     }
 }
 

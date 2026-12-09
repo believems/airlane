@@ -38,6 +38,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         directoryURL: TransferArtifactStore.defaultDirectoryURL()
     )
     private var runtimeConfiguration = AirLaneRuntimeConfiguration()
+    let notificationService = NotificationService()
+    private var pendingIncomingRequest: TransferRequest?
     private var hasBootstrappedRuntimePersistence = false
     private var runtimeEventTask: Task<Void, Never>?
     private var runtimeConfigurationSaveTask: Task<Void, Never>?
@@ -771,6 +773,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             sentHistory: sentHistory,
             receivedHistory: receivedHistory,
             receivePolicy: runtimeConfiguration.receivePolicy.rawValue,
+            notificationsEnabled: runtimeConfiguration.notificationsEnabled,
             downloadDestination: configuredDownloadDirectory.path,
             mediaDestination: configuredMediaDirectory.path,
             screenshotWatchFolder: ScreenshotWatcher.defaultCaptureDirectory().path,
@@ -855,6 +858,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 },
                 setReceivePolicy: { [weak self] policy in
                     self?.setReceivePolicy(policy)
+                },
+                setNotificationsEnabled: { [weak self] enabled in
+                    self?.setNotificationsEnabled(enabled)
                 },
                 setHistoryLimitPerDirection: { [weak self] limit in
                     self?.setHistoryLimitPerDirection(limit)
@@ -2188,7 +2194,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
     }
 
-    private func shouldAcceptIncomingTransfer(_ request: TransferRequest) -> Bool {
+    private func shouldAcceptIncomingTransfer(_ request: TransferRequest) async -> Bool {
         switch runtimeConfiguration.receivePolicy {
         case .fullAccess:
             return true
@@ -2198,28 +2204,105 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             guard !request.senderFingerprint.isEmpty else { return false }
             return isTrustedFingerprint(request.senderFingerprint)
         case .ask:
-            let alert = NSAlert()
-            alert.alertStyle = .informational
-            alert.messageText = AirLaneLocalization.localized("Receive from \(request.senderAlias)?")
-            let names = request.fileNames.prefix(3).joined(separator: "\n")
-            let remaining = max(0, request.fileCount - 3)
-            let more: String
-            if remaining > 0 {
-                more = AirLaneLocalization.currentLanguage == .simplifiedChinese
-                    ? "\n…另有 \(remaining) 项"
-                    : "\n…and \(remaining) more"
-            } else {
-                more = ""
-            }
-            let size = ByteCountFormatter.string(fromByteCount: request.totalSize, countStyle: .file)
-            alert.informativeText = AirLaneLocalization.currentLanguage == .simplifiedChinese
-                ? "\(request.fileCount) 项 · \(size)\n\n\(names)\(more)"
-                : "\(request.fileCount) item\(request.fileCount == 1 ? "" : "s") · \(size)\n\n\(names)\(more)"
-            alert.addButton(withTitle: AirLaneLocalization.localized("Accept"))
-            alert.addButton(withTitle: AirLaneLocalization.localized("Decline"))
-            alert.buttons.first?.keyEquivalent = "\r"
-            return alert.runModal() == .alertFirstButtonReturn
+            return await requestIncomingTransferDecision(request)
         }
+    }
+
+    /// ask 档双通道裁决：系统通知快捷动作与确认弹窗共享同一决策
+    /// （先到先得），通知动作会程序化终止模态弹窗，runModal 返回后
+    /// 由通道结算裁决结果。
+    private func requestIncomingTransferDecision(_ request: TransferRequest) async -> Bool {
+        let channel = IncomingTransferDecisionChannel()
+        let notificationIdentifier = runtimeConfiguration.notificationsEnabled
+            ? notificationService.postIncomingTransferRequest(
+                title: AirLaneLocalization.localized("Receive from \(request.senderAlias)?"),
+                body: incomingTransferSummaryText(request),
+                channel: channel
+            )
+            : nil
+
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = AirLaneLocalization.localized("Receive from \(request.senderAlias)?")
+        alert.informativeText = incomingTransferSummaryText(request)
+        alert.addButton(withTitle: AirLaneLocalization.localized("Accept"))
+        alert.addButton(withTitle: AirLaneLocalization.localized("Decline"))
+        alert.buttons.first?.keyEquivalent = "\r"
+
+        return await withCheckedContinuation { continuation in
+            channel.awaitDecision(continuation)
+            channel.attach(alert: alert, notificationIdentifier: notificationIdentifier)
+            let modalAccepted = alert.runModal() == .alertFirstButtonReturn
+            channel.settle(modalAccepted: modalAccepted)
+        }
+    }
+
+    private func incomingTransferSummaryText(_ request: TransferRequest) -> String {
+        let names = request.fileNames.prefix(3).joined(separator: "\n")
+        let remaining = max(0, request.fileCount - 3)
+        let more: String
+        if remaining > 0 {
+            more = AirLaneLocalization.currentLanguage == .simplifiedChinese
+                ? "\n…另有 \(remaining) 项"
+                : "\n…and \(remaining) more"
+        } else {
+            more = ""
+        }
+        let size = ByteCountFormatter.string(fromByteCount: request.totalSize, countStyle: .file)
+        return AirLaneLocalization.currentLanguage == .simplifiedChinese
+            ? "\(request.fileCount) 项 · \(size)\n\n\(names)\(more)"
+            : "\(request.fileCount) item\(request.fileCount == 1 ? "" : "s") · \(size)\n\n\(names)\(more)"
+    }
+
+    private func rememberIncomingRequest(_ request: TransferRequest) {
+        pendingIncomingRequest = request
+    }
+
+    /// 接收完成通知：Show in Finder 揭示实际落盘的接收文件
+    /// （下载/媒体两目录存在性探测），全部缺失时退回接收目录。
+    private func postIncomingTransferCompletedNotification() {
+        guard runtimeConfiguration.notificationsEnabled else { return }
+        guard let request = pendingIncomingRequest else { return }
+        pendingIncomingRequest = nil
+        let directories = [configuredDownloadDirectory, configuredMediaDirectory]
+        let savedURLs = request.fileNames.compactMap { name in
+            directories.first {
+                FileManager.default.fileExists(atPath: $0.appendingPathComponent(name).path)
+            }?.appendingPathComponent(name)
+        }
+        let revealURLs = savedURLs.isEmpty ? [configuredDownloadDirectory] : savedURLs
+        let size = ByteCountFormatter.string(fromByteCount: request.totalSize, countStyle: .file)
+        let body = AirLaneLocalization.currentLanguage == .simplifiedChinese
+            ? "\(request.senderAlias) · \(request.fileCount) 项 · \(size)"
+            : "\(request.senderAlias) · \(request.fileCount) item\(request.fileCount == 1 ? "" : "s") · \(size)"
+        notificationService.postTransferCompleted(
+            title: AirLaneLocalization.localized("Received from \(request.senderAlias)"),
+            body: body,
+            revealURLs: revealURLs
+        )
+    }
+
+    /// 发送完成通知：Show in Finder 揭示发送的源文件。
+    private func postSentTransferCompletedNotification(fileURLs: [URL], targetName: String, totalBytes: Int64) {
+        guard runtimeConfiguration.notificationsEnabled else { return }
+        let size = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+        let count = fileURLs.count
+        let body = AirLaneLocalization.currentLanguage == .simplifiedChinese
+            ? "\(targetName) · \(count) 项 · \(size)"
+            : "\(targetName) · \(count) item\(count == 1 ? "" : "s") · \(size)"
+        notificationService.postTransferCompleted(
+            title: AirLaneLocalization.localized("Sent to \(targetName)"),
+            body: body,
+            revealURLs: fileURLs
+        )
+    }
+
+    private func postTransferFailedNotification(title: String, detail: String) {
+        guard runtimeConfiguration.notificationsEnabled else { return }
+        notificationService.postTransferFailed(
+            title: AirLaneLocalization.localized(title),
+            body: String(detail.prefix(160))
+        )
     }
 
     private func showIncomingTransferStarted(_ request: TransferRequest) {
@@ -2233,6 +2316,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     
     func applicationDidFinishLaunching(_ notification: Notification) {
         FileLogger.bootstrap()
+        notificationService.activate()
 
         // Create the status item in the menu bar
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -2592,11 +2676,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             }
             
             timeoutTask.cancel()
-            
+
+            let targetName = targets.first.map { app.displayTitle(for: $0) } ?? "device"
+            let totalDroppedBytes = validURLs.reduce(Int64(0)) {
+                $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+            }
+
             // C. Completion Phase
             await MainActor.run {
                 if allSuccessful {
                     logTransfer("✅ Final Success: Showing popup.")
+                    app.postSentTransferCompletedNotification(
+                        fileURLs: validURLs,
+                        targetName: targetName,
+                        totalBytes: totalDroppedBytes
+                    )
                     app.isMinimizedToMenu = false
                     app.isRequestingInBackground = false
                     app.refreshStatusItemActivityIndicator()
@@ -2611,9 +2705,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                         self.dropZoneWindow.hide()
                     }
                 } else {
+                    app.postTransferFailedNotification(
+                        title: "Send Failed",
+                        detail: lastErrorMsg.isEmpty ? "Outgoing transfer failed" : lastErrorMsg
+                    )
                     let msg: String
                     let errLower = lastErrorMsg.lowercased()
-                    
+
                     // If transfer was already in progress and connection dropped,
                     // it means the peer cancelled — not "device offline"
                     if errLower.contains("cancel") || errLower.contains("closed") || errLower.contains("reset") {
@@ -2827,6 +2925,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             guard let self else { return false }
             let accepted = await self.shouldAcceptIncomingTransfer(request)
             if accepted {
+                await self.rememberIncomingRequest(request)
                 await self.showIncomingTransferStarted(request)
             }
             return accepted
@@ -2837,6 +2936,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             guard let self else { return false }
             let accepted = await self.shouldAcceptIncomingTransfer(request)
             if accepted {
+                await self.rememberIncomingRequest(request)
                 await self.showIncomingTransferStarted(request)
             }
             return accepted
@@ -2852,8 +2952,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             guard let self = self else { return }
             DispatchQueue.main.async {
                 logTransfer("🏁 [App] Incoming transfer complete. Success: \(success), Error: \(errorMsg ?? "nil")")
-                
+
                 if success {
+                    self.postIncomingTransferCompletedNotification()
                     self.recordConsoleActivity(
                         title: "Transfer received",
                         detail: "Saved to Downloads",
@@ -2867,6 +2968,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                         self.dropZoneWindow.hide()
                     }
                 } else {
+                    self.pendingIncomingRequest = nil
+                    self.postTransferFailedNotification(
+                        title: "Receive Failed",
+                        detail: errorMsg ?? "Incoming transfer failed"
+                    )
                     let msg: String
                     let errLower = (errorMsg ?? "").lowercased()
                     if errLower.contains("cancel") || errLower.contains("truncated") {
@@ -2907,6 +3013,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 logTransfer("🏁 [App] Campus fallback transfer complete. Success: \(success), Error: \(errorMsg ?? "nil")")
 
                 if success {
+                    self.postIncomingTransferCompletedNotification()
                     self.recordConsoleActivity(
                         title: "Transfer received",
                         detail: "Saved to Downloads",
@@ -2920,6 +3027,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                         self.dropZoneWindow.hide()
                     }
                 } else {
+                    self.pendingIncomingRequest = nil
+                    self.postTransferFailedNotification(
+                        title: "Receive Failed",
+                        detail: errorMsg ?? "Incoming transfer failed"
+                    )
                     let msg: String
                     let errLower = (errorMsg ?? "").lowercased()
                     if errLower.contains("cancel") || errLower.contains("truncated") {
@@ -3700,6 +3812,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     private func setReceivePolicy(_ rawValue: String) {
         guard let policy = ReceivePolicy(rawValue: rawValue) else { return }
         runtimeConfiguration.receivePolicy = policy
+        persistRuntimeConfiguration()
+        refreshSettingsWindowIfNeeded()
+    }
+
+    private func setNotificationsEnabled(_ enabled: Bool) {
+        runtimeConfiguration.notificationsEnabled = enabled
         persistRuntimeConfiguration()
         refreshSettingsWindowIfNeeded()
     }
@@ -4559,7 +4677,11 @@ private enum SelfTestRunner {
             }
         }
 
-        semaphore.wait()
+        // 主线程 pump RunLoop 等待：selftest 中的 MainActor 工作（通知
+        // 模块等）需要主队列可调度，纯阻塞等待会与之互相死锁。
+        while semaphore.wait(timeout: .now()) != .success {
+            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
         fflush(stdout)
         exit(exitState.code)
     }
@@ -4702,6 +4824,18 @@ private enum SelfTestRunner {
         let secondFile = secondSource.appendingPathComponent("note.txt")
         try Data("first ordinary text file".utf8).write(to: firstFile)
         try Data("second ordinary text file".utf8).write(to: secondFile)
+
+        // 无 bundle 身份的进程里通知模块必须全程静默（no-op）不崩。
+        _ = await runCase("NOTIFICATION_HEADLESS_SILENCE") {
+            let service = await NotificationService()
+            await service.activate()
+            await service.postTransferCompleted(
+                title: "selftest",
+                body: "selftest",
+                revealURLs: [firstFile]
+            )
+            await service.postTransferFailed(title: "selftest", body: "selftest")
+        }
 
         let port = UInt16(54_000 + Int.random(in: 0..<1_000))
         let receiverCoordinator = TransferCoordinator()
