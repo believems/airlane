@@ -13,7 +13,7 @@
 | 端 | UI | 网络层 |
 |---|---|---|
 | Windows（Win10 1809+） | C# + WinUI 3 + H.NotifyIcon（托盘） | ASP.NET Core Kestrel + UDP 组播 |
-| macOS（13+） | Swift + SwiftUI（MenuBarExtra + 主窗口） | Hummingbird + UDP 组播 |
+| macOS（15+） | Swift + SwiftUI（MenuBarExtra + 主窗口） | Network.framework（NWListener）自实现 HTTP + UDP 组播 |
 
 ## 协议要点（LocalSend v2.2）
 
@@ -23,15 +23,35 @@
 - fingerprint = 证书 SHA-256；浏览器下载接口走明文 HTTP
 - 规范：https://github.com/localsend/protocol
 
-## 目录结构（规划）
+## macOS 构建（vendored fork）
+
+`macos/` 为 [AirSend](https://github.com/Avi7ii/AirSend) 的 vendored fork，品牌化为
+AirLane：SwiftPM 包零外部依赖（六个库 target + AirLane 主 executable，
+Network.framework 自实现 HTTP 层），日志写入
+`~/Library/Application Support/AirLane/.logs/`。
+
+```bash
+cd macos
+swift build                      # 编译
+bash build.sh                    # 打包产出 dist/AirLane.app（默认 ad-hoc 签名）
+swift run AirLaneRuntimeCoreSelfTests        # 自测，另有
+swift run AirLaneUpdaterSelfTests            #   Updater/DragHandoff/AutomationSupport/
+swift run AirLaneConsoleSupportSelfTests     #   ConsoleSupport/DiscoverySupport 五组
+```
+
+运行 `dist/AirLane.app` 即以菜单栏常驻形态与局域网内 LocalSend 客户端
+（含手机端）互发互收。
+
+## 目录结构
 
 ```
 airlane/
-├── macos/      # Swift / SwiftUI
-├── windows/    # C# / WinUI 3
+├── macos/      # Swift / SwiftUI（AirSend vendored fork）
+├── windows/    # C# / WinUI 3（规划）
 └── docs/       # 协议分析、设计文档
 ```
 
 ## 状态
 
-立项中。仓库：GitHub（私有）+ Gitee 双仓。
+macOS 端可用：`bash build.sh` 打包出 `dist/AirLane.app`，与 LocalSend 客户端
+互传。仓库：GitHub（私有）+ Gitee 双仓。

@@ -10,10 +10,10 @@ SwiftUI、Windows 走 WinUI 3，拒绝跨平台套壳。演进全在本仓 git �
 
 | 域 | 技术栈 | 验证环境 |
 |---|---|---|
-| macOS | Swift + SwiftUI（MenuBarExtra 菜单栏 + 主窗口），HTTP 层 Hummingbird，UDP 组播 | 本机（ARM Mac）闭环验证 |
+| macOS | Swift + SwiftUI（MenuBarExtra 菜单栏 + 主窗口），HTTP 层 Network.framework（NWListener）自实现，UDP 组播；macos/ 为 AirSend vendored fork，SwiftPM 零外部依赖 | 本机（ARM Mac）闭环验证 |
 | Windows | C# + WinUI 3（Windows App SDK），托盘 H.NotifyIcon，HTTP 层 ASP.NET Core Kestrel | 本机无 Windows——代码产出标注「未本机验证」，由持 Windows 环境的协作者回执编译/测试结果 |
 
-最低支持：macOS 13 Ventura（MenuBarExtra）/ Windows 10 1809（WinAppSDK）。
+最低支持：macOS 15（fork 基线，Info.plist LSMinimumSystemVersion=15.0）/ Windows 10 1809（WinAppSDK）。
 
 ## GitHub 访问分工（本协作线铁律）
 
@@ -85,8 +85,13 @@ Bug 修复不经本链路，直接走 Bug 修复纪律。
 
 ## 验证命令（改动后必跑）
 
-- macOS 域：`cd macos && swift build && swift test`（Xcode 工程用
-  `xcodebuild -scheme AirLane test`）
+- macOS 域：`cd macos && swift build`；六个 SelfTests 均为 executableTarget，
+  逐个实跑 `swift run AirLaneRuntimeCoreSelfTests`、`swift run
+  AirLaneUpdaterSelfTests`、`swift run AirLaneDragHandoffSelfTests`、
+  `swift run AirLaneAutomationSupportSelfTests`、`swift run
+  AirLaneConsoleSupportSelfTests`、`swift run AirLaneDiscoverySupportSelfTests`
+  （`swift test` 对 executableTarget 报 no tests found，不作验证口径）；
+  打包 `bash build.sh` 产出 `dist/AirLane.app`
 - Windows 域：`cd windows && dotnet build && dotnet test`（需 Windows 环境，
   本机不可达时如实标注「未本机验证」）
 - 协议联调冒烟：本机起 macOS 端 + 手机 LocalSend 发/收各一次
