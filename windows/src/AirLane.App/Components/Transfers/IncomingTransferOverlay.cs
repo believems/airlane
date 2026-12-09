@@ -37,6 +37,10 @@ sealed class IncomingTransferOverlay : Component<IncomingTransferOverlayProps>
         var highContrast = UseHighContrast();
         var (_, windowHeight) = UseWindowSize();
         var request = Props.Request;
+        // 快照挂载时的信任态：本 overlay 存续期间的新增信任不改写勾选可见性。
+        var (senderTrusted, _) = UseState(
+            TrustedDeviceStore.Contains(request.Sender.Fingerprint));
+        var (trustDevice, setTrustDevice) = UseState(false);
         var (view, dispatchView) = UseReducer<IncomingTransferViewState, IncomingTransferAction>(
             IncomingTransferReducer.Reduce,
             IncomingTransferViewState.Initial(request, IncomingSummary(t, request.Items)));
@@ -382,28 +386,38 @@ sealed class IncomingTransferOverlay : Component<IncomingTransferOverlayProps>
                     .Transition(Transition.Enter(new FadeTransition())));
 
         Element UndecidedActions() =>
-            HStack(12,
-                    Button(
-                            HStack(8,
-                                Icon(AppIcons.Cancel).AccessibilityHidden(),
-                                TextBlock(t.Message(new("App", "Decline")))),
-                            () => _ = DeclineAsync())
-                        .AutomationName(t.Message(new("App", "Decline")))
-                        .IsEnabled(!isPending)
-                        .MinWidth(120)
-                        .CriticalButton(highContrast),
-                    Button(
-                            HStack(8,
-                                Icon(AppIcons.Accept).AccessibilityHidden(),
-                                TextBlock(t.Message(new("App", "Accept")))),
-                            () => _ = AcceptAsync())
-                        .AutomationName(t.Message(new("App", "Accept")))
-                        .IsEnabled(!isPending && (showText || selectedItemIds.Count > 0))
-                        .MinWidth(120)
-                        .AccentButton()
-                        .Ref(acceptRef)
-                        // Style application replaces OnMount; append focus afterwards.
-                        .OnMountAdd(_ => requestAcceptFocus()))
+            VStack(12,
+                    senderTrusted
+                        ? null
+                        : CheckBox(
+                                (bool?)trustDevice,
+                                value => setTrustDevice(value),
+                                t.Message(new("App", "TrustDevicePrompt")))
+                            .AutomationName(t.Message(new("App", "TrustDevicePrompt")))
+                            .HAlign(HorizontalAlignment.Center),
+                    HStack(12,
+                            Button(
+                                    HStack(8,
+                                        Icon(AppIcons.Cancel).AccessibilityHidden(),
+                                        TextBlock(t.Message(new("App", "Decline")))),
+                                    () => _ = DeclineAsync())
+                                .AutomationName(t.Message(new("App", "Decline")))
+                                .IsEnabled(!isPending)
+                                .MinWidth(120)
+                                .CriticalButton(highContrast),
+                            Button(
+                                    HStack(8,
+                                        Icon(AppIcons.Accept).AccessibilityHidden(),
+                                        TextBlock(t.Message(new("App", "Accept")))),
+                                    () => _ = AcceptAsync())
+                                .AutomationName(t.Message(new("App", "Accept")))
+                                .IsEnabled(!isPending && (showText || selectedItemIds.Count > 0))
+                                .MinWidth(120)
+                                .AccentButton()
+                                .Ref(acceptRef)
+                                // Style application replaces OnMount; append focus afterwards.
+                                .OnMountAdd(_ => requestAcceptFocus()))
+                        .HAlign(HorizontalAlignment.Center))
                 .HAlign(HorizontalAlignment.Center);
 
         Element ReceivingActions() =>
@@ -455,6 +469,15 @@ sealed class IncomingTransferOverlay : Component<IncomingTransferOverlayProps>
             if (accepting.Current || view.IsDecided)
                 return;
             accepting.Current = true;
+            // 信任表达的是用户意图，落库不等传输成败。
+            if (trustDevice && !senderTrusted)
+                TrustedDeviceStore.Trust(new(
+                    request.Sender.Fingerprint,
+                    request.Sender.Alias,
+                    request.Sender.DeviceType)
+                {
+                    TrustedAt = DateTimeOffset.Now,
+                });
             cancellationRef.Current?.Dispose();
             cancellationRef.Current = new CancellationTokenSource();
             dispatchView(new IncomingTransferAction.Started(

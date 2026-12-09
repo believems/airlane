@@ -195,6 +195,7 @@
   <data name="SendItemPreviewHint" xml:space="preserve"><value>按空格键预览文件</value></data>
   <data name="SendItemRenamed" xml:space="preserve"><value>已重命名 · {kind} · {size}</value></data>
   <data name="Share" xml:space="preserve"><value>分享</value></data>
+  <data name="TrustDevicePrompt" xml:space="preserve"><value>信任此设备</value></data>
   <data name="Undo" xml:space="preserve"><value>撤回</value></data>
   <data name="Redo" xml:space="preserve"><value>重做</value></data>
   <data name="ShareFileFailed" xml:space="preserve"><value>无法通过 Windows 分享此文件</value></data>
@@ -216,6 +217,12 @@
   <data name="SettingsFilePreviewPathSaved" xml:space="preserve"><value>覆盖路径已保存</value></data>
   <data name="SettingsFilePreviewPathExists" xml:space="preserve"><value>路径有效</value></data>
   <data name="SettingsFilePreviewPathMissing" xml:space="preserve"><value>路径无效或文件不存在，请检查输入</value></data>
+  <data name="ReceiveAccessFullAccess" xml:space="preserve"><value>完全开放</value></data>
+  <data name="ReceiveAccessAsk" xml:space="preserve"><value>每次询问</value></data>
+  <data name="ReceiveAccessTrustedOnly" xml:space="preserve"><value>仅信任设备</value></data>
+  <data name="ReceiveAccessOff" xml:space="preserve"><value>拒绝所有人</value></data>
+  <data name="ReceiveAccessDescription" xml:space="preserve"><value>决定哪些设备可以向此设备发送内容</value></data>
+  <data name="ReceiveAccessTitle" xml:space="preserve"><value>接收访问控制</value></data>
   <data name="ReceiveCancelled" xml:space="preserve"><value>接收已取消</value></data>
   <data name="ReceivedMessage" xml:space="preserve"><value>发送给你了一条消息：</value></data>
   <data name="ReceivedTextContent" xml:space="preserve"><value>收到的文本内容</value></data>
@@ -300,6 +307,9 @@
   <data name="SettingsGeneral" xml:space="preserve"><value>通用</value></data>
   <data name="SettingsLanguage" xml:space="preserve"><value>语言</value></data>
   <data name="SettingsLanguageDescription" xml:space="preserve"><value>选择界面语言或跟随系统</value></data>
+  <data name="SettingsTrustedDevicesEmpty" xml:space="preserve"><value>在接收确认中勾选「信任此设备」即可加入</value></data>
+  <data name="SettingsTrustedDevicesCount" xml:space="preserve"><value>{count, plural, =0 {暂无信任设备} other {已信任 # 台设备}}</value></data>
+  <data name="SettingsTrustedDevices" xml:space="preserve"><value>信任的设备</value></data>
   <data name="SettingsUseTopNavigationWhenNarrow" xml:space="preserve"><value>窄窗口使用顶部导航栏</value></data>
   <data name="SettingsUseTopNavigationWhenNarrowDescription" xml:space="preserve"><value>窗口较窄时在顶部显示导航项，而不是折叠侧边导航栏</value></data>
   <data name="SettingsNeedRestart" xml:space="preserve"><value>设置已更改，重启服务器后生效</value></data>
@@ -354,6 +364,7 @@
   <data name="SettingsShowReceiveBadgeDescription" xml:space="preserve"><value>在任务栏图标上显示所选接收文件的数量，仅限 MSIX 安装版</value></data>
   <data name="SettingsAutoReturnAfterReceiveDescription" xml:space="preserve"><value>文件接收成功后关闭传输界面；文本仍保留供查看和复制</value></data>
   <data name="SettingsSaveReceiveHistoryDescription" xml:space="preserve"><value>记录已接收的文件，方便查看和打开</value></data>
+  <data name="SettingsRemoveTrustedDevice" xml:space="preserve"><value>移除 {device} 的信任</value></data>
   <data name="SettingsRestartServer" xml:space="preserve"><value>重启服务器</value></data>
   <data name="SettingsSaveLocation" xml:space="preserve"><value>保存位置</value></data>
   <data name="SettingsServerOffline" xml:space="preserve"><value>服务器</value></data>
@@ -525,6 +536,8 @@
   <data name="HistoryFilterRegexTimeout" xml:space="preserve"><value>匹配超时，请简化正则表达式</value></data>
   <data name="HistoryFilterMoreTypes" xml:space="preserve"><value>更多类型</value></data>
   <data name="HistoryFilterCollapseTypes" xml:space="preserve"><value>收起类型</value></data>
+  <data name="SettingsReceiveAccessDescription" xml:space="preserve"><value>拒绝所有人、仅信任设备、每次询问或完全开放</value></data>
+  <data name="SettingsReceiveAccess" xml:space="preserve"><value>接收访问控制</value></data>
   <data name="SettingsReceiveInBackground" xml:space="preserve"><value>后台接收</value></data>
   <data name="SettingsReceiveInBackgroundDescription" xml:space="preserve"><value>收到请求时通过通知接受或拒绝，不自动弹出主窗口。需要开启通知。</value></data>
 </root>

@@ -27,6 +27,13 @@ sealed class ReceivePage : Component<ReceivePageProps>
             new SegmentedItem { Content = t.Message(new("App", "AutoSaveFavorites")) },
             new SegmentedItem { Content = t.Message(new("App", "AutoSaveOn")) },
         }, t.Locale);
+        var accessItems = UseMemo(() => new object[]
+        {
+            new SegmentedItem { Content = t.Message(new("App", "ReceiveAccessOff")) },
+            new SegmentedItem { Content = t.Message(new("App", "ReceiveAccessTrustedOnly")) },
+            new SegmentedItem { Content = t.Message(new("App", "ReceiveAccessAsk")) },
+            new SegmentedItem { Content = t.Message(new("App", "ReceiveAccessFullAccess")) },
+        }, t.Locale);
         var identity = Props.Runtime.Identity;
         var alias = Props.Settings.ResolvedAlias;
         var idleLogoPlayerRef = UseRef<AnimatedVisualPlayer?>();
@@ -95,6 +102,56 @@ sealed class ReceivePage : Component<ReceivePageProps>
             AlignItems = FlexAlign.Center,
         };
 
+        var receiveAccess = Card(
+                FlexColumn(
+                        FlexRow(
+                                VStack(4,
+                                        Subtitle(t.Message(new("App", "ReceiveAccessTitle")))
+                                            .HeadingLevel(AutomationHeadingLevel.Level2),
+                                        TextBlock(t.Message(new("App", "ReceiveAccessDescription")))
+                                            .Foreground(Theme.SecondaryText))
+                                    .Flex(grow: 1, basis: 0)) with
+                        {
+                            AlignItems = FlexAlign.Center,
+                            ColumnGap = 12,
+                        },
+                        Segmented(
+                                selectedIndex: (int)Props.Settings.ReceiveAccess,
+                                onSelectedIndexChanged: index =>
+                                {
+                                    // Segmented reapplies its template by clearing and
+                                    // restoring selection. Those events aren't user edits.
+                                    if (!Enum.IsDefined((ReceiveAccessMode)index)
+                                        || index == (int)Props.Settings.ReceiveAccess)
+                                        return;
+
+                                    Props.UpdateSettings(settings => settings with
+                                    {
+                                        ReceiveAccess = (ReceiveAccessMode)index,
+                                    });
+                                },
+                                items: accessItems)
+                            .HAlign(HorizontalAlignment.Stretch)
+                            .OnMountAdd(static element =>
+                            {
+                                if (element is not Segmented control)
+                                    return;
+
+                                control.Loaded += OnAutoSaveLoaded;
+                                if (control.IsLoaded)
+                                    RestoreAutoSaveLayout(control);
+                            })
+                            .OnUnmountAdd(static element =>
+                            {
+                                if (element is Segmented control)
+                                    control.Loaded -= OnAutoSaveLoaded;
+                            })) with
+                {
+                    RowGap = 20
+                })
+            .MaxWidth(AppLayout.NarrowContentWidth)
+            .HAlign(HorizontalAlignment.Stretch);
+
         var autoSave = Card(
                 FlexColumn(
                         FlexRow(
@@ -155,6 +212,7 @@ sealed class ReceivePage : Component<ReceivePageProps>
         var page = ScrollView(
                 FlexColumn(
                         identityPanel.Flex(grow: 1, basis: 0),
+                        receiveAccess,
                         autoSave) with
                 {
                     RowGap = 32,

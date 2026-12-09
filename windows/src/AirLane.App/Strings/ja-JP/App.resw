@@ -191,6 +191,7 @@
   <data name="SendItemPreviewHint" xml:space="preserve"><value>スペースキーでファイルをプレビュー</value></data>
   <data name="SendItemRenamed" xml:space="preserve"><value>名前を変更済み · {kind} · {size}</value></data>
   <data name="Share" xml:space="preserve"><value>共有</value></data>
+  <data name="TrustDevicePrompt" xml:space="preserve"><value>このデバイスを信頼</value></data>
   <data name="Undo" xml:space="preserve"><value>元に戻す</value></data>
   <data name="Redo" xml:space="preserve"><value>やり直す</value></data>
   <data name="ShareFileFailed" xml:space="preserve"><value>Windows でこのファイルを共有できませんでした</value></data>
@@ -212,6 +213,12 @@
   <data name="SettingsFilePreviewPathSaved" xml:space="preserve"><value>上書きパスを保存しました</value></data>
   <data name="SettingsFilePreviewPathExists" xml:space="preserve"><value>有効なパスです</value></data>
   <data name="SettingsFilePreviewPathMissing" xml:space="preserve"><value>パスが無効か、ファイルが存在しません</value></data>
+  <data name="ReceiveAccessFullAccess" xml:space="preserve"><value>全員に許可</value></data>
+  <data name="ReceiveAccessAsk" xml:space="preserve"><value>毎回確認</value></data>
+  <data name="ReceiveAccessTrustedOnly" xml:space="preserve"><value>信頼済みのみ</value></data>
+  <data name="ReceiveAccessOff" xml:space="preserve"><value>すべて拒否</value></data>
+  <data name="ReceiveAccessDescription" xml:space="preserve"><value>このデバイスへの送信を許可する相手を設定します</value></data>
+  <data name="ReceiveAccessTitle" xml:space="preserve"><value>受信アクセス</value></data>
   <data name="ReceiveCancelled" xml:space="preserve"><value>受信をキャンセルしました</value></data>
   <data name="ReceivedMessage" xml:space="preserve"><value>メッセージを受信しました:</value></data>
   <data name="ReceivedTextContent" xml:space="preserve"><value>受信したテキスト</value></data>
@@ -296,6 +303,9 @@
   <data name="SettingsGeneral" xml:space="preserve"><value>一般</value></data>
   <data name="SettingsLanguage" xml:space="preserve"><value>言語</value></data>
   <data name="SettingsLanguageDescription" xml:space="preserve"><value>表示言語を選択、またはシステムに従う</value></data>
+  <data name="SettingsTrustedDevicesEmpty" xml:space="preserve"><value>受信確認で「このデバイスを信頼」にチェックを入れると追加されます</value></data>
+  <data name="SettingsTrustedDevicesCount" xml:space="preserve"><value>{count, plural, =0 {信頼済みデバイスなし} other {# 台のデバイスを信頼中}}</value></data>
+  <data name="SettingsTrustedDevices" xml:space="preserve"><value>信頼済みデバイス</value></data>
   <data name="SettingsUseTopNavigationWhenNarrow" xml:space="preserve"><value>ウィンドウが狭いときは上部ナビゲーションを使用</value></data>
   <data name="SettingsUseTopNavigationWhenNarrowDescription" xml:space="preserve"><value>ウィンドウが狭いときはサイドナビゲーションを折りたたむ代わりに上部に項目を表示</value></data>
   <data name="SettingsNeedRestart" xml:space="preserve"><value>設定を変更しました · サーバーを再起動すると反映</value></data>
@@ -350,6 +360,7 @@
   <data name="SettingsShowReceiveBadgeDescription" xml:space="preserve"><value>受信対象として選択したファイル数をタスクバーアイコンに表示（MSIX インストール版のみ）</value></data>
   <data name="SettingsAutoReturnAfterReceiveDescription" xml:space="preserve"><value>ファイルの受信が成功したら転送画面を閉じる（テキストは閲覧・コピーできるよう表示を保持）</value></data>
   <data name="SettingsSaveReceiveHistoryDescription" xml:space="preserve"><value>受信ファイルの記録を残して後から簡単にアクセス</value></data>
+  <data name="SettingsRemoveTrustedDevice" xml:space="preserve"><value>{device} の信頼を取り消す</value></data>
   <data name="SettingsRestartServer" xml:space="preserve"><value>サーバーを再起動</value></data>
   <data name="SettingsSaveLocation" xml:space="preserve"><value>保存先</value></data>
   <data name="SettingsServerOffline" xml:space="preserve"><value>サーバー</value></data>
@@ -525,6 +536,8 @@
   <data name="HistoryFilterRegexTimeout" xml:space="preserve"><value>検索がタイムアウトしました — 正規表現を簡略化してください</value></data>
   <data name="HistoryFilterMoreTypes" xml:space="preserve"><value>その他の種類</value></data>
   <data name="HistoryFilterCollapseTypes" xml:space="preserve"><value>種類を折りたたむ</value></data>
+  <data name="SettingsReceiveAccessDescription" xml:space="preserve"><value>すべて拒否、信頼済みのみ、毎回確認、全員に許可</value></data>
+  <data name="SettingsReceiveAccess" xml:space="preserve"><value>受信アクセス</value></data>
   <data name="SettingsReceiveInBackground" xml:space="preserve"><value>バックグラウンドで受信</value></data>
   <data name="SettingsReceiveInBackgroundDescription" xml:space="preserve"><value>メインウィンドウを自動で開かず、通知からリクエストを承認または拒否します。通知を有効にする必要があります。</value></data>
 </root>

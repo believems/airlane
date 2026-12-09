@@ -1,4 +1,5 @@
 using LocalSendDotNet;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Reactor.Localization;
 
 namespace AirLane.Services.Transfers;
@@ -18,11 +19,22 @@ sealed class IncomingTransferCoordinator(
         {
             var t = getIntl();
             var settings = AppSettingsStore.Load();
-            var autoAccept = settings.AutoSave switch
+            var access = ReceiveAccessPolicy.Decide(
+                settings.ReceiveAccess,
+                TrustedDeviceStore.Contains(request.Sender.Fingerprint));
+            if (access == ReceiveAccessDecision.Reject)
+            {
+                // 门卫拒绝保持静默：拒绝提示本身会放大 off/trusted_only 档的通知噪声。
+                _ = DeclineSilentlyAsync(node, request, cancellationToken);
+                continue;
+            }
+
+            var autoAccept = access == ReceiveAccessDecision.Allow && settings.AutoSave switch
             {
                 AutoSaveMode.On => true,
                 AutoSaveMode.Favorites => FavoriteDeviceStore.Contains(request.Sender.Fingerprint),
                 AutoSaveMode.Off => false,
+                _ => false,
             };
             // Text is read in the overlay, so it must not take the silent file-saving path.
             if (autoAccept && !TransferPresentation.IsTextTransfer(request.Items))
@@ -43,6 +55,25 @@ sealed class IncomingTransferCoordinator(
                 request.RequestId,
                 t.Message(new("App", "Accept")),
                 t.Message(new("App", "Decline")));
+        }
+    }
+
+    private static async Task DeclineSilentlyAsync(
+        LocalSendNode node,
+        IncomingTransferRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await node.DeclineAsync(request.RequestId, cancellationToken).ConfigureAwait(false);
+            AppDiagnostics.Write(
+                LogLevel.Information,
+                AppIdentity.Name,
+                $"Incoming transfer from {request.Sender.Alias} declined by receive access policy.");
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            AppDiagnostics.Report("Could not decline an incoming transfer blocked by access policy", exception);
         }
     }
 

@@ -17,3 +17,6 @@ obj/
 *.log
 .idea/
 .env
+
+# .NET 测试产物
+TestResults/

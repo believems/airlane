@@ -195,6 +195,7 @@
   <data name="SendItemPreviewHint" xml:space="preserve"><value>Press Space to preview the file</value></data>
   <data name="SendItemRenamed" xml:space="preserve"><value>Renamed · {kind} · {size}</value></data>
   <data name="Share" xml:space="preserve"><value>Share</value></data>
+  <data name="TrustDevicePrompt" xml:space="preserve"><value>Trust this device</value></data>
   <data name="Undo" xml:space="preserve"><value>Undo</value></data>
   <data name="Redo" xml:space="preserve"><value>Redo</value></data>
   <data name="ShareFileFailed" xml:space="preserve"><value>Could not share this file with Windows</value></data>
@@ -216,6 +217,12 @@
   <data name="SettingsFilePreviewPathSaved" xml:space="preserve"><value>Path override saved</value></data>
   <data name="SettingsFilePreviewPathExists" xml:space="preserve"><value>Path is valid</value></data>
   <data name="SettingsFilePreviewPathMissing" xml:space="preserve"><value>The path is invalid or the file does not exist</value></data>
+  <data name="ReceiveAccessFullAccess" xml:space="preserve"><value>Full access</value></data>
+  <data name="ReceiveAccessAsk" xml:space="preserve"><value>Ask every time</value></data>
+  <data name="ReceiveAccessTrustedOnly" xml:space="preserve"><value>Trusted only</value></data>
+  <data name="ReceiveAccessOff" xml:space="preserve"><value>Block all</value></data>
+  <data name="ReceiveAccessDescription" xml:space="preserve"><value>Control which devices may send content to this device</value></data>
+  <data name="ReceiveAccessTitle" xml:space="preserve"><value>Receive access</value></data>
   <data name="ReceiveCancelled" xml:space="preserve"><value>Receive cancelled</value></data>
   <data name="ReceivedMessage" xml:space="preserve"><value>Sent you a message:</value></data>
   <data name="ReceivedTextContent" xml:space="preserve"><value>Received text content</value></data>
@@ -300,6 +307,9 @@
   <data name="SettingsGeneral" xml:space="preserve"><value>General</value></data>
   <data name="SettingsLanguage" xml:space="preserve"><value>Language</value></data>
   <data name="SettingsLanguageDescription" xml:space="preserve"><value>Choose the interface language or use system settings</value></data>
+  <data name="SettingsTrustedDevicesEmpty" xml:space="preserve"><value>Check "Trust this device" in a receive prompt to add one</value></data>
+  <data name="SettingsTrustedDevicesCount" xml:space="preserve"><value>{count, plural, =0 {No trusted devices} one {# trusted device} other {# trusted devices}}</value></data>
+  <data name="SettingsTrustedDevices" xml:space="preserve"><value>Trusted devices</value></data>
   <data name="SettingsUseTopNavigationWhenNarrow" xml:space="preserve"><value>Use top navigation in narrow windows</value></data>
   <data name="SettingsUseTopNavigationWhenNarrowDescription" xml:space="preserve"><value>Show navigation items at the top instead of collapsing the side navigation when the window is narrow</value></data>
   <data name="SettingsNeedRestart" xml:space="preserve"><value>Settings changed; restart the server to apply</value></data>
@@ -354,6 +364,7 @@
   <data name="SettingsShowReceiveBadgeDescription" xml:space="preserve"><value>Show the number of files selected for receiving on the taskbar icon, available only in MSIX installations</value></data>
   <data name="SettingsAutoReturnAfterReceiveDescription" xml:space="preserve"><value>Close the transfer view after files are received successfully; keep text open for reading and copying</value></data>
   <data name="SettingsSaveReceiveHistoryDescription" xml:space="preserve"><value>Keep a record of received files for easy access</value></data>
+  <data name="SettingsRemoveTrustedDevice" xml:space="preserve"><value>Remove trust for {device}</value></data>
   <data name="SettingsRestartServer" xml:space="preserve"><value>Restart server</value></data>
   <data name="SettingsSaveLocation" xml:space="preserve"><value>Save location</value></data>
   <data name="SettingsServerOffline" xml:space="preserve"><value>Server</value></data>
@@ -525,6 +536,8 @@
   <data name="HistoryFilterRegexTimeout" xml:space="preserve"><value>Search timed out — simplify the regular expression</value></data>
   <data name="HistoryFilterMoreTypes" xml:space="preserve"><value>More file types</value></data>
   <data name="HistoryFilterCollapseTypes" xml:space="preserve"><value>Show fewer file types</value></data>
+  <data name="SettingsReceiveAccessDescription" xml:space="preserve"><value>Block all, trusted devices only, ask every time, or full access</value></data>
+  <data name="SettingsReceiveAccess" xml:space="preserve"><value>Receive access</value></data>
   <data name="SettingsReceiveInBackground" xml:space="preserve"><value>Receive in background</value></data>
   <data name="SettingsReceiveInBackgroundDescription" xml:space="preserve"><value>Use notifications to accept or decline requests without automatically opening the main window. Requires notifications.</value></data>
 </root>

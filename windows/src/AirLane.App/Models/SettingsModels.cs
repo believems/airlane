@@ -11,6 +11,37 @@ enum AutoSaveMode
     On,
 }
 
+/// <summary>入站传输的门卫档位，与 AutoSave（放行后的存盘行为）是并存的两维度。</summary>
+enum ReceiveAccessMode
+{
+    Off,
+    TrustedOnly,
+    Ask,
+    FullAccess,
+}
+
+/// <summary>接收访问档位的 snake_case 存储与 CLI 取值（对齐 macOS ReceivePolicy 原始值）。</summary>
+static class ReceiveAccessStorage
+{
+    public static string ToValue(ReceiveAccessMode mode) => mode switch
+    {
+        ReceiveAccessMode.Off => "off",
+        ReceiveAccessMode.TrustedOnly => "trusted_only",
+        ReceiveAccessMode.Ask => "ask",
+        ReceiveAccessMode.FullAccess => "full_access",
+        _ => throw new InvalidOperationException($"Unknown receive access mode: {mode}"),
+    };
+
+    public static ReceiveAccessMode? Parse(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "off" => ReceiveAccessMode.Off,
+        "trusted_only" => ReceiveAccessMode.TrustedOnly,
+        "ask" => ReceiveAccessMode.Ask,
+        "full_access" => ReceiveAccessMode.FullAccess,
+        _ => null,
+    };
+}
+
 enum NotificationDefaultAction
 {
     OpenFile,
@@ -20,6 +51,7 @@ enum NotificationDefaultAction
 sealed record AppSettings(
     string Alias,
     AutoSaveMode AutoSave,
+    ReceiveAccessMode ReceiveAccess,
     int ThemeIndex,
     int LanguageIndex,
     bool MinimizeToTray,
@@ -65,6 +97,8 @@ sealed record AppSettings(
     public static readonly AppSettings Default = new(
         Alias: string.IsNullOrWhiteSpace(Environment.UserName) ? Environment.MachineName : Environment.UserName,
         AutoSave: AutoSaveMode.Off,
+        // Ask keeps the historical confirm-every-request behavior for existing installs.
+        ReceiveAccess: ReceiveAccessMode.Ask,
         ThemeIndex: 0,
         LanguageIndex: 0,
         MinimizeToTray: true,

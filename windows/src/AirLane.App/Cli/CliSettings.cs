@@ -11,6 +11,7 @@ static class CliSettings
         new("theme", new[] { "system", "light", "dark" }[s.ThemeIndex]),
         new("language", s.LanguageIndex == 0 ? "system" : AppLanguages.ToStoredCulture(s.LanguageIndex)!),
         new("auto-save", s.AutoSave.ToString().ToLowerInvariant()),
+        new("receive-access", ReceiveAccessStorage.ToValue(s.ReceiveAccess)),
         Flag("minimize-to-tray", s.MinimizeToTray), new("tray-click", s.TrayClickOpensFlyout ? "panel" : "window"),
         Flag("start-with-windows", s.StartWithWindows), Flag("windows-share-favorites", s.ShowFavoriteDevicesInWindowsShare),
         Flag("notifications", s.NotificationsEnabled),
@@ -46,6 +47,12 @@ static class CliSettings
                 [.. AppLanguages.Choices.Select(choice => choice.Culture ?? "system")])
             },
             "auto-save" => s with { AutoSave = EnumValue<AutoSaveMode>(value), FavoritesOnly = EnumValue<AutoSaveMode>(value) == AutoSaveMode.Favorites },
+            "receive-access" => s with
+            {
+                ReceiveAccess = ReceiveAccessStorage.Parse(value)
+                    ?? throw new CliException(CliText.Get(
+                        "Expected one of: full_access, ask, trusted_only, off.")),
+            },
             "minimize-to-tray" => s with { MinimizeToTray = Boolean(value) },
             "tray-click" => s with { TrayClickOpensFlyout = Choice(value, ["panel", "window"]) == 0 },
             "start-with-windows" => s with { StartWithWindows = Boolean(value) },

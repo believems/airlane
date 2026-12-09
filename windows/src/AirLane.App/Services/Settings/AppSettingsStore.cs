@@ -90,6 +90,7 @@ sealed class AppSettingsFile
 {
     public string? Alias { get; set; }
     public string? AutoSave { get; set; }
+    public string? ReceiveAccess { get; set; }
     public int? ThemeIndex { get; set; }
     public int? LanguageIndex { get; set; }
     public string? Language { get; set; }
@@ -139,6 +140,7 @@ sealed class AppSettingsFile
     {
         Alias = settings.Alias,
         AutoSave = settings.AutoSave.ToString(),
+        ReceiveAccess = ReceiveAccessStorage.ToValue(settings.ReceiveAccess),
         ThemeIndex = settings.ThemeIndex,
         LanguageIndex = settings.LanguageIndex,
         Language = AppLanguages.ToStoredCulture(settings.LanguageIndex),
@@ -194,6 +196,7 @@ sealed class AppSettingsFile
         {
             Alias = string.IsNullOrWhiteSpace(Alias) ? defaults.Alias : Alias.Trim(),
             AutoSave = autoSave,
+            ReceiveAccess = ReceiveAccessStorage.Parse(ReceiveAccess) ?? defaults.ReceiveAccess,
             ThemeIndex = ThemeIndex is >= 0 and <= 2 ? ThemeIndex.Value : defaults.ThemeIndex,
             LanguageIndex = LanguageIndex is { } language && AppLanguages.IsValidIndex(language)
                 ? language

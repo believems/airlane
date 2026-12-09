@@ -191,6 +191,7 @@
   <data name="SendItemPreviewHint" xml:space="preserve"><value>Appuyer sur Espace pour prévisualiser le fichier</value></data>
   <data name="SendItemRenamed" xml:space="preserve"><value>Renommé · {kind} · {size}</value></data>
   <data name="Share" xml:space="preserve"><value>Partager</value></data>
+  <data name="TrustDevicePrompt" xml:space="preserve"><value>Faire confiance à cet appareil</value></data>
   <data name="Undo" xml:space="preserve"><value>Annuler</value></data>
   <data name="Redo" xml:space="preserve"><value>Rétablir</value></data>
   <data name="ShareFileFailed" xml:space="preserve"><value>Impossible de partager ce fichier avec Windows</value></data>
@@ -212,6 +213,12 @@
   <data name="SettingsFilePreviewPathSaved" xml:space="preserve"><value>Chemin personnalisé enregistré</value></data>
   <data name="SettingsFilePreviewPathExists" xml:space="preserve"><value>Le chemin est valide</value></data>
   <data name="SettingsFilePreviewPathMissing" xml:space="preserve"><value>Le chemin est invalide ou le fichier n’existe pas</value></data>
+  <data name="ReceiveAccessFullAccess" xml:space="preserve"><value>Accès total</value></data>
+  <data name="ReceiveAccessAsk" xml:space="preserve"><value>Demander à chaque fois</value></data>
+  <data name="ReceiveAccessTrustedOnly" xml:space="preserve"><value>Appareils de confiance</value></data>
+  <data name="ReceiveAccessOff" xml:space="preserve"><value>Tout refuser</value></data>
+  <data name="ReceiveAccessDescription" xml:space="preserve"><value>Définir quels appareils peuvent envoyer du contenu vers cet appareil</value></data>
+  <data name="ReceiveAccessTitle" xml:space="preserve"><value>Accès à la réception</value></data>
   <data name="ReceiveCancelled" xml:space="preserve"><value>Réception annulée</value></data>
   <data name="ReceivedMessage" xml:space="preserve"><value>Vous a envoyé un message :</value></data>
   <data name="ReceivedTextContent" xml:space="preserve"><value>Texte reçu</value></data>
@@ -296,6 +303,9 @@
   <data name="SettingsGeneral" xml:space="preserve"><value>Général</value></data>
   <data name="SettingsLanguage" xml:space="preserve"><value>Langue</value></data>
   <data name="SettingsLanguageDescription" xml:space="preserve"><value>Choisir la langue de l’interface ou utiliser les paramètres système</value></data>
+  <data name="SettingsTrustedDevicesEmpty" xml:space="preserve"><value>Cochez « Faire confiance à cet appareil » lors d'une demande de réception</value></data>
+  <data name="SettingsTrustedDevicesCount" xml:space="preserve"><value>{count, plural, =0 {Aucun appareil de confiance} one {# appareil de confiance} other {# appareils de confiance}}</value></data>
+  <data name="SettingsTrustedDevices" xml:space="preserve"><value>Appareils de confiance</value></data>
   <data name="SettingsUseTopNavigationWhenNarrow" xml:space="preserve"><value>Navigation en haut dans les fenêtres étroites</value></data>
   <data name="SettingsUseTopNavigationWhenNarrowDescription" xml:space="preserve"><value>Afficher les éléments de navigation en haut plutôt que de réduire la navigation latérale lorsque la fenêtre est étroite</value></data>
   <data name="SettingsNeedRestart" xml:space="preserve"><value>Paramètres modifiés ; redémarrer le serveur pour appliquer</value></data>
@@ -350,6 +360,7 @@
   <data name="SettingsShowReceiveBadgeDescription" xml:space="preserve"><value>Afficher le nombre de fichiers sélectionnés pour la réception sur l’icône de la barre des tâches, uniquement pour la version MSIX</value></data>
   <data name="SettingsAutoReturnAfterReceiveDescription" xml:space="preserve"><value>Fermer l’écran de transfert après réception réussie des fichiers ; garder le texte affiché pour le lire et le copier</value></data>
   <data name="SettingsSaveReceiveHistoryDescription" xml:space="preserve"><value>Conserver une trace des fichiers reçus pour y accéder facilement</value></data>
+  <data name="SettingsRemoveTrustedDevice" xml:space="preserve"><value>Retirer la confiance pour {device}</value></data>
   <data name="SettingsRestartServer" xml:space="preserve"><value>Redémarrer le serveur</value></data>
   <data name="SettingsSaveLocation" xml:space="preserve"><value>Emplacement d’enregistrement</value></data>
   <data name="SettingsServerOffline" xml:space="preserve"><value>Serveur</value></data>
@@ -525,6 +536,8 @@
   <data name="HistoryFilterRegexTimeout" xml:space="preserve"><value>Délai dépassé — simplifiez l’expression régulière</value></data>
   <data name="HistoryFilterMoreTypes" xml:space="preserve"><value>Autres types de fichiers</value></data>
   <data name="HistoryFilterCollapseTypes" xml:space="preserve"><value>Afficher moins de types de fichiers</value></data>
+  <data name="SettingsReceiveAccessDescription" xml:space="preserve"><value>Tout refuser, appareils de confiance, demander à chaque fois ou accès total</value></data>
+  <data name="SettingsReceiveAccess" xml:space="preserve"><value>Accès à la réception</value></data>
   <data name="SettingsReceiveInBackground" xml:space="preserve"><value>Recevoir en arrière-plan</value></data>
   <data name="SettingsReceiveInBackgroundDescription" xml:space="preserve"><value>Accepter ou refuser les demandes via les notifications sans ouvrir automatiquement la fenêtre principale. Les notifications doivent être activées.</value></data>
 </root>
