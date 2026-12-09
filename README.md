@@ -54,7 +54,18 @@ airlane/
 └── docs/       # 协议分析、设计文档
 ```
 
-## 状态
+## 状态与版本规划
 
 macOS 端可用：`bash build.sh` 打包出 `dist/AirLane.app`，与 LocalSend 客户端
 互传。仓库：GitHub（私有）+ Gitee 双仓。
+
+版本规划（当前 0.1）：
+
+| 版本 | 内容 | 状态 |
+|---|---|---|
+| 0.1（M1） | 品牌化基线 + 双端同源图标资产 + macOS 系统通知 + 形态对齐（Windows 托盘优先） | 开发中 |
+| 0.2（M2） | 双端功能对齐（台账：`docs/superpowers/specs/2026-12-09-ui-alignment-design.md` M2 节） | 规划 |
+| 1.0 | 全部开发完毕（含双端打磨） | 规划 |
+
+版本号落位：macOS `macos/Info.plist`（0.1.0 / build 100）；Windows
+`Package.appxmanifest` 0.1.0.0（随开发分支落位）。

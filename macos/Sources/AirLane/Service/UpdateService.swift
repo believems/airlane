@@ -10,7 +10,7 @@ final class UpdateService {
     var onStatusChange: (() -> Void)?
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5.0.2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
     }
 
     var isUpdateReady: Bool {
