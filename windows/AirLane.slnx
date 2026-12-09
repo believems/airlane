@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AirLane.App/AirLane.App.csproj" />
+    <Project Path="src/AirLane.Application/AirLane.Application.csproj" />
+    <Project Path="src/AirLane.CommandLine/AirLane.CommandLine.csproj" />
+    <Project Path="src/AirLane.ExplorerCommand/AirLane.ExplorerCommand.csproj" />
+    <Project Path="src/LocalSendDotNet.Core/LocalSendDotNet.Core.csproj" />
+    <Project Path="src/LocalSendDotNet.Resources/LocalSendDotNet.Resources.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LocalSendDotNet.Core.Tests/LocalSendDotNet.Core.Tests.csproj" />
+    <Project Path="tests/AirLane.App.WinUI.Tests/AirLane.App.WinUI.Tests.csproj" />
+    <Project Path="tests/AirLane.TestSupport/AirLane.TestSupport.csproj" />
+  </Folder>
+</Solution>

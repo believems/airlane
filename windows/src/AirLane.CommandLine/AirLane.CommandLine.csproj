@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Features>$(Features);runtime-async=on</Features>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>0.1.0</Version>
+    <NeutralLanguage>en-US</NeutralLanguage>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Keep all locales in the common assembly. Native AOT doesn't include
+         this project reference's satellite DLL in its compiler inputs; the
+         standalone executable must remain independently distributable. -->
+    <EmbeddedResource Update="Resources/CliStrings.*.resx">
+      <WithCulture>false</WithCulture>
+      <LogicalName>AirLane.CommandLine.Resources.%(Filename).resources</LogicalName>
+    </EmbeddedResource>
+    <PackageReference Include="System.CommandLine" />
+    <ProjectReference Include="../LocalSendDotNet.Core/LocalSendDotNet.Core.csproj" />
+    <ProjectReference Include="../LocalSendDotNet.Resources/LocalSendDotNet.Resources.csproj" />
+    <ProjectReference Include="../AirLane.Application/AirLane.Application.csproj" />
+    <InternalsVisibleTo Include="AirLane" />
+  </ItemGroup>
+</Project>

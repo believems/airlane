@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LocalSendDotNet.Core/LocalSendDotNet.Core.csproj" />
+    <Project Path="src/LocalSendDotNet.Resources/LocalSendDotNet.Resources.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LocalSendDotNet.Core.Tests/LocalSendDotNet.Core.Tests.csproj" />
+  </Folder>
+</Solution>
