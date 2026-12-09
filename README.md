@@ -13,7 +13,7 @@
 | 端 | UI | 网络层 |
 |---|---|---|
 | Windows（Win10 1809+） | C# + WinUI 3 + H.NotifyIcon（托盘） | ASP.NET Core Kestrel + UDP 组播 |
-| macOS（15+） | Swift + SwiftUI（MenuBarExtra + 主窗口） | Network.framework（NWListener）自实现 HTTP + UDP 组播 |
+| macOS（15+） | Swift + SwiftUI（NSStatusItem 菜单栏；SwiftUI 负责设置与主窗口） | Network.framework（NWListener）自实现 HTTP + UDP 组播 |
 
 ## 协议要点（LocalSend v2.2）
 
@@ -34,9 +34,12 @@ Network.framework 自实现 HTTP 层），日志写入
 cd macos
 swift build                      # 编译
 bash build.sh                    # 打包产出 dist/AirLane.app（默认 ad-hoc 签名）
-swift run AirLaneRuntimeCoreSelfTests        # 自测，另有
-swift run AirLaneUpdaterSelfTests            #   Updater/DragHandoff/AutomationSupport/
-swift run AirLaneConsoleSupportSelfTests     #   ConsoleSupport/DiscoverySupport 五组
+swift run AirLaneRuntimeCoreSelfTests         # 自测，六组逐个实跑：
+swift run AirLaneUpdaterSelfTests
+swift run AirLaneDragHandoffSelfTests
+swift run AirLaneAutomationSupportSelfTests
+swift run AirLaneConsoleSupportSelfTests
+swift run AirLaneDiscoverySupportSelfTests
 ```
 
 运行 `dist/AirLane.app` 即以菜单栏常驻形态与局域网内 LocalSend 客户端
