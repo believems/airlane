@@ -235,6 +235,7 @@ enum AirLaneLocalization {
         "Saved!": "保存成功！",
         "KNOWN DEVICES": "已知设备",
         "OTHER DEVICES": "其他设备",
+        "FAVORITES": "收藏设备",
         "  Searching nearby...": "  正在搜索附近设备…",
         "Waiting for phone...": "正在等待手机…",
         "Update ready, restart now?": "更新已就绪，立即重启？",

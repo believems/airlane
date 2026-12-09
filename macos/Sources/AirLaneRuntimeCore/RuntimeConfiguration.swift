@@ -50,6 +50,7 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
     public var notificationsEnabled: Bool
     public var pinEnabled: Bool
     public var pinCode: String
+    public var favoriteDevices: [String]
 
     public init(
         version: Int = airLaneConfigurationVersion,
@@ -67,7 +68,8 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         historyLimitPerDirection: Int = 30,
         notificationsEnabled: Bool = true,
         pinEnabled: Bool = false,
-        pinCode: String = ""
+        pinCode: String = "",
+        favoriteDevices: [String] = []
     ) {
         self.version = version
         self.preferredTargetID = preferredTargetID
@@ -85,12 +87,13 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         self.notificationsEnabled = notificationsEnabled
         self.pinEnabled = pinEnabled
         self.pinCode = pinCode
+        self.favoriteDevices = favoriteDevices
     }
 
-    // Configurations persisted before the notifications and PIN fields
-    // existed lack those keys; they decode with the defaults instead of
-    // failing the strict decode and discarding the whole file. All other
-    // keys stay strict.
+    // Configurations persisted before the notifications, PIN, and favorite
+    // device fields existed lack those keys; they decode with the defaults
+    // instead of failing the strict decode and discarding the whole file.
+    // All other keys stay strict.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decode(Int.self, forKey: .version)
@@ -109,6 +112,7 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         notificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
         pinEnabled = try container.decodeIfPresent(Bool.self, forKey: .pinEnabled) ?? false
         pinCode = try container.decodeIfPresent(String.self, forKey: .pinCode) ?? ""
+        favoriteDevices = try container.decodeIfPresent([String].self, forKey: .favoriteDevices) ?? []
     }
 
     public func normalized() throws -> AirLaneRuntimeConfiguration {
@@ -123,6 +127,11 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         let downloadDestination = downloadDestination.trimmingCharacters(in: .whitespacesAndNewlines)
         let mediaDestination = mediaDestination.trimmingCharacters(in: .whitespacesAndNewlines)
         let pinCode = pinCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let favoriteDevices = Set(
+            favoriteDevices
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        ).sorted()
         guard !downloadDestination.isEmpty else {
             throw RuntimeConfigurationError.invalidDestination("downloadDestination")
         }
@@ -164,7 +173,8 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
             historyLimitPerDirection: historyLimitPerDirection,
             notificationsEnabled: notificationsEnabled,
             pinEnabled: pinEnabled,
-            pinCode: pinCode
+            pinCode: pinCode,
+            favoriteDevices: favoriteDevices
         )
     }
 

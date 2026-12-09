@@ -187,6 +187,25 @@ struct AirLaneRuntimeCoreSelfTests {
         try expect(pinRoundTrip.configuration.pinEnabled == true, "PIN preference should round-trip")
         try expect(pinRoundTrip.configuration.pinCode == "4321", "PIN code should be trimmed when persisted")
 
+        // The favorite device list follows the same decodeIfPresent contract:
+        // legacy files decode empty, and normalization trims, drops empties,
+        // deduplicates, and sorts the group keys.
+        var preFavoritesJSON = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(pinConfiguration)) as? [String: Any]
+        preFavoritesJSON?.removeValue(forKey: "favoriteDevices")
+        try JSONSerialization.data(withJSONObject: preFavoritesJSON ?? [:]).write(to: fileURL)
+        let preFavoritesLoaded = try await store.load()
+        try expect(preFavoritesLoaded.configuration.favoriteDevices.isEmpty, "legacy configuration should default favorites empty")
+        try expect(preFavoritesLoaded.warning == nil, "legacy configuration should not be treated as corrupt")
+
+        var favoritesConfiguration = preFavoritesLoaded.configuration
+        favoritesConfiguration.favoriteDevices = ["phone|pixel 9|mobile", " phone|pixel 9|mobile ", "", "mac|mba 13|desktop"]
+        try await store.save(favoritesConfiguration)
+        let favoritesRoundTrip = try await store.load()
+        try expect(
+            favoritesRoundTrip.configuration.favoriteDevices == ["mac|mba 13|desktop", "phone|pixel 9|mobile"],
+            "favorites should trim, drop empties, deduplicate, and sort"
+        )
+
         configuration.preferredTargetID = "peer-1"
         configuration.receivePolicy = .trustedOnly
         configuration.trustedPeerFingerprints = ["AA:BB", "aabb"]

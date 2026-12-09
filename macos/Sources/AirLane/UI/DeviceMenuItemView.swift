@@ -14,33 +14,41 @@ class DeviceMenuItemView: NSView {
     private let spinner = NSProgressIndicator()
     private let checkmarkView = NSImageView()
     private let forgetButton = NSImageView() // The "X" button
-    
+    private let favoriteButton = NSImageView() // The star button
+
     var state: ConnectionState = .idle {
         didSet {
             updateUI()
         }
     }
-    
+
     private var actionKey: String = ""
     private var forgetKey: String = ""
     private var canForget: Bool = false
+    private var favoriteKey: String?
+    private var isFavorite: Bool = false
     private var displayTitleOverride: String?
     private var displaySubtitleOverride: String?
     private var baseSubtitle = ""
     private let forgetButtonRect = NSRect(x: 186, y: 12, width: 16, height: 16)
-    
+    private let favoriteButtonRect = NSRect(x: 165, y: 12, width: 16, height: 16)
+
     init(
         device: Device,
         actionKey: String,
         state: ConnectionState = .idle,
         canForget: Bool = false,
         forgetKey: String? = nil,
+        isFavorite: Bool = false,
+        favoriteKey: String? = nil,
         displayTitle: String? = nil,
         displaySubtitle: String? = nil
     ) {
         self.actionKey = actionKey
         self.forgetKey = forgetKey ?? actionKey
         self.canForget = canForget
+        self.isFavorite = isFavorite
+        self.favoriteKey = favoriteKey
         self.displayTitleOverride = displayTitle
         self.displaySubtitleOverride = displaySubtitle
         super.init(frame: NSRect(x: 0, y: 0, width: 240, height: 40))
@@ -97,6 +105,19 @@ class DeviceMenuItemView: NSView {
         subtitleLabel.frame = NSRect(x: 43, y: 4, width: 132, height: 12)
         addSubview(subtitleLabel)
         
+        // Favorite Button (star) - Pins the device group above KNOWN DEVICES.
+        if favoriteKey != nil {
+            favoriteButton.image = NSImage(
+                systemSymbolName: isFavorite ? "star.fill" : "star",
+                accessibilityDescription: isFavorite ? "Remove from favorites" : "Add to favorites"
+            )
+            favoriteButton.contentTintColor = isFavorite
+                ? .systemYellow
+                : .secondaryLabelColor.withAlphaComponent(0.4)
+            favoriteButton.frame = favoriteButtonRect
+            addSubview(favoriteButton)
+        }
+
         // Forget Button (X) - Only if allowed
         if canForget {
             forgetButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Forget")
@@ -162,6 +183,9 @@ class DeviceMenuItemView: NSView {
             subtitleLabel.textColor = .alternateSelectedControlTextColor.withAlphaComponent(0.8)
             iconView.contentTintColor = .alternateSelectedControlTextColor
             checkmarkView.contentTintColor = .alternateSelectedControlTextColor
+            favoriteButton.contentTintColor = isFavorite
+                ? .systemYellow
+                : .alternateSelectedControlTextColor.withAlphaComponent(0.7)
             forgetButton.contentTintColor = .alternateSelectedControlTextColor.withAlphaComponent(0.7)
         } else {
             titleLabel.textColor = state == .connected
@@ -170,6 +194,9 @@ class DeviceMenuItemView: NSView {
             subtitleLabel.textColor = .secondaryLabelColor
             iconView.contentTintColor = state == .offline ? .tertiaryLabelColor : .labelColor
             checkmarkView.contentTintColor = .controlAccentColor
+            favoriteButton.contentTintColor = isFavorite
+                ? .systemYellow
+                : .secondaryLabelColor.withAlphaComponent(0.4)
             forgetButton.contentTintColor = .secondaryLabelColor.withAlphaComponent(0.2)
         }
     }
@@ -182,7 +209,17 @@ class DeviceMenuItemView: NSView {
     override func mouseUp(with event: NSEvent) {
         guard state != .offline else { return }
         let point = convert(event.locationInWindow, from: nil)
-        
+
+        // Check if click is on the Favorite (star) button (only if it exists)
+        if let favoriteKey,
+           favoriteButtonRect.insetBy(dx: -8, dy: -8).contains(point) {
+            print("⭐️ View: Favorite button clicked for group [\(favoriteKey)]")
+            if let delegate = NSApp.delegate as? AppDelegate {
+                delegate.toggleFavoriteDeviceGroup(favoriteKey)
+            }
+            return
+        }
+
         // Check if click is on the Forget (X) button (only if it exists)
         if canForget && forgetButtonRect.insetBy(dx: -8, dy: -8).contains(point) {
             print("❌ View: Forget Button clicked for device [\(forgetKey)]")

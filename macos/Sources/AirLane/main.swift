@@ -3563,12 +3563,34 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         menu.addItem(NSMenuItem.separator())
         
         let groups = buildDeviceGroups()
-        
+
         // Target selection is the only live state kept in the compact menu.
+        // Favorite groups stay pinned above KNOWN DEVICES and are excluded
+        // from the lower sections so a device never renders twice.
+        let favoriteGroups = groups.filter { isFavoriteGroup($0.key) }
         let knownGroups = groups.filter {
-            historyDeviceGroupKeys.contains($0.key) || selectedDeviceGroupKey == $0.key
+            !isFavoriteGroup($0.key)
+                && (historyDeviceGroupKeys.contains($0.key) || selectedDeviceGroupKey == $0.key)
         }
-            
+
+        if !favoriteGroups.isEmpty {
+            let favoriteHeaderItem = NSMenuItem()
+            favoriteHeaderItem.view = MenuSectionHeaderView(
+                title: AirLaneLocalization.localized("FAVORITES")
+            )
+            favoriteHeaderItem.isEnabled = false
+            menu.addItem(favoriteHeaderItem)
+
+            for group in favoriteGroups {
+                addGroupMenuEntries(
+                    to: menu,
+                    group: group,
+                    canForget: historyDeviceGroupKeys.contains(group.key) || selectedDeviceGroupKey == group.key
+                )
+            }
+            menu.addItem(NSMenuItem.separator())
+        }
+
         if !knownGroups.isEmpty {
             let headerItem = NSMenuItem()
             headerItem.view = MenuSectionHeaderView(
@@ -3584,7 +3606,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
         
         let otherGroups = groups.filter {
-            !historyDeviceGroupKeys.contains($0.key) && selectedDeviceGroupKey != $0.key
+            !isFavoriteGroup($0.key)
+                && !historyDeviceGroupKeys.contains($0.key) && selectedDeviceGroupKey != $0.key
         }
             
         let otherHeaderItem = NSMenuItem()
@@ -3693,6 +3716,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             state: connectionState,
             canForget: canForget,
             forgetKey: forgetKey,
+            isFavorite: isFavoriteGroup(groupKey),
+            favoriteKey: groupKey,
             displayTitle: displayTitle,
             displaySubtitle: displaySubtitle
         )
@@ -4565,6 +4590,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
     }
 
+    // Favorite groups persist by device group key (alias|model|type), the
+    // same key the KNOWN DEVICES history and the selection state use, so the
+    // pinning marker survives restarts and matches how menu rows are grouped.
+    private func isFavoriteGroup(_ groupKey: String) -> Bool {
+        runtimeConfiguration.favoriteDevices.contains(groupKey)
+    }
+
+    func toggleFavoriteDeviceGroup(_ groupKey: String) {
+        if isFavoriteGroup(groupKey) {
+            runtimeConfiguration.favoriteDevices.removeAll { $0 == groupKey }
+        } else {
+            runtimeConfiguration.favoriteDevices.append(groupKey)
+        }
+        persistRuntimeConfiguration()
+        updateMenu()
+    }
+
     func forgetDevice(id: String) {
         print("🚨 App: Forgetting device [\(id)]")
         
@@ -4580,12 +4622,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             groupKey = id
         }
         
-        // 1. Remove from history ONLY
+        // 1. Remove from history and favorites ONLY
         // We do NOT remove from 'devices' dictionary so it remains visible in "Other Devices"
         var currentHistory = historyDeviceGroupKeys
         currentHistory.remove(groupKey)
         historyDeviceGroupKeys = currentHistory
         preferredDeviceIdsByGroup.removeValue(forKey: groupKey)
+        runtimeConfiguration.favoriteDevices.removeAll { $0 == groupKey }
+        persistRuntimeConfiguration()
         
         // 2. If it was selected, fallback to broadcast
         if selectedDeviceGroupKey == groupKey {
