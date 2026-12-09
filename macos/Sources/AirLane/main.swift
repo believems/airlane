@@ -2214,16 +2214,39 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         return submittedPin == runtimeConfiguration.pinCode
     }
 
-    private func shouldAcceptIncomingTransfer(_ request: TransferRequest) async -> Bool {
-        switch runtimeConfiguration.receivePolicy {
+    /// Adjudication core for incoming requests under the active receive
+    /// policy. A trusted sender passes ask-mode straight through (Windows
+    /// access control parity); nil means the confirmation flow decides.
+    nonisolated static func incomingRequestAdmission(
+        policy: ReceivePolicy,
+        senderFingerprint: String,
+        isTrusted: Bool
+    ) -> Bool? {
+        switch policy {
         case .fullAccess:
             return true
         case .off:
             return false
         case .trustedOnly:
-            guard !request.senderFingerprint.isEmpty else { return false }
-            return isTrustedFingerprint(request.senderFingerprint)
+            return senderFingerprint.isEmpty ? false : isTrusted
         case .ask:
+            return isTrusted ? true : nil
+        }
+    }
+
+    private func shouldAcceptIncomingTransfer(_ request: TransferRequest) async -> Bool {
+        let admission = Self.incomingRequestAdmission(
+            policy: runtimeConfiguration.receivePolicy,
+            senderFingerprint: request.senderFingerprint,
+            isTrusted: !request.senderFingerprint.isEmpty
+                && isTrustedFingerprint(request.senderFingerprint)
+        )
+        switch admission {
+        case .some(true):
+            return true
+        case .some(false):
+            return false
+        case .none:
             return await requestIncomingTransferDecision(request)
         }
     }
@@ -5119,6 +5142,35 @@ private enum SelfTestRunner {
         }
         guard badgeCase.success else {
             throw selfTestError(47, "STATUS_BADGE_COUNT failed: \(badgeCase.errorDescription ?? "nil")")
+        }
+
+        // Ask-mode admission parity with the Windows access control: trusted
+        // senders pass straight through, untrusted senders still prompt.
+        let admissionCase = await runCase("ASK_TRUSTED_ADMISSION") {
+            guard AppDelegate.incomingRequestAdmission(policy: .ask, senderFingerprint: "aabbcc", isTrusted: true) == .some(true) else {
+                throw selfTestError(48, "ask + trusted sender must pass without a prompt")
+            }
+            guard AppDelegate.incomingRequestAdmission(policy: .ask, senderFingerprint: "aabbcc", isTrusted: false) == nil else {
+                throw selfTestError(49, "ask + untrusted sender must go through the confirmation flow")
+            }
+            guard AppDelegate.incomingRequestAdmission(policy: .ask, senderFingerprint: "", isTrusted: false) == nil else {
+                throw selfTestError(50, "ask + empty fingerprint must go through the confirmation flow")
+            }
+            guard AppDelegate.incomingRequestAdmission(policy: .fullAccess, senderFingerprint: "", isTrusted: false) == .some(true) else {
+                throw selfTestError(51, "full access must admit everyone")
+            }
+            guard AppDelegate.incomingRequestAdmission(policy: .off, senderFingerprint: "aabbcc", isTrusted: true) == .some(false) else {
+                throw selfTestError(52, "off must reject everyone")
+            }
+            guard AppDelegate.incomingRequestAdmission(policy: .trustedOnly, senderFingerprint: "", isTrusted: false) == .some(false) else {
+                throw selfTestError(53, "trusted-only must reject an empty fingerprint")
+            }
+            guard AppDelegate.incomingRequestAdmission(policy: .trustedOnly, senderFingerprint: "aabbcc", isTrusted: true) == .some(true) else {
+                throw selfTestError(54, "trusted-only must admit a trusted sender")
+            }
+        }
+        guard admissionCase.success else {
+            throw selfTestError(55, "ASK_TRUSTED_ADMISSION failed: \(admissionCase.errorDescription ?? "nil")")
         }
 
         let port = UInt16(54_000 + Int.random(in: 0..<1_000))
