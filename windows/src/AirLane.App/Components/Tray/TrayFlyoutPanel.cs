@@ -148,6 +148,7 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
     private static Element NearbyList(
         AppRuntimeState runtime,
         IntlAccessor t,
+        OutgoingTransferViewState? outgoing,
         string? dropTargetFingerprint,
         bool isSending,
         Action<string?> setDropTarget,
@@ -175,6 +176,7 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
                 DeviceRow(
                         device,
                         t,
+                        RowTransferState(outgoing, device.Fingerprint),
                         string.Equals(dropTargetFingerprint, device.Fingerprint, StringComparison.Ordinal),
                         isSending,
                         setDropTarget,
@@ -187,6 +189,7 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
     private static Element DeviceRow(
         LocalSendDevice device,
         IntlAccessor t,
+        TrayDeviceTransferState transferState,
         bool isDropTarget,
         bool isSending,
         Action<string?> setDropTarget,
@@ -194,7 +197,7 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
     {
         var row = Button(
                 Grid(
-                    columns: [GridSize.Auto, GridSize.Star()],
+                    columns: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
                     rows: [GridSize.Auto],
                     DeviceAvatar(device.DeviceType, 32)
                         .Grid(column: 0),
@@ -205,9 +208,12 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
                             Caption(DeviceModel(t, device.DeviceModel, device.DeviceType))
                                 .Foreground(Theme.SecondaryText)
                                 .TextTrimming(TextTrimming.CharacterEllipsis))
-                        .Margin(left: 12)
+                        .Margin(left: 12, right: 8)
                         .VAlign(VerticalAlignment.Center)
-                        .Grid(column: 1)),
+                        .Grid(column: 1),
+                    DeviceRowIndicator(transferState, t, device.Alias)
+                        .VAlign(VerticalAlignment.Center)
+                        .Grid(column: 2)),
                 () =>
                 {
                     TrayFlyoutHost.Dismiss();
@@ -251,6 +257,44 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
         return isDropTarget
             ? row.Background(Theme.SystemAttentionBackground).WithBorder(Theme.SystemAttention)
             : row;
+    }
+
+    // Mirrors the macOS menu device item: the row tail shows a live status
+    // indicator (idle-online dot, in-flight spinner, delivered checkmark)
+    // beside the compact icon + name + subtitle layout.
+    private static Element DeviceRowIndicator(
+        TrayDeviceTransferState state,
+        IntlAccessor t,
+        string alias) => state switch
+    {
+        TrayDeviceTransferState.Sending => ProgressIndeterminate()
+            .Width(16)
+            .Height(16)
+            .AutomationName(t.Message(new("App", "SendingToDevice"), ("device", alias))),
+        TrayDeviceTransferState.Sent => TextBlock(AppIcons.Success)
+            .FontFamily(AppFonts.Symbols)
+            .FontSize(14)
+            .Foreground(Theme.Accent)
+            .AccessibilityHidden(),
+        _ => StatusDot(Theme.SystemSuccess),
+    };
+
+    private static TrayDeviceTransferState RowTransferState(
+        OutgoingTransferViewState? outgoing,
+        string fingerprint)
+    {
+        if (outgoing is not { } active
+            || active.Receiver is not { } receiver
+            || !string.Equals(receiver.Fingerprint, fingerprint, StringComparison.Ordinal))
+            return TrayDeviceTransferState.Online;
+
+        return active switch
+        {
+            OutgoingTransferViewState.Finished { IsError: false } => TrayDeviceTransferState.Sent,
+            OutgoingTransferViewState.Pending or OutgoingTransferViewState.AwaitingPin =>
+                TrayDeviceTransferState.Sending,
+            _ => TrayDeviceTransferState.Online,
+        };
     }
 
     private static Element HistoryList(IReadOnlyList<ReceiveHistoryEntry> entries, IntlAccessor t)
@@ -450,6 +494,7 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
                     NearbyList(
                         runtime,
                         t,
+                        Props.Snapshot.Outgoing,
                         dropTargetFingerprint,
                         isSending,
                         setDropTargetFingerprint,
@@ -589,6 +634,15 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
 }
 
 sealed record TrayFlyoutListsProps(TrayFlyoutSnapshot Snapshot);
+
+// Tray device-row tail state, matching the macOS menu device item's
+// idle / connecting / connected indicator progression.
+enum TrayDeviceTransferState
+{
+    Online,
+    Sending,
+    Sent,
+}
 
 sealed record TrayPendingSend(
     LocalSendDevice Device,

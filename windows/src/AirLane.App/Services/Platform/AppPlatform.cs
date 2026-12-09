@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Reactor;
-using Microsoft.Windows.AppLifecycle;
 using Package = Windows.ApplicationModel.Package;
 using WinAppStorage = Microsoft.Windows.Storage;
 using WinRtStorage = Windows.Storage;
@@ -16,7 +15,6 @@ static class AppPlatform
     private static readonly Lazy<string> DisplayNameValue = new(
         static () => HasPackageIdentity() ? Package.Current.DisplayName : AppIdentity.Name);
     private static readonly Lazy<string> DefaultDownloadDirectoryValue = new(ResolveDefaultDownloadDirectory);
-    private static readonly Lazy<bool> StartHiddenValue = new(DetectStartHidden);
 
     public static string DataDirectory => DataDirectoryValue.Value;
 
@@ -35,8 +33,6 @@ static class AppPlatform
     }
 
     public static string DefaultDownloadDirectory => DefaultDownloadDirectoryValue.Value;
-
-    public static bool StartHidden => StartHiddenValue.Value;
 
     public static bool CliBackground => Environment.GetCommandLineArgs().Contains(
         Cli.CliProtocol.BackgroundArgument, StringComparer.Ordinal);
@@ -102,28 +98,5 @@ static class AppPlatform
                 AppIdentity.Name).LocalPath;
         Directory.CreateDirectory(directory);
         return directory;
-    }
-
-    private static bool DetectStartHidden()
-    {
-        if (Environment.GetCommandLineArgs().Any(static argument =>
-                string.Equals(argument, MinimizedArgument, StringComparison.OrdinalIgnoreCase)))
-        {
-            return true;
-        }
-
-        if (!HasPackageIdentity())
-            return false;
-
-        try
-        {
-            return AppInstance.GetCurrent().GetActivatedEventArgs()?.Kind
-                == ExtendedActivationKind.StartupTask;
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or COMException)
-        {
-            AppDiagnostics.Report("Could not inspect startup activation", exception);
-            return false;
-        }
     }
 }

@@ -67,7 +67,7 @@ sealed record AppSettings(
         AutoSave: AutoSaveMode.Off,
         ThemeIndex: 0,
         LanguageIndex: 0,
-        MinimizeToTray: false,
+        MinimizeToTray: true,
         TrayClickOpensFlyout: true,
         StartWithWindows: false,
         ShowFavoriteDevicesInWindowsShare: false,

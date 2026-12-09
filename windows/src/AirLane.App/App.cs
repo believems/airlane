@@ -41,7 +41,8 @@ try
                 Application.Current.UnhandledException += (_, exception) =>
                     AppDiagnostics.Report($"Unhandled XAML exception: {exception.Message}", exception.Exception);
                 AppWindows.OpenMain(
-                    startHidden: AppPlatform.CliBackground || (AppPlatform.StartHidden && startupSettings.MinimizeToTray)
+                    startHidden: startupSettings.MinimizeToTray
+                        || AppPlatform.CliBackground
                         || AppNotificationService.HasPendingBackgroundAction);
             });
     }

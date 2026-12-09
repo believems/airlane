@@ -80,7 +80,7 @@ sealed class AppShell : Component
         var locale = AppLocale.Resolve(settings.LanguageIndex);
         var theme = AppTheme.ToElementTheme(settings.ThemeIndex);
         var reduceMotion = UseReducedMotion();
-        var startHidden = AppPlatform.CliBackground || (AppPlatform.StartHidden && settings.MinimizeToTray);
+        var startHidden = settings.MinimizeToTray || AppPlatform.CliBackground;
         var (splashVisible, setSplashVisible) = UseState(!startHidden);
         var (splashDismissing, setSplashDismissing) = UseState(false);
 
