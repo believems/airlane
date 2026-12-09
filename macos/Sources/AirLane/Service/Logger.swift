@@ -169,6 +169,7 @@ private actor FileLogStore {
         }
     }
 
+    // AirLane 自身不产出 ~/AirLane.log（日志只写 Application Support 下 .logs/.airlane.log）；此迁移分支仅为兼容历史遗留文件保留。
     private func migrateLegacyLogIfNeeded() throws {
         guard fileManager.fileExists(atPath: legacyLogURL.path) else { return }
 

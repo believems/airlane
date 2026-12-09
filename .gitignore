@@ -5,6 +5,9 @@ DerivedData/
 build/
 *.xcworkspace/xcuserdata/
 Swiftpm/
+macos/.build/
+macos/dist/
+macos/AirLane.app/
 
 # Windows / .NET
 bin/
