@@ -13,6 +13,7 @@
   <data name="AutoSaveOff" xml:space="preserve"><value>Off</value></data>
   <data name="AutoSaveOn" xml:space="preserve"><value>On</value></data>
   <data name="AutoSaveTitle" xml:space="preserve"><value>Auto save</value></data>
+  <data name="BroadcastConfirmMessage" xml:space="preserve"><value>Send {items, plural, one {# item} other {# items}} to all {devices, plural, one {# nearby device} other {# nearby devices}}? Every device is tried and the results are summarized.</value></data>
   <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="CancelCurrentSend" xml:space="preserve"><value>Cancel current send</value></data>
   <data name="CancelCurrentTransfer" xml:space="preserve"><value>Cancel current transfer</value></data>
@@ -263,6 +264,11 @@
   <data name="DeselectAllIncomingFiles" xml:space="preserve"><value>Deselect all</value></data>
   <data name="ShowReceiveOptions" xml:space="preserve"><value>Details</value></data>
   <data name="HideReceiveOptions" xml:space="preserve"><value>Collapse</value></data>
+  <data name="SendBroadcastAllLabel" xml:space="preserve"><value>all {count, plural, one {# device} other {# devices}}</value></data>
+  <data name="SendBroadcastFailed" xml:space="preserve"><value>Broadcast failed</value></data>
+  <data name="SendBroadcastPartial" xml:space="preserve"><value>{success}/{count} devices succeeded</value></data>
+  <data name="SendBroadcastComplete" xml:space="preserve"><value>Sent to {count, plural, one {# device} other {# devices}}</value></data>
+  <data name="SendBroadcastProgress" xml:space="preserve"><value>Sending to {device} ({index}/{count})</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>Send cancelled</value></data>
   <data name="SendFailed" xml:space="preserve"><value>Send failed</value></data>
   <data name="SendHint" xml:space="preserve"><value>Choose content, then select a receiving device</value></data>
@@ -274,6 +280,7 @@
   <data name="SendTextPlaceholder" xml:space="preserve"><value>Enter text to send…</value></data>
   <data name="SendTextTitle" xml:space="preserve"><value>Send text</value></data>
   <data name="SendTitle" xml:space="preserve"><value>Send</value></data>
+  <data name="SendToAllDevices" xml:space="preserve"><value>Send to all devices</value></data>
   <data name="SendToDevice" xml:space="preserve"><value>Send to {device}</value></data>
   <data name="SentToDevice" xml:space="preserve"><value>Sent to {device}</value></data>
   <data name="SettingsAdvanced" xml:space="preserve"><value>Advanced settings</value></data>

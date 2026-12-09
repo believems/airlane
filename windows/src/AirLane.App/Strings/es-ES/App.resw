@@ -13,6 +13,7 @@
   <data name="AutoSaveOff" xml:space="preserve"><value>Desactivado</value></data>
   <data name="AutoSaveOn" xml:space="preserve"><value>Activado</value></data>
   <data name="AutoSaveTitle" xml:space="preserve"><value>Guardado automático</value></data>
+  <data name="BroadcastConfirmMessage" xml:space="preserve"><value>¿Enviar {items, plural, one {# elemento} other {# elementos}} a {devices, plural, one {# dispositivo cercano} other {# dispositivos cercanos}}? Se intenta con cada dispositivo y se resumen los resultados.</value></data>
   <data name="Cancel" xml:space="preserve"><value>Cancelar</value></data>
   <data name="CancelCurrentSend" xml:space="preserve"><value>Cancelar el envío actual</value></data>
   <data name="CancelCurrentTransfer" xml:space="preserve"><value>Cancelar la transferencia actual</value></data>
@@ -259,6 +260,11 @@
   <data name="DeselectAllIncomingFiles" xml:space="preserve"><value>Deseleccionar todo</value></data>
   <data name="ShowReceiveOptions" xml:space="preserve"><value>Detalles</value></data>
   <data name="HideReceiveOptions" xml:space="preserve"><value>Contraer</value></data>
+  <data name="SendBroadcastAllLabel" xml:space="preserve"><value>todos los {count, plural, one {# dispositivo} other {# dispositivos}}</value></data>
+  <data name="SendBroadcastFailed" xml:space="preserve"><value>Error de envío múltiple</value></data>
+  <data name="SendBroadcastPartial" xml:space="preserve"><value>{success}/{count} dispositivos correctos</value></data>
+  <data name="SendBroadcastComplete" xml:space="preserve"><value>Enviado a {count, plural, one {# dispositivo} other {# dispositivos}}</value></data>
+  <data name="SendBroadcastProgress" xml:space="preserve"><value>Enviando a {device} ({index}/{count})</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>Envío cancelado</value></data>
   <data name="SendFailed" xml:space="preserve"><value>Error de envío</value></data>
   <data name="SendHint" xml:space="preserve"><value>Elige el contenido y luego el dispositivo destinatario</value></data>
@@ -270,6 +276,7 @@
   <data name="SendTextPlaceholder" xml:space="preserve"><value>Introduce el texto que quieres enviar…</value></data>
   <data name="SendTextTitle" xml:space="preserve"><value>Enviar texto</value></data>
   <data name="SendTitle" xml:space="preserve"><value>Enviar</value></data>
+  <data name="SendToAllDevices" xml:space="preserve"><value>Enviar a todos los dispositivos</value></data>
   <data name="SendToDevice" xml:space="preserve"><value>Enviar a {device}</value></data>
   <data name="SentToDevice" xml:space="preserve"><value>Enviado a {device}</value></data>
   <data name="SettingsAdvanced" xml:space="preserve"><value>Configuración avanzada</value></data>

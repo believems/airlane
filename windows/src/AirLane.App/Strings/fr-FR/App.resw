@@ -13,6 +13,7 @@
   <data name="AutoSaveOff" xml:space="preserve"><value>Désactivé</value></data>
   <data name="AutoSaveOn" xml:space="preserve"><value>Activé</value></data>
   <data name="AutoSaveTitle" xml:space="preserve"><value>Enregistrement automatique</value></data>
+  <data name="BroadcastConfirmMessage" xml:space="preserve"><value>Envoyer {items, plural, one {# élément} other {# éléments}} aux {devices, plural, one {# appareil proche} other {# appareils proches}} ? Chaque appareil est essayé et les résultats sont résumés.</value></data>
   <data name="Cancel" xml:space="preserve"><value>Annuler</value></data>
   <data name="CancelCurrentSend" xml:space="preserve"><value>Annuler l’envoi en cours</value></data>
   <data name="CancelCurrentTransfer" xml:space="preserve"><value>Annuler le transfert en cours</value></data>
@@ -259,6 +260,11 @@
   <data name="DeselectAllIncomingFiles" xml:space="preserve"><value>Tout désélectionner</value></data>
   <data name="ShowReceiveOptions" xml:space="preserve"><value>Détails</value></data>
   <data name="HideReceiveOptions" xml:space="preserve"><value>Réduire</value></data>
+  <data name="SendBroadcastAllLabel" xml:space="preserve"><value>tous les {count, plural, one {# appareil} other {# appareils}}</value></data>
+  <data name="SendBroadcastFailed" xml:space="preserve"><value>Échec de l'envoi groupé</value></data>
+  <data name="SendBroadcastPartial" xml:space="preserve"><value>{success}/{count} appareils réussis</value></data>
+  <data name="SendBroadcastComplete" xml:space="preserve"><value>Envoyé à {count, plural, one {# appareil} other {# appareils}}</value></data>
+  <data name="SendBroadcastProgress" xml:space="preserve"><value>Envoi vers {device} ({index}/{count})</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>Envoi annulé</value></data>
   <data name="SendFailed" xml:space="preserve"><value>Échec de l’envoi</value></data>
   <data name="SendHint" xml:space="preserve"><value>Choisir le contenu, puis un appareil destinataire</value></data>
@@ -270,6 +276,7 @@
   <data name="SendTextPlaceholder" xml:space="preserve"><value>Saisir le texte à envoyer…</value></data>
   <data name="SendTextTitle" xml:space="preserve"><value>Envoyer du texte</value></data>
   <data name="SendTitle" xml:space="preserve"><value>Envoyer</value></data>
+  <data name="SendToAllDevices" xml:space="preserve"><value>Envoyer à tous les appareils</value></data>
   <data name="SendToDevice" xml:space="preserve"><value>Envoyer à {device}</value></data>
   <data name="SentToDevice" xml:space="preserve"><value>Envoyé à {device}</value></data>
   <data name="SettingsAdvanced" xml:space="preserve"><value>Paramètres avancés</value></data>

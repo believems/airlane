@@ -13,6 +13,7 @@
   <data name="AutoSaveOff" xml:space="preserve"><value>オフ</value></data>
   <data name="AutoSaveOn" xml:space="preserve"><value>オン</value></data>
   <data name="AutoSaveTitle" xml:space="preserve"><value>自動保存</value></data>
+  <data name="BroadcastConfirmMessage" xml:space="preserve"><value>{items} 件のアイテムを近くの {devices} 台すべてに送信しますか？各デバイスへ順番に送信し、結果をまとめて表示します。</value></data>
   <data name="Cancel" xml:space="preserve"><value>キャンセル</value></data>
   <data name="CancelCurrentSend" xml:space="preserve"><value>現在の送信をキャンセル</value></data>
   <data name="CancelCurrentTransfer" xml:space="preserve"><value>現在の転送をキャンセル</value></data>
@@ -259,6 +260,11 @@
   <data name="DeselectAllIncomingFiles" xml:space="preserve"><value>すべての選択を解除</value></data>
   <data name="ShowReceiveOptions" xml:space="preserve"><value>詳細</value></data>
   <data name="HideReceiveOptions" xml:space="preserve"><value>折りたたむ</value></data>
+  <data name="SendBroadcastAllLabel" xml:space="preserve"><value>全 {count} 台のデバイス</value></data>
+  <data name="SendBroadcastFailed" xml:space="preserve"><value>一括送信に失敗しました</value></data>
+  <data name="SendBroadcastPartial" xml:space="preserve"><value>{success}/{count} 台のデバイスが成功</value></data>
+  <data name="SendBroadcastComplete" xml:space="preserve"><value>{count} 台のデバイスに送信しました</value></data>
+  <data name="SendBroadcastProgress" xml:space="preserve"><value>{device} に送信中（{index}/{count}）</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>送信をキャンセルしました</value></data>
   <data name="SendFailed" xml:space="preserve"><value>送信に失敗しました</value></data>
   <data name="SendHint" xml:space="preserve"><value>送信内容を選んでから、受信先のデバイスを選択</value></data>
@@ -270,6 +276,7 @@
   <data name="SendTextPlaceholder" xml:space="preserve"><value>送信するテキストを入力…</value></data>
   <data name="SendTextTitle" xml:space="preserve"><value>テキストを送信</value></data>
   <data name="SendTitle" xml:space="preserve"><value>送信</value></data>
+  <data name="SendToAllDevices" xml:space="preserve"><value>全デバイスに送信</value></data>
   <data name="SendToDevice" xml:space="preserve"><value>{device} に送信</value></data>
   <data name="SentToDevice" xml:space="preserve"><value>{device} に送信しました</value></data>
   <data name="SettingsAdvanced" xml:space="preserve"><value>詳細設定</value></data>

@@ -22,6 +22,7 @@ sealed record SendDevicesCardProps(
     Action OpenAddress,
     Action OpenFavorites,
     Action OpenWebShare,
+    Action OpenBroadcast,
     Action<LocalSendDevice, FrameworkElement?> SelectDevice,
     Action<LocalSendDevice> OpenDetails,
     Action<LocalSendDevice, FavoriteDevice?> ChangeFavorite,
@@ -98,6 +99,21 @@ sealed class SendDevicesCard : Component<SendDevicesCardProps>
                                     Props.OpenWebShare,
                                     isEnabled: Props is
                                         { IsSending: false, Runtime.NodeState: LocalSendNodeState.Running }),
+                                // 广播入口不做动画图标：与传输区其余动画按钮同尺寸，
+                                // 语义为一次性触发的批动作而非状态切换。
+                                Button(
+                                        Icon(FontIcon(AppIcons.Send)).AccessibilityHidden(),
+                                        Props.OpenBroadcast)
+                                    .SubtleButton()
+                                    .AutomationName(t.Message(new("App", "SendToAllDevices")))
+                                    .ToolTip(t.Message(new("App", "SendToAllDevices")))
+                                    .MinWidth(40)
+                                    .MinHeight(40)
+                                    .IsEnabled(Props is
+                                    {
+                                        IsSending: false,
+                                        Runtime.NodeState: LocalSendNodeState.Running,
+                                    } && devices.Count > 0),
                                 AnimatedButtons.MultipleReceivers(
                                     Props.KeepItemsForMultipleReceivers,
                                     Props.SetKeepItemsForMultipleReceivers,

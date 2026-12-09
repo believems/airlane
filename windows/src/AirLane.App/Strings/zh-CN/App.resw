@@ -13,6 +13,7 @@
   <data name="AutoSaveOff" xml:space="preserve"><value>关闭</value></data>
   <data name="AutoSaveOn" xml:space="preserve"><value>开启</value></data>
   <data name="AutoSaveTitle" xml:space="preserve"><value>自动保存</value></data>
+  <data name="BroadcastConfirmMessage" xml:space="preserve"><value>向全部 {devices} 台附近设备发送 {items} 项内容？将逐台尝试并汇总结果。</value></data>
   <data name="Cancel" xml:space="preserve"><value>取消</value></data>
   <data name="CancelCurrentSend" xml:space="preserve"><value>取消当前发送</value></data>
   <data name="CancelCurrentTransfer" xml:space="preserve"><value>取消当前传输</value></data>
@@ -263,6 +264,11 @@
   <data name="DeselectAllIncomingFiles" xml:space="preserve"><value>取消全选</value></data>
   <data name="ShowReceiveOptions" xml:space="preserve"><value>详细设置</value></data>
   <data name="HideReceiveOptions" xml:space="preserve"><value>收起</value></data>
+  <data name="SendBroadcastAllLabel" xml:space="preserve"><value>全部 {count} 台设备</value></data>
+  <data name="SendBroadcastFailed" xml:space="preserve"><value>广播发送失败</value></data>
+  <data name="SendBroadcastPartial" xml:space="preserve"><value>{success}/{count} 台设备成功</value></data>
+  <data name="SendBroadcastComplete" xml:space="preserve"><value>已发送到 {count} 台设备</value></data>
+  <data name="SendBroadcastProgress" xml:space="preserve"><value>正在发送到 {device}（{index}/{count}）</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>发送已取消</value></data>
   <data name="SendFailed" xml:space="preserve"><value>发送失败</value></data>
   <data name="SendHint" xml:space="preserve"><value>选择待发送内容，再点击接收设备</value></data>
@@ -274,6 +280,7 @@
   <data name="SendTextPlaceholder" xml:space="preserve"><value>输入要发送的文本…</value></data>
   <data name="SendTextTitle" xml:space="preserve"><value>发送文本</value></data>
   <data name="SendTitle" xml:space="preserve"><value>发送</value></data>
+  <data name="SendToAllDevices" xml:space="preserve"><value>发送到全部设备</value></data>
   <data name="SendToDevice" xml:space="preserve"><value>向 {device} 发送</value></data>
   <data name="SentToDevice" xml:space="preserve"><value>已发送给 {device}</value></data>
   <data name="SettingsAdvanced" xml:space="preserve"><value>高级设置</value></data>

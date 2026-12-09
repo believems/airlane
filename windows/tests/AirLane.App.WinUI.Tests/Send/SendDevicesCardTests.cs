@@ -210,12 +210,28 @@ public sealed class SendDevicesCardTests
         Assert.IsEmpty(card.Calls);
     }
 
+    [UITestMethod]
+    public async Task BroadcastEntryGatesOnDevicePresenceAndInvokesTheCallback()
+    {
+        await using var card = new CardFixture();
+        await card.ReadyAsync();
+        var broadcast = card.Button("Send to all devices");
+        Assert.IsTrue(broadcast.IsEnabled);
+        Invoke(broadcast);
+        await UntilAsync(() => card.Calls.Contains("broadcast"));
+        card.Replace(card.Props with { Runtime = card.Props.Runtime with { Devices = [] } });
+        await UntilAsync(() => !broadcast.IsEnabled);
+        Assert.AreEqual(1, card.Calls.Count(value => value == "broadcast"), "A disabled entry must not dispatch.");
+        Assert.IsEmpty(card.Selected, "The broadcast entry never selects a single peer.");
+    }
+
     private static void AssertGates(CardFixture card, bool canSend, bool canResolve, bool canShare, bool canRefresh, bool canKeep)
     {
         foreach (var peer in card.Buttons.Where(IsPeer)) Assert.AreEqual(canSend, peer.IsEnabled, Name(peer));
         Assert.AreEqual(canResolve, card.Button("Send to address").IsEnabled);
         Assert.AreEqual(canResolve, card.Button("Favorites").IsEnabled);
         Assert.AreEqual(canShare, card.Button("Share via link").IsEnabled);
+        Assert.AreEqual(canSend, card.Button("Send to all devices").IsEnabled);
         Assert.AreEqual(canRefresh, card.Button("Refresh nearby devices").IsEnabled);
         Assert.AreEqual(canKeep, card.Multiple!.IsEnabled);
     }
@@ -242,7 +258,7 @@ public sealed class SendDevicesCardTests
             {
                 await UntilAsync(() => Multiple is not null && Buttons.Count(IsPeer) == 2
                     && new[] { "Refresh nearby devices", "Send to address", "Favorites", "Share via link",
-                        "View details for Alpha", "View details for Beta" }
+                        "Send to all devices", "View details for Alpha", "View details for Beta" }
                     .All(name => Buttons.Any(button => Name(button) == name)));
             }
             catch (AssertFailedException exception)
@@ -268,6 +284,7 @@ public sealed class SendDevicesCardTests
                 OpenAddress: () => Calls.Add("address"),
                 OpenFavorites: () => Calls.Add("favorites"),
                 OpenWebShare: () => Calls.Add("web"),
+                OpenBroadcast: () => Calls.Add("broadcast"),
                 SelectDevice: (device, source) => Selected.Add((device, source)),
                 OpenDetails: Details.Add,
                 ChangeFavorite: (device, favorite) => Favorites.Add((device, favorite)),
@@ -313,7 +330,9 @@ public sealed class SendDevicesCardTests
         (DeviceEndpoint[])[new(IPAddress.Parse($"192.0.2.{lastOctet}"), 53317, LocalSendProtocol.Https)], DateTimeOffset.UtcNow);
 
     private static string Name(DependencyObject element) => AutomationProperties.GetName(element);
-    private static bool IsPeer(Button button) => Name(button).StartsWith("Send to ", StringComparison.Ordinal) && Name(button) != "Send to address";
+    private static bool IsPeer(Button button) => Name(button).StartsWith("Send to ", StringComparison.Ordinal)
+        && Name(button) != "Send to address"
+        && Name(button) != "Send to all devices";
 
     private static void Invoke(Button button)
     {

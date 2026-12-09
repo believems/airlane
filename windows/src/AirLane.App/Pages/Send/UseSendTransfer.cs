@@ -9,7 +9,34 @@ sealed record SendTransferController(
     bool IsSending,
     Func<LocalSendDevice, string?, string?, Task> StartAsync,
     Func<LocalSendDevice, string?, string?, IReadOnlyList<SelectedSendItem>, Task> StartItemsAsync,
+    Func<IReadOnlyList<LocalSendDevice>, Task> StartBroadcastAsync,
     Func<bool> IsBusy);
+
+/// <summary>广播发送的逐台结果汇总（对齐 macOS 全部尝试+结果汇总语义）。</summary>
+enum BroadcastOutcomeKind
+{
+    AllSucceeded,
+    PartiallySucceeded,
+    Failed,
+}
+
+static class SendBroadcastSummary
+{
+    public static BroadcastOutcomeKind Classify(int totalDevices, int succeededDevices) => (totalDevices, succeededDevices) switch
+    {
+        (_, 0) => BroadcastOutcomeKind.Failed,
+        (var total, var succeeded) when succeeded == total => BroadcastOutcomeKind.AllSucceeded,
+        _ => BroadcastOutcomeKind.PartiallySucceeded,
+    };
+
+    /// <summary>结束态标题键：全成功/部分成功/全部失败三态。</summary>
+    public static string StatusResourceKey(BroadcastOutcomeKind kind) => kind switch
+    {
+        BroadcastOutcomeKind.AllSucceeded => "SendBroadcastComplete",
+        BroadcastOutcomeKind.PartiallySucceeded => "SendBroadcastPartial",
+        _ => "SendBroadcastFailed",
+    };
+}
 
 static class SendTransferHooks
 {
@@ -34,7 +61,7 @@ static class SendTransferHooks
         liveItems.Current = selectedItems;
 
         return new(isSending, (device, pin, address) => StartItemsAsync(device, pin, address, selectedItems),
-            StartItemsAsync, () => busy.Current);
+            StartItemsAsync, StartBroadcastAsync, () => busy.Current);
 
         async Task<OutgoingTransferResult> SendAsync(SendRequest request)
         {
@@ -183,6 +210,149 @@ static class SendTransferHooks
                 if (ReferenceEquals(sendCancellationRef.Current, cancellation))
                     sendCancellationRef.Current = null;
                 cancellation.Dispose();
+            }
+        }
+
+        async Task StartBroadcastAsync(IReadOnlyList<LocalSendDevice> devices)
+        {
+            if (node?.State != LocalSendNodeState.Running
+                || liveItems.Current.Count == 0
+                || busy.Current
+                || devices.Count == 0)
+                return;
+
+            busy.Current = true;
+            setIsSending(true);
+            var cancellation = new CancellationTokenSource();
+            sendCancellationRef.Current?.Dispose();
+            sendCancellationRef.Current = cancellation;
+            var batch = liveItems.Current;
+            var items = (SendItem[])[.. batch.Select(static item => item.Item)];
+            var totalBytes = batch.Sum(static item => item.Length);
+            var succeededDevices = 0;
+            string? firstError = null;
+
+            try
+            {
+                for (var index = 0; index < devices.Count; index++)
+                {
+                    if (cancellation.IsCancellationRequested)
+                        break;
+
+                    var device = devices[index];
+                    PublishTransferOverlay(
+                        device,
+                        items,
+                        new SendTransferStatus(
+                            TransferState.Preparing,
+                            device.Alias,
+                            0,
+                            totalBytes,
+                            t.Message(
+                                new("App", "SendBroadcastProgress"),
+                                ("index", index + 1),
+                                ("count", devices.Count),
+                                ("device", device.Alias)),
+                            IsError: false),
+                        new OutgoingOverlayUpdate.Pending());
+                    try
+                    {
+                        // 广播直接走传输服务：逐台复用 SendAsync 会把 isSending
+                        // 复位成中间态，让设备区在相邻两台之间短暂恢复可点。
+                        var result = await OutgoingTransferService.SendAsync(
+                                node!,
+                                new SendRequest(Guid.NewGuid(), device, items, totalBytes, Pin: null, cancellation.Token),
+                                verifyChecksums,
+                                t,
+                                value => PublishTransferOverlay(
+                                    device,
+                                    items,
+                                    new SendTransferStatus(
+                                        value.State,
+                                        device.Alias,
+                                        value.BytesTransferred,
+                                        value.TotalBytes,
+                                        ProgressMessage(t, value.State, device.Alias),
+                                        IsError: false),
+                                    new OutgoingOverlayUpdate.Pending()),
+                                "send-progress")
+                            .ConfigureAwait(true);
+                        if (result is OutgoingTransferResult.Completed)
+                        {
+                            succeededDevices++;
+                            continue;
+                        }
+
+                        // 广播不逐台弹 PIN：需要 PIN 的设备按该台失败处理并继续。
+                        firstError ??= result switch
+                        {
+                            OutgoingTransferResult.PinRequired => t.Message(new("App", "TargetRequiresPin")),
+                            OutgoingTransferResult.RateLimited => t.Message(new("App", "RateLimited")),
+                            _ => device.Alias,
+                        };
+                    }
+                    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception exception)
+                    {
+                        firstError ??= exception.Message;
+                    }
+                }
+            }
+            finally
+            {
+                busy.Current = false;
+                if (ReferenceEquals(sendCancellationRef.Current, cancellation))
+                    sendCancellationRef.Current = null;
+                cancellation.Dispose();
+                setIsSending(false);
+            }
+
+            var kind = SendBroadcastSummary.Classify(devices.Count, succeededDevices);
+            var status = kind switch
+            {
+                BroadcastOutcomeKind.AllSucceeded => t.Message(
+                    new("App", "SendBroadcastComplete"), ("count", devices.Count)),
+                BroadcastOutcomeKind.PartiallySucceeded => t.Message(
+                    new("App", "SendBroadcastPartial"),
+                    ("success", succeededDevices),
+                    ("count", devices.Count)),
+                _ => t.Message(new("App", "SendBroadcastFailed")),
+            };
+            PublishTransferOverlay(
+                devices[^1],
+                items,
+                new SendTransferStatus(
+                    kind == BroadcastOutcomeKind.AllSucceeded ? TransferState.Completed : TransferState.Failed,
+                    devices[^1].Alias,
+                    succeededDevices > 0 ? totalBytes : 0,
+                    totalBytes,
+                    kind == BroadcastOutcomeKind.PartiallySucceeded ? $"{status}{Environment.NewLine}{firstError}" : status,
+                    IsError: kind != BroadcastOutcomeKind.AllSucceeded),
+                new OutgoingOverlayUpdate.Finished());
+            if (kind == BroadcastOutcomeKind.AllSucceeded)
+                OutgoingTransferService.NotifyCompleted(
+                    t,
+                    t.Message(new("App", "SendBroadcastAllLabel"), ("count", devices.Count)),
+                    batch.Count,
+                    batch.Where(static item => !string.IsNullOrWhiteSpace(item.LocalPath))
+                        .Select(static item => item.LocalPath!),
+                    AppSettingsStore.Load().NotificationDefaultAction,
+                    "send-complete");
+            else
+                AppNotificationService.Show(
+                    t.Message(new("App", "SendTitle")),
+                    firstError is null ? status : $"{status}{Environment.NewLine}{firstError}",
+                    "send-broadcast-failed");
+
+            if (!keepItemsForMultipleReceivers && succeededDevices > 0)
+            {
+                var sentIds = batch.Select(static item => item.Id).ToHashSet();
+                var remaining = liveItems.Current.Count(item => !sentIds.Contains(item.Id));
+                updateSelectedItems(current => current.Where(item => !sentIds.Contains(item.Id)).ToArray());
+                setPickerMessage(t.Message(new("App", remaining == 0 ? "NothingSelected" : "SendHint")));
             }
         }
 

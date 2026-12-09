@@ -40,6 +40,7 @@ sealed class SendPage : Component<SendPageProps>
         var (deviceFavoriteDraft, setDeviceFavoriteDraft) = context.UseState<FavoriteDevice?>(null);
         var (deviceFavoriteToDelete, setDeviceFavoriteToDelete) = context.UseState<FavoriteDevice?>(null);
         var (verificationDevice, setVerificationDevice) = context.UseState<LocalSendDevice?>(null);
+        var (showBroadcastDialog, setShowBroadcastDialog) = context.UseState(false);
         var (manualAddress, setManualAddress) = context.UseState(string.Empty);
         var (manualAddressError, setManualAddressError) = context.UseState<string?>(null);
         var (isResolvingAddress, setResolvingAddress) = context.UseState(false);
@@ -202,6 +203,16 @@ sealed class SendPage : Component<SendPageProps>
                         .. selectedItems.Select(static item => item.Item)
                     ];
                     navigation.Navigate(AppRoute.WebShare, AppNavigation.DrillIn);
+                },
+                () =>
+                {
+                    if (selectedItems.Count == 0)
+                    {
+                        setPickerMessage(t.Message(new("App", "SelectContentFirst")));
+                        return;
+                    }
+
+                    setShowBroadcastDialog(true);
                 },
                 (device, source) =>
                 {
@@ -366,6 +377,17 @@ sealed class SendPage : Component<SendPageProps>
                             FavoriteDeviceStore.Remove(target.Fingerprint);
                     },
                     () => setDeviceFavoriteToDelete(null)))
+                .Grid(row: 0, column: 0),
+            Component<BroadcastConfirmDialog, BroadcastConfirmDialogProps>(new(
+                    showBroadcastDialog,
+                    Props.Runtime.Devices.Count,
+                    selectedItems.Count,
+                    () =>
+                    {
+                        setShowBroadcastDialog(false);
+                        _ = transfer.StartBroadcastAsync(Props.Runtime.Devices);
+                    },
+                    () => setShowBroadcastDialog(false)))
                 .Grid(row: 0, column: 0),
             verificationDevice is null
                 ? null
