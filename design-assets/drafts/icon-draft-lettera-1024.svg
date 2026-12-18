@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">AirLane 图标探索稿 · 字母 A</title>
+  <desc id="desc">AirLane 首字母 A 与航线融合：粗几何 A 字标，横杠是一条自左腿起飞、穿出右腿后上扬的航迹弧线，末端实心节点即信标。透明底纯形状结构，可单色化作 macOS 模板图。</desc>
+  <defs>
+    <linearGradient id="letterLegs" x1="512" y1="180" x2="512" y2="860" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4C82F0"/>
+      <stop offset="1" stop-color="#1E3FAE"/>
+    </linearGradient>
+    <linearGradient id="letterSwoosh" x1="321" y1="640" x2="886" y2="484" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5E93F5"/>
+      <stop offset="1" stop-color="#9CC5FF"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(-36 0)">
+    <path d="M 230 860 L 512 180 L 794 860" fill="none" stroke="url(#letterLegs)" stroke-width="112" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 321 640 C 440 706 580 688 690 606 C 760 554 820 520 872 492" fill="none" stroke="url(#letterSwoosh)" stroke-width="64" stroke-linecap="round"/>
+    <circle cx="886" cy="484" r="54" fill="#9CC5FF"/>
+  </g>
+</svg>

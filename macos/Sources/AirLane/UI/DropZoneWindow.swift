@@ -15,6 +15,30 @@ private enum DropZoneMetrics {
     static let screenEdgePadding: CGFloat = 8
 }
 
+/// DropZone 面板收发方向呈现态：单槽状态标签的方向消歧口径——
+/// 进行中与成功文案带 ↓/↑ 前缀、图标随方向切换 arrow.down/arrow.up.doc，
+/// 进度与终态呈现按方向路由，收发并发时面板不互相覆盖错义。
+enum DropZoneTransferDirection {
+    case idle
+    case receiving
+    case sending
+
+    var statusPrefix: String {
+        switch self {
+        case .idle: ""
+        case .receiving: "↓ "
+        case .sending: "↑ "
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .idle, .receiving: "arrow.down.doc"
+        case .sending: "arrow.up.doc"
+        }
+    }
+}
+
 // Custom rounded progress bar with gradient fill
 class RoundedProgressView: NSView {
     var progress: Double = 0 {
@@ -146,31 +170,47 @@ class DropZoneContentView: NSView {
     weak var statusLabel: NSTextField?
     weak var progressBar: RoundedProgressView?
     weak var percentLabel: NSTextField?
-    weak var requestView: RequestOverlayView?
     
     private(set) var isExpanded: Bool = false
     private(set) var isShowingSuccess: Bool = false
     private(set) var isShowingError: Bool = false
     var isPerformingDrop: Bool = false
-    var isRequesting: Bool = false
     /// Drag session 正在飞行中（已进入视图但尚未 performDragOperation 完成）
     private(set) var isAcceptingDragSession: Bool = false
     private var dragExitWorkItem: DispatchWorkItem?
-    
-    private var requestContinuation: CheckedContinuation<Bool, Never>?
     
     var onClickDuringTransfer: (() -> Void)?
     
     /// 预览态 drag：由 AppDelegate 外部轮询设置，仅供窗口显隐策略判断。
     private(set) var isPreviewingDrag: Bool = false
     private(set) var isPreviewHovering: Bool = false
+    private(set) var transferDirection: DropZoneTransferDirection = .idle
+    private var statusTextKey: String = ""
     
     override func mouseDown(with event: NSEvent) {
-        if isPerformingDrop && !isShowingSuccess && !isShowingError && !isRequesting {
+        if isPerformingDrop && !isShowingSuccess && !isShowingError {
             onClickDuringTransfer?()
             return
         }
         super.mouseDown(with: event)
+    }
+
+    /// 声明面板当前承载的会话方向：前缀与图标随方向刷新；终态呈现
+    /// 期间仅记录方向，不打断成功/错误动画。
+    func setTransferDirection(_ direction: DropZoneTransferDirection) {
+        transferDirection = direction
+        guard !isShowingSuccess, !isShowingError else { return }
+        applyStatusText()
+        iconView?.image = NSImage(systemSymbolName: direction.symbolName, accessibilityDescription: "Drop")
+    }
+
+    func setStatusKey(_ key: String) {
+        statusTextKey = key
+        applyStatusText()
+    }
+
+    private func applyStatusText() {
+        statusLabel?.stringValue = transferDirection.statusPrefix + AirLaneLocalization.localized(statusTextKey)
     }
     
     override init(frame frameRect: NSRect) {
@@ -213,7 +253,7 @@ class DropZoneContentView: NSView {
     }
 
     private var canShowHoverFeedback: Bool {
-        !isPerformingDrop && !isRequesting && !isShowingSuccess && !isShowingError
+        !isPerformingDrop && !isShowingSuccess && !isShowingError
     }
 
     private func syncHoverPresentation() {
@@ -241,97 +281,18 @@ class DropZoneContentView: NSView {
         syncHoverPresentation()
     }
 
-    // NEW: Request Flow
-    func startRequest(sender: String, info: String) {
-        isRequesting = true
-        requestView?.configure(sender: sender, info: info)
-        
-        // Hide standard UI
-        iconView?.animator().alphaValue = 0
-        statusLabel?.animator().alphaValue = 0
-        borderView?.animator().alphaValue = 0
-        
-        // Show Request UI
-        requestView?.isHidden = false
-        requestView?.animator().alphaValue = 1
-    }
-    
-    func awaitRequestAction() async -> Bool {
-        return await withCheckedContinuation { continuation in
-            if requestContinuation != nil {
-                requestContinuation?.resume(returning: false)
-            }
-            requestContinuation = continuation
-            
-            requestView?.onAccept = { [weak self] in
-                self?.completeRequest(accepted: true)
-            }
-            requestView?.onDecline = { [weak self] in
-                self?.completeRequest(accepted: false)
-            }
-        }
-    }
-
-    func showRequest(sender: String, info: String) async -> Bool {
-        startRequest(sender: sender, info: info)
-        return await awaitRequestAction()
-    }
-    
-    func completeRequest(accepted: Bool) {
-        requestContinuation?.resume(returning: accepted)
-        requestContinuation = nil
-        isRequesting = false
-        
-        // Hide Request View
-        requestView?.animator().alphaValue = 0
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            self.requestView?.isHidden = true
-        }
-        
-        // Keep the decline flow local so the awaiting caller sees an immediate close.
-        if !accepted {
-            self.window?.animator().alphaValue = 0
-            self.window?.orderOut(nil)
-        }
-    }
-    
-    // NEW: Transition to Receiving State
-    func prepareForReceive() {
-        isRequesting = false
-        isPerformingDrop = true
-        isShowingSuccess = false
-        isShowingError = false
-        
-        // Hide Request View
-        requestView?.animator().alphaValue = 0
-        requestView?.isHidden = true
-        
-        // Show Standard UI
-        iconView?.animator().alphaValue = 1
-        statusLabel?.animator().alphaValue = 1
-        borderView?.animator().alphaValue = 1
-        
-        // Show Progress
-        progressBar?.alphaValue = 1
-        progressBar?.progress = 0
-        percentLabel?.alphaValue = 1
-        percentLabel?.stringValue = "0%"
-        
-        statusLabel?.stringValue = "Preparing..."
-    }
-    
-    // Override reset to include requestView
     func resetFromSuccess() {
         isShowingSuccess = false
         isShowingError = false
         isExpanded = false
         isPerformingDrop = false
-        isRequesting = false
         isAcceptingDragSession = false  // drop 流程结束，释放 drag session 锁
         isPreviewingDrag = false
         isPreviewHovering = false
         dragExitWorkItem?.cancel()
         dragExitWorkItem = nil
+        transferDirection = .idle
+        statusTextKey = ""
         
         iconView?.image = NSImage(systemSymbolName: "arrow.down.doc", accessibilityDescription: "Drop")
         iconView?.contentTintColor = .labelColor
@@ -352,11 +313,7 @@ class DropZoneContentView: NSView {
         percentLabel?.stringValue = ""
         percentLabel?.animator().alphaValue = 0
         
-        requestView?.alphaValue = 0
-        requestView?.isHidden = true
         isBorderHighlighted = false
-        requestContinuation?.resume(returning: false) // Safety: ensure any pending continuation is released
-        requestContinuation = nil
     }
 
     func clearStaleDragSessionIfNeeded() {
@@ -428,22 +385,24 @@ class DropZoneContentView: NSView {
         layer.shadowOpacity = 0
     }
 
-    func showSuccess() {
-        guard !isShowingSuccess, let layer = iconView?.layer else { 
+    /// 成功终态：文案由会话归属方传入（发送 "Sent!" / 接收 "Saved!"），
+    /// 带方向前缀呈现——接收会话不再显示发送字样。
+    func showSuccess(text: String) {
+        guard !isShowingSuccess, let layer = iconView?.layer else {
             isPerformingDrop = false // Cleanup if somehow called twice
-            return 
+            return
         }
         isShowingSuccess = true
         isPerformingDrop = false // Drop handling is officially over/transitioned to animation
-        
+
         // 1. Switch Icon & Text
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.25)
         iconView?.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Success")
         iconView?.contentTintColor = .systemGreen
         iconView?.alphaValue = 1 // Ensure visible
-        
-        statusLabel?.stringValue = "Sent!"
+
+        statusLabel?.stringValue = transferDirection.statusPrefix + AirLaneLocalization.localized(text)
         statusLabel?.textColor = .systemGreen
         statusLabel?.alphaValue = 1 // Ensure visible
         
@@ -497,7 +456,7 @@ class DropZoneContentView: NSView {
         iconView?.contentTintColor = .systemRed
         iconView?.alphaValue = 1 // Ensure visible
         
-        statusLabel?.stringValue = message
+        statusLabel?.stringValue = AirLaneLocalization.localized(message)
         statusLabel?.textColor = .systemRed
         statusLabel?.alphaValue = 1 // Ensure visible
         
@@ -517,10 +476,13 @@ class DropZoneContentView: NSView {
 
 
     
-    func setProgress(_ value: Double) {
+    /// 进度按方向路由：面板当前承载方向与会话方向不一致时丢弃——
+    /// 收发并发时进度条只反映面板所呈会话，不被另一方向事件拉动。
+    func setProgress(_ value: Double, direction: DropZoneTransferDirection) {
         // If we are showing success, don't revert to progress bar
         guard !isShowingSuccess && isPerformingDrop else { return }
-        
+        guard direction == transferDirection else { return }
+
         if progressBar?.alphaValue == 0 {
             progressBar?.animator().alphaValue = 1
             percentLabel?.animator().alphaValue = 1
@@ -635,135 +597,6 @@ class DropZoneContentView: NSView {
     }
 }
 
-// --- Request UI Helper Classes ---
-
-class HoverButton: NSButton {
-    let baseColor: NSColor
-    
-    init(title: String, color: NSColor) {
-        self.baseColor = color
-        super.init(frame: .zero)
-        self.title = title
-        self.bezelStyle = .rounded
-        self.wantsLayer = true
-        self.isBordered = false
-        self.layer?.backgroundColor = color.withAlphaComponent(0.2).cgColor
-        self.layer?.cornerRadius = 8
-        
-        let style = NSMutableParagraphStyle()
-        style.alignment = .center
-        self.attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: color,
-            .font: NSFont.systemFont(ofSize: 13, weight: .bold),
-            .paragraphStyle: style
-        ])
-    }
-    
-    required init?(coder: NSCoder) { fatalError() }
-    
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if trackingAreas.isEmpty {
-            let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
-            addTrackingArea(area)
-        }
-    }
-    
-    override func mouseEntered(with event: NSEvent) {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.1
-            self.layer?.backgroundColor = baseColor.withAlphaComponent(0.4).cgColor
-        }
-    }
-    
-    override func mouseExited(with event: NSEvent) {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.1
-            self.layer?.backgroundColor = baseColor.withAlphaComponent(0.2).cgColor
-        }
-    }
-}
-
-class RequestOverlayView: NSView {
-    var onAccept: (() -> Void)?
-    var onDecline: (() -> Void)?
-    
-    private let titleLabel = NSTextField(labelWithString: "接收文件")
-    let senderLabel = NSTextField(labelWithString: "")
-    let infoLabel = NSTextField(labelWithString: "")
-    
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        setupUI()
-    }
-    
-    required init?(coder: NSCoder) { fatalError() }
-    
-    private func setupUI() {
-        wantsLayer = true
-        
-        // Title
-        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
-        titleLabel.textColor = .labelColor
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(titleLabel)
-        
-        // Sender
-        senderLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        senderLabel.textColor = .systemBlue
-        senderLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(senderLabel)
-        
-        // Info
-        infoLabel.font = .systemFont(ofSize: 11, weight: .regular)
-        infoLabel.textColor = .secondaryLabelColor
-        infoLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(infoLabel)
-        
-        // Buttons
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.spacing = 15
-        stack.distribution = .fillEqually
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        
-        let declineBtn = HoverButton(title: "拒绝", color: .systemRed)
-        declineBtn.target = self
-        declineBtn.action = #selector(handleDecline)
-        stack.addArrangedSubview(declineBtn)
-        
-        let acceptBtn = HoverButton(title: "接收", color: .systemGreen)
-        acceptBtn.target = self
-        acceptBtn.action = #selector(handleAccept)
-        stack.addArrangedSubview(acceptBtn)
-        
-        NSLayoutConstraint.activate([
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 15),
-            titleLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            
-            senderLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 5),
-            senderLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            
-            infoLabel.topAnchor.constraint(equalTo: senderLabel.bottomAnchor, constant: 4),
-            infoLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -15),
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.widthAnchor.constraint(equalToConstant: 160),
-            stack.heightAnchor.constraint(equalToConstant: 30)
-        ])
-    }
-    
-    @objc private func handleDecline() { onDecline?() }
-    @objc private func handleAccept() { onAccept?() }
-    
-    func configure(sender: String, info: String) {
-        senderLabel.stringValue = sender
-        infoLabel.stringValue = info
-    }
-}
-
 // 3. Main Window Class
 @MainActor
 class DropZoneWindow: NSPanel {
@@ -776,7 +609,16 @@ class DropZoneWindow: NSPanel {
     var onClickDuringTransfer: (() -> Void)? { get { dropView.onClickDuringTransfer } set { dropView.onClickDuringTransfer = newValue } }
     
     func setStatusText(_ text: String) {
-        dropView.statusLabel?.stringValue = AirLaneLocalization.localized(text)
+        dropView.setStatusKey(text)
+    }
+
+    /// 面板当前承载的会话方向（只读）：终态呈现的会话归属判断依据。
+    var transferDirection: DropZoneTransferDirection {
+        dropView.transferDirection
+    }
+
+    func setTransferDirection(_ direction: DropZoneTransferDirection) {
+        dropView.setTransferDirection(direction)
     }
 
     var isShowingSuccess: Bool {
@@ -790,10 +632,6 @@ class DropZoneWindow: NSPanel {
     var isPerformingDrop: Bool {
         get { dropView.isPerformingDrop }
         set { dropView.isPerformingDrop = newValue }
-    }
-
-    var isRequesting: Bool {
-        dropView.isRequesting
     }
     
     /// Drag session 正在飞行中，外部可查询（供 checkDragState 使用）
@@ -822,19 +660,19 @@ class DropZoneWindow: NSPanel {
     }
 
     func prepareForDragPreview() {
-        guard !dropView.isPerformingDrop, !dropView.isRequesting else { return }
+        guard !dropView.isPerformingDrop else { return }
         if dropView.isShowingSuccess || dropView.isShowingError {
             FileLogger.log("♻️ [Drag] Resetting stale success/error UI before new drag preview")
         }
         dropView.resetFromSuccess()
     }
     
-    func setProgress(_ value: Double) {
-        dropView.setProgress(value)
+    func setProgress(_ value: Double, direction: DropZoneTransferDirection) {
+        dropView.setProgress(value, direction: direction)
     }
-    
-    func showSuccess() {
-        dropView.showSuccess()
+
+    func showSuccess(text: String) {
+        dropView.showSuccess(text: text)
     }
     
     func showError(message: String) {
@@ -843,22 +681,6 @@ class DropZoneWindow: NSPanel {
     
     func resetFromSuccess() {
         dropView.resetFromSuccess()
-    }
-    
-    // NEW: Request Handling
-    func askUser(requestSender: String, fileInfo: String) async -> Bool {
-        // Reset state
-        dropView.resetFromSuccess()
-        
-        // 1. Setup UI and State IMMEDIATELY
-        dropView.startRequest(sender: requestSender, info: fileInfo)
-        
-        // 2. Wait for user action
-        return await dropView.awaitRequestAction()
-    }
-    
-    func prepareForReceive() {
-        dropView.prepareForReceive()
     }
     
     init() {
@@ -918,21 +740,13 @@ class DropZoneWindow: NSPanel {
         dropView.contentBox.addSubview(percentLabel)
         dropView.percentLabel = percentLabel
         
-        // 6. Request Overlay
-        let requestView = RequestOverlayView()
-        requestView.alphaValue = 0
-        requestView.isHidden = true
-        requestView.translatesAutoresizingMaskIntoConstraints = false
-        dropView.contentBox.addSubview(requestView)
-        dropView.requestView = requestView
-
         let dragCaptureView = DragCaptureView()
         dragCaptureView.dropDestination = dropView
         dragCaptureView.translatesAutoresizingMaskIntoConstraints = false
         dropView.addSubview(dragCaptureView)
         
         // 所有视觅子视图加入 contentBox（视觅盒子），而非 dropView（透明外层）
-        // 约束都相对于 contentBox，视觅效果与原先 240x180 一致。
+        // 约束都相对于 contentBox，视觅效果即 240x180 盒口径。
         NSLayoutConstraint.activate([
             borderView.topAnchor.constraint(equalTo: dropView.contentBox.topAnchor, constant: DropZoneMetrics.contentInnerPadding),
             borderView.bottomAnchor.constraint(equalTo: dropView.contentBox.bottomAnchor, constant: -DropZoneMetrics.contentInnerPadding),
@@ -955,12 +769,6 @@ class DropZoneWindow: NSPanel {
             label.centerXAnchor.constraint(equalTo: dropView.contentBox.centerXAnchor),
             label.topAnchor.constraint(equalTo: percentLabel.bottomAnchor, constant: 2),
             
-            // Request View 充满 contentBox
-            requestView.topAnchor.constraint(equalTo: dropView.contentBox.topAnchor),
-            requestView.bottomAnchor.constraint(equalTo: dropView.contentBox.bottomAnchor),
-            requestView.leadingAnchor.constraint(equalTo: dropView.contentBox.leadingAnchor),
-            requestView.trailingAnchor.constraint(equalTo: dropView.contentBox.trailingAnchor),
-
             dragCaptureView.topAnchor.constraint(equalTo: dropView.topAnchor),
             dragCaptureView.bottomAnchor.constraint(equalTo: dropView.bottomAnchor),
             dragCaptureView.leadingAnchor.constraint(equalTo: dropView.leadingAnchor),
@@ -1187,11 +995,6 @@ class DropZoneWindow: NSPanel {
     
 
     func hide() {
-        // 正在处理接收请求时禁止隐藏
-        if dropView.isRequesting {
-            FileLogger.log("🛡️ [hide] BLOCKED: isRequesting=true")
-            return
-        }
         // 若 drag 标志因边界抖动残留，先尝试自恢复。
         dropView.clearStaleDragSessionIfNeeded()
         // Drag session 飞行中（鼠标已进入但 performDragOperation 尚未完成）禁止隐藏

@@ -9,7 +9,7 @@ actor ClipboardSender {
     }
 
     @discardableResult
-    func sendText(_ text: String, to device: Device) async throws -> UUID? {
+    func sendText(_ text: String, to device: Device, pinPolicy: PinPromptPolicy = .prompt) async throws -> UUID? {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
@@ -19,19 +19,21 @@ actor ClipboardSender {
             mimeType: "text/plain",
             previewText: text,
             source: .clipboard,
-            to: device
+            to: device,
+            pinPolicy: pinPolicy
         )
     }
 
     @discardableResult
-    func sendImage(_ imageData: Data, to device: Device) async throws -> UUID {
+    func sendImage(_ imageData: Data, to device: Device, pinPolicy: PinPromptPolicy = .prompt) async throws -> UUID {
         try await fileSender.sendData(
             imageData,
-            fileName: "Mac_Clipboard_\(Int(Date().timeIntervalSince1970)).png",
+            fileName: "clipboard.png",
             mimeType: "image/png",
             previewText: nil,
             source: .clipboardImage,
-            to: device
+            to: device,
+            pinPolicy: pinPolicy
         )
     }
 }

@@ -21,6 +21,51 @@ enum LocalNetworkIdentity {
         return hardwareAddress(for: interfaceName)
     }
 
+    /// Every private IPv4 address of this Mac, best interface first — the
+    /// addresses offered as web share links. An empty list means no usable
+    /// LAN address (callers fall back to the loopback address).
+    static func allPrivateIPv4Addresses() -> [String] {
+        var pointer: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&pointer) == 0, let first = pointer else {
+            return []
+        }
+        defer { freeifaddrs(pointer) }
+
+        var collected: [(priority: Int, address: String)] = []
+        var current: UnsafeMutablePointer<ifaddrs>? = first
+
+        while let interface = current {
+            defer { current = interface.pointee.ifa_next }
+
+            let flags = Int32(interface.pointee.ifa_flags)
+            guard (flags & IFF_UP) != 0,
+                  (flags & IFF_RUNNING) != 0,
+                  (flags & IFF_LOOPBACK) == 0,
+                  let addr = interface.pointee.ifa_addr,
+                  addr.pointee.sa_family == UInt8(AF_INET) else {
+                continue
+            }
+
+            let name = String(cString: interface.pointee.ifa_name)
+            guard !isExcludedInterface(name),
+                  let ip = ipv4Address(from: addr),
+                  isPrivateIPv4(ip) else {
+                continue
+            }
+
+            collected.append((interfacePriority(name), ip))
+        }
+
+        var seen = Set<String>()
+        return collected
+            .sorted { $0.priority == $1.priority ? $0.address < $1.address : $0.priority < $1.priority }
+            .compactMap { candidate in
+                guard !seen.contains(candidate.address) else { return nil }
+                seen.insert(candidate.address)
+                return candidate.address
+            }
+    }
+
     private static func primaryIPv4InterfaceName() -> String? {
         var pointer: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&pointer) == 0, let first = pointer else {

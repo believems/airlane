@@ -48,6 +48,25 @@ announce（仅组播 announce 携带，true 才触发对端回应）
 - 响应：`sessionId` + 文件 ID→token 映射
 - 接收方可全收/部分收/拒绝（只回接受的文件 token）
 
+## 客户端证书（事实标准）
+
+- 官方 LocalSend main（网络层已迁 Rust，`packages/core`）：发送方在所有出站
+  HTTPS 请求中出示客户端证书；接收方在 Web 分享关闭（默认）时于 TLS 握手层
+  **强制**要求客户端证书。`/prepare-upload` 请求体指纹与所出示证书不一致时
+  返回 403。
+- LocalSendDotNet（本仓 Windows 端协议库，上游 `kusutori/Tonarink`）行为一致：
+  `Transport/V2Server.cs` 的 `RegisterAsync` 与 `PrepareUploadAsync` 在
+  `EnableHttps`（默认 true）下要求客户端证书且指纹匹配，校验先于 PIN 与访问
+  策略；没有「HTTPS 但容忍匿名」的配置档。
+- 对本项目的含义：macOS 发送侧必须在被要求时出示与监听端同一张证书的身份，
+  `info.fingerprint` = 该证书 DER 的 SHA-256；身份须持久化，否则重启后指纹
+  漂移会被对端当作伪装。
+
+出处（核实日期 2026-12-09）：官方仓库 `localsend/localsend` main 的
+`packages/core/src/http/client/mod.rs`、`packages/core/src/http/server/mod.rs`、
+`packages/core/src/http/server/v2.rs`；LocalSendDotNet 的 `Transport/V2Server.cs`、
+`Transport/V2HttpClient.cs`、`Security/DeviceIdentity.cs`。
+
 ## PIN 验证
 
 - 通过查询参数 `?pin=123456` 传入；错误/缺失返回 **401**

@@ -108,9 +108,18 @@ bundle 身份，通知授权/动作不可靠）。
 | Web 分享 WebShare | `safari`/`link` | `\uE774` |
 | 通知 Notifications | `bell` | `\uEA8F` |
 | 网络 Network | `wifi` | `\uE701` |
+| 刷新 Refresh | `arrow.clockwise` | Refresh |
+| 退出 Quit | `power` | PowerButton |
+| 等待确认 Waiting | `hourglass` | HourGlass |
+| 停止 Stop | `stop.circle` | Stop |
+| 收藏 Favorite | `star`/`star.fill` | FavoriteStar/FavoriteStarFill |
+| 忘记设备 Forget | `xmark.circle.fill` | Cancel |
+| 当前目标 Selected | `checkmark` | CheckMark |
 
 （表为规范基线；实施中遇到未列语义，按「语义对应+平台体系」原则补
-行并回写本表。）
+行并回写本表。状态栏菜单批新增末七行——刷新/退出/等待确认/停止/
+收藏/忘记设备/当前目标；Windows 列为 Segoe Fluent 语义对应名，码位
+由 Windows 席位核实后填，不凭印象写。）
 
 ### F. 形态对齐（Windows 端行为与信息架构）
 

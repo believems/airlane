@@ -42,7 +42,6 @@
 | 取消语义 | 排队中=本地取消（无远端会话）；进行中=本地中断+协议标准 `POST /cancel` |
 | 验证模式 | 本批不设实机门；实机项随 issue 归档、统一验证时勾销 |
 | CF_DIBV5/WIC 选型报备落点 | 报备写入本稿「决策记录」章新增行（NAMING.md 为命名宪章不承载选型）；Windows 实施首任务回写（实施计划任务 7）——M4 裁决 |
-| Windows 图片编解码选型（任务 7 实施回写，2026-12-10） | 候选：WIC P/Invoke vs WinRT BitmapDecoder；**选定 WIC**。理由：剪贴板轮询链路经 ConfigureAwait(false) 跑在线程池 MTA 线程，WinRT Clipboard 同语境有 RPC_E_WRONG_THREAD 实证先例（WindowsClipboardProbe 既有规避），WIC COM 全 API 家族无线程模型约束，且与 probe 的 Win32 API（OpenClipboard/SetClipboardData/GlobalAlloc）同属原生层，转码单文件闭环。影响面：读写形态——读=注册 PNG 格式直取（签名校验）+ CF_DIBV5/CF_DIB 解析回退（24/32bpp、掩码提取、bottom-up 翻正、全 0 alpha 兜底不透明）；写=SetClipboardData CF_DIBV5（PNG 解码 BGRA→BITMAPV5HEADER bottom-up）+ 附加注册 PNG 格式；转码全部收敛在 `WicImageCodec`（GUID/vtable 取自 Windows SDK wincodec.h）。未改选 WinRT |
 
 ## 现状锚点（双端事实清单）
 
@@ -556,6 +555,7 @@
 8. **dropZone 聚合进度**：多会话聚合（总字节比）vs 只显示当前活跃
    单会话——本稿定聚合（修单回调互串缺陷），若实施观感差可降级为
    「队列焦点行」，实施时报备
+   > 口径定案回写（2026-12-10 批末评审 P2-A5）：聚合驱动以实现口径为准——isDropBatchRunning 期间新到达的 outgoing dropZone 会话即入批；launchedSessionIDs 仅日志对账（覆盖组内 fallback 换候选新 record）。
 9. **RuntimeConfiguration 兼容**：图片同步复用既有
    `clipboardImageSyncEnabled` 字段（已存在，无 decode 兼容问题）；
    多选集合持久化键为新增 UserDefaults 键（v3），旧单选键做迁移读取

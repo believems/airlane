@@ -31,12 +31,72 @@ private enum AirLaneSettingsMetrics {
     static let pageEntranceSurfaceBounce = 0.05
     static let pageEntranceStaggerMilliseconds = 78
     static let pageEntranceMaximumStaggerIndex = 28
-    static let pageSectionSlotCount = 11
     static let pageTransitionTriggerDuration: TimeInterval = 0.001
 }
 
+extension NSAppearance {
+    /// 深色系外观判别（结果按 name rawValue 键缓存）：canonical 主族
+    /// bestMatch（darkAqua 对照 aqua）命中 darkAqua 记深（标准深色与
+    /// vibrantDark 族均由主族命中）；accessibility/highContrast/
+    /// increaseContrast 系深色变体与 legacy 名不进主族对照，按外观名
+    /// 含 "Dark" 记深。两段合计覆盖全部深色变体，浅色族两段均不命中。
+    /// bestMatch 是跨 objc 桥的外观探测且深色渲染链高频调用（Ink 动
+    /// 态墨色逐视图解析、材质子类外观切换），同名外观判别结果恒定，
+    /// 进程生命周期缓存安全（appearance 的 name 即结果键）。
+    var matchesDarkAppearance: Bool {
+        NSAppearanceDarkMatchCache.shared.matchesDark(for: self)
+    }
+}
+
+/// matchesDarkAppearance 判别结果缓存（锁保护，跨线程可安全访问：
+/// NSColor 动态 resolver 的渲染解析可能脱离主线程）。
+private final class NSAppearanceDarkMatchCache: @unchecked Sendable {
+    static let shared = NSAppearanceDarkMatchCache()
+
+    private var cache: [String: Bool] = [:]
+    private let lock = NSLock()
+
+    func matchesDark(for appearance: NSAppearance) -> Bool {
+        let key = appearance.name.rawValue
+        lock.lock()
+        if let cached = cache[key] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let matches = Self.evaluateDarkMatch(for: appearance)
+        lock.lock()
+        cache[key] = matches
+        lock.unlock()
+        return matches
+    }
+
+    private static func evaluateDarkMatch(for appearance: NSAppearance) -> Bool {
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua { return true }
+        return appearance.name.rawValue.contains("Dark")
+    }
+}
+
+/// 设置窗自适应墨色：浅色模式渲染黑、深色模式渲染白，浓度按模式独立
+/// 定档——浅色呈正规浅色窗层次（深字压近白玻璃面），深色保持白调玻璃
+/// 观感。动态分支随窗口有效外观解析，系统外观切换即时重渲。
+private enum AirLaneSettingsInk {
+    static func shade(light: Double, dark: Double) -> Color {
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                appearance.matchesDarkAppearance
+                    ? NSColor(white: 1, alpha: dark)
+                    : NSColor(white: 0, alpha: light)
+            }
+        )
+    }
+}
+
 private enum AirLaneSettingsTextTone {
-    static let secondary = Color.white.opacity(0.60)
+    /// 次级文本：浅色黑 60%（对浅色玻璃面实测约 5.2:1 以上），深色
+    /// 白 60%（深色观感不变）。
+    static let secondary = AirLaneSettingsInk.shade(light: 0.60, dark: 0.60)
 }
 
 private enum AirLaneSettingsCategory: String, CaseIterable, Identifiable {
@@ -63,7 +123,7 @@ private enum AirLaneSettingsCategory: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .status:
-            return "Runtime health, automation, and quick actions."
+            return "Runtime health, automation, and diagnostics."
         case .devices:
             return "Current target, nearby devices, and discovery."
         case .transfers:
@@ -99,7 +159,6 @@ private enum AirLaneTransferHistoryFilter: String, CaseIterable, Identifiable {
 private enum AirLaneSettingsPageSection: String, Identifiable {
     case statusOverview
     case statusHealth
-    case statusQuickActions
     case statusRecentActivity
     case devicesCurrentTarget
     case devicesLAN
@@ -111,6 +170,7 @@ private enum AirLaneSettingsPageSection: String, Identifiable {
     case settingsAutomation
     case settingsReceiving
     case settingsTrustedDevices
+    case settingsWebShare
     case settingsNetwork
     case settingsHistory
     case settingsUpdates
@@ -132,12 +192,14 @@ private enum AirLaneSettingsPageSection: String, Identifiable {
             return 6
         case .transfersQueue:
             return 7
-        case .statusQuickActions, .devicesManual:
+        case .devicesManual:
             return 9
         case .settingsTrustedDevices, .transfersOptions:
             return 10
         case .statusRecentActivity:
             return 11
+        case .settingsWebShare:
+            return 12
         case .settingsNetwork:
             return 14
         case .settingsHistory:
@@ -173,10 +235,13 @@ struct AirLaneSettingsView: View {
     private var selectedCategoryRawValue = AirLaneSettingsCategory.status.rawValue
     @AppStorage(AirLaneLocalization.preferenceKey)
     private var languageCode = AirLaneLocalization.defaultLanguage.rawValue
+    @AppStorage(AirLaneAppearance.preferenceKey)
+    private var appearanceModeRaw = AirLaneAppearance.defaultMode.rawValue
 
     @AirLaneState private var transferHistoryFilter = AirLaneTransferHistoryFilter.outgoing
     @AirLaneState private var selectedTransferID: String?
     @AirLaneState private var quickLookAnchorRegistry = AirLaneQuickLookAnchorRegistry()
+    @AirLaneState private var webShareQrURL: String?
 
     private var snapshot: AirLaneSettingsSnapshot {
         store.snapshot
@@ -190,6 +255,17 @@ struct AirLaneSettingsView: View {
         let preferredOrder = ["network", "receiver", "storage"]
         return preferredOrder.compactMap { id in
             snapshot.diagnostics.first { $0.id == id }
+        }
+    }
+
+    /// 诊断行动作只在快照里带身份，执行闭包统一在这里经 store.actions
+    /// 接线（与既有行组件收 action 闭包的模式一致），新增动作走同一 switch。
+    private func diagnosticRowAction(_ diagnostic: AirLaneDiagnosticSummary) -> (title: String, run: () -> Void)? {
+        switch diagnostic.action {
+        case .openNotificationSystemSettings:
+            return (AirLaneLocalization.localized("Open System Settings"), { store.actions.openNotificationSystemSettings() })
+        case nil:
+            return nil
         }
     }
 
@@ -226,6 +302,11 @@ struct AirLaneSettingsView: View {
 
             detail
         }
+        // 特效开关根注入（单点）：快照 effectsEnabled（门面 effectiveValue
+        // 经 main.swift 装配）进环境树，environment 值变化驱动全树重估——
+        // 装饰 blur 的 @ViewBuilder 分支与入场宿主判式同步生效。取值形
+        // 态与 accessibilityReduceMotion 同构，75 处入场调用点零签名变更。
+        .environment(\.airLaneEffectsEnabled, snapshot.effectsEnabled)
         .background(WindowDragSurface())
         .controlSize(.small)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -243,6 +324,32 @@ struct AirLaneSettingsView: View {
                 direction: .bottom,
                 height: edgeBlurHeight,
                 sidebarOffset: edgeBlurSidebarOffset
+            )
+        }
+        .sheet(isPresented: Binding(
+            get: { webShareQrURL != nil },
+            set: { presented in
+                if !presented { webShareQrURL = nil }
+            }
+        )) {
+            if let webShareQrURL {
+                SettingsWebShareQrPanel(url: webShareQrURL)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { snapshot.isDiagnosticsResultPresented },
+            set: { presented in
+                if !presented { store.actions.dismissDiagnosticsResult() }
+            }
+        )) {
+            // 诊断结果 sheet 挂根视图：不随 category 切换消失，任何 tab
+            // 下都在设置窗内模态呈现；关闭（按钮/系统手势）统一走
+            // dismissDiagnosticsResult action 回写呈现位。
+            SettingsDiagnosticsResultPanel(
+                diagnostics: snapshot.diagnostics,
+                diagnosticsUpdatedAt: snapshot.diagnosticsUpdatedAt,
+                isDiagnosticsRunning: snapshot.isDiagnosticsRunning,
+                dismissAction: { store.actions.dismissDiagnosticsResult() }
             )
         }
     }
@@ -351,20 +458,21 @@ struct AirLaneSettingsView: View {
         let sections = pageSections(for: category)
 
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(0..<AirLaneSettingsMetrics.pageSectionSlotCount, id: \.self) { slot in
-                let section = slot < sections.count ? sections[slot] : nil
-                let trigger = section.map {
-                    sectionEntranceTrigger(for: $0, category: category)
-                } ?? "empty|\(slot)"
+            // 槽位按节动态计数：节定义（settings 页 12 节）与固定槽常量
+            // （11）失配会让末位 About 节永不渲染——按 sections 数量驱动
+            // 消除常量槽，任何节增删即时反映。
+            ForEach(sections.indices, id: \.self) { slot in
+                let section = sections[slot]
+                let trigger = sectionEntranceTrigger(for: section, category: category)
                 let rowStartOrder = section == .transfersMode
-                    ? (section?.order ?? 0)
-                    : (section?.order ?? 0) + 2
+                    ? section.order
+                    : section.order + 2
 
                 SettingsAnimatedCard(
-                    title: section.flatMap { pageSectionTitle($0) },
-                    trigger: "\(trigger)|section=\(section?.id ?? "empty")",
-                    order: section?.order ?? 0,
-                    usesCardBackground: section.map { $0 != .transfersMode } ?? false,
+                    title: pageSectionTitle(section),
+                    trigger: "\(trigger)|section=\(section.id)",
+                    order: section.order,
+                    usesCardBackground: section != .transfersMode,
                     headerAccessory: {
                         pageSectionHeaderAccessory(section)
                     },
@@ -377,7 +485,7 @@ struct AirLaneSettingsView: View {
                         )
                     }
                 )
-                .padding(.top, section == nil || slot == 0 ? 0 : 14)
+                .padding(.top, slot == 0 ? 0 : 14)
             }
         }
         .onAppear {
@@ -385,18 +493,18 @@ struct AirLaneSettingsView: View {
                 reconcileTransferSelection()
             }
         }
-        .onChange(of: category) { _, newCategory in
+        .settingsOnChange(of: category) { _, newCategory in
             if newCategory == .transfers {
                 reconcileTransferSelection()
             }
         }
-        .onChange(of: transferHistoryFilter) { _, _ in
+        .settingsOnChange(of: transferHistoryFilter) { _, _ in
             selectedTransferID = selectedTransferActivity.first?.id
         }
-        .onChange(of: selectedTransferActivity.map(\.id)) { _, _ in
+        .settingsOnChange(of: selectedTransferActivity.map(\.id)) { _, _ in
             reconcileTransferSelection()
         }
-        .onChange(of: store.quickLookSelectionID) { _, id in
+        .settingsOnChange(of: store.quickLookSelectionID) { _, id in
             guard let id,
                   selectedTransferActivity.contains(where: { $0.id == id }) else { return }
             selectedTransferID = id
@@ -411,7 +519,6 @@ struct AirLaneSettingsView: View {
             return [
                 .statusOverview,
                 .statusHealth,
-                .statusQuickActions,
                 .statusRecentActivity,
             ]
         case .devices:
@@ -423,6 +530,7 @@ struct AirLaneSettingsView: View {
                 .settingsAutomation,
                 .settingsReceiving,
                 .settingsTrustedDevices,
+                .settingsWebShare,
                 .settingsNetwork,
                 .settingsHistory,
                 .settingsUpdates,
@@ -443,8 +551,6 @@ struct AirLaneSettingsView: View {
             return "Status"
         case .statusHealth:
             return "Health"
-        case .statusQuickActions:
-            return "Quick Actions"
         case .statusRecentActivity:
             return "Recent Activity"
         case .devicesCurrentTarget:
@@ -467,12 +573,14 @@ struct AirLaneSettingsView: View {
             return "Receiving"
         case .settingsTrustedDevices:
             return "Trusted Devices"
+        case .settingsWebShare:
+            return "Web Share"
         case .settingsNetwork:
             return "Network"
         case .settingsHistory:
             return "History"
         case .settingsUpdates:
-            return "Startup & Updates"
+            return "Startup"
         case .settingsDiagnostics:
             return "Diagnostics"
         case .settingsDiagnosticTools:
@@ -500,7 +608,7 @@ struct AirLaneSettingsView: View {
 
     @ViewBuilder
     private func pageSectionHeaderAccessory(
-        _ section: AirLaneSettingsPageSection?
+        _ section: AirLaneSettingsPageSection
     ) -> some View {
         if section == .devicesLAN {
             SettingsDiscoveryHeaderActions(
@@ -510,6 +618,13 @@ struct AirLaneSettingsView: View {
                 broadcastAction: { store.actions.selectBroadcastTarget() }
             )
         }
+    }
+
+    private func webShareFileSummary(count: Int, totalBytes: Int64) -> String {
+        let size = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+        return AirLaneLocalization.currentLanguage == .simplifiedChinese
+            ? "\(count) 项 · \(size)"
+            : "\(count) item\(count == 1 ? "" : "s") · \(size)"
     }
 
     private func transferViewportHeight(availableHeight: CGFloat) -> CGFloat {
@@ -536,7 +651,7 @@ struct AirLaneSettingsView: View {
 
     @ViewBuilder
     private func pageSectionRows(
-        _ section: AirLaneSettingsPageSection?,
+        _ section: AirLaneSettingsPageSection,
         trigger: String,
         startOrder: Int,
         availableHeight: CGFloat
@@ -556,7 +671,10 @@ struct AirLaneSettingsView: View {
             let diagnosticCount = primaryDiagnostics.count
 
             ForEach(Array(primaryDiagnostics.enumerated()), id: \.element.id) { index, diagnostic in
-                SettingsDiagnosticRow(diagnostic: diagnostic)
+                SettingsDiagnosticRow(
+                    diagnostic: diagnostic,
+                    action: diagnosticRowAction(diagnostic)
+                )
                     .settingsPageEntrance(
                         trigger: "\(trigger)|row=status-diagnostic-\(diagnostic.id)",
                         order: startOrder + index
@@ -565,7 +683,7 @@ struct AirLaneSettingsView: View {
 
             SettingsToggleRow(
                 title: "Clipboard Sync",
-                detail: "Sync copied text and images to the current Android target.",
+                detail: "Sync copied text and images to the current target device.",
                 isOn: Binding(
                     get: { snapshot.clipboardSyncEnabled },
                     set: { store.actions.setClipboardSyncEnabled($0) }
@@ -587,20 +705,6 @@ struct AirLaneSettingsView: View {
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=status-screenshot",
                 order: startOrder + diagnosticCount + 1
-            )
-
-        case .statusQuickActions:
-            SettingsButtonRow(
-                primaryTitle: "Run Diagnostics",
-                primaryAction: { store.actions.runDiagnostics() },
-                secondaryTitle: snapshot.isDiscoveryRefreshing ? "Refreshing…" : "Refresh Devices",
-                secondaryAction: { store.actions.rescan() },
-                tertiaryTitle: "Restart Runtime",
-                tertiaryAction: { store.actions.restartRuntime() }
-            )
-            .settingsPageEntrance(
-                trigger: "\(trigger)|row=status-quick-actions",
-                order: startOrder
             )
 
         case .statusRecentActivity:
@@ -757,7 +861,7 @@ struct AirLaneSettingsView: View {
                     }
                     .frame(height: transferViewportHeight(availableHeight: availableHeight))
                     .scrollContentBackground(.hidden)
-                    .onChange(of: selectedTransferID) { _, id in
+                    .settingsOnChange(of: selectedTransferID) { _, id in
                         guard let id else { return }
                         withAnimation(.easeOut(duration: 0.16)) {
                             scrollProxy.scrollTo(id)
@@ -869,9 +973,47 @@ struct AirLaneSettingsView: View {
                 order: startOrder
             )
 
+            SettingsAppearanceRow(
+                selection: Binding(
+                    get: { appearanceModeRaw },
+                    set: { newValue in
+                        appearanceModeRaw = newValue
+                        store.actions.setAppearance(newValue)
+                    }
+                )
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=general-appearance",
+                order: startOrder + 1
+            )
+
+            SettingsVisualEffectsRow(
+                snapshot: snapshot,
+                isOn: Binding(
+                    get: { snapshot.effectsEnabled },
+                    set: { store.actions.setEffectsEnabled($0) }
+                ),
+                resetToSmartDefault: { store.actions.resetEffectsToSmartDefault() }
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=general-effects",
+                order: startOrder + 2
+            )
+
+            SettingsSilentLaunchRow(
+                isOn: Binding(
+                    get: { snapshot.silentLaunchEnabled },
+                    set: { store.actions.setSilentLaunchEnabled($0) }
+                )
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=general-silent-launch",
+                order: startOrder + 3
+            )
+
             SettingsToggleRow(
                 title: "Clipboard Sync",
-                detail: "Sync copied text and images to the current Android target.",
+                detail: "Sync copied text and images to the current target device.",
                 isOn: Binding(
                     get: { snapshot.clipboardSyncEnabled },
                     set: { store.actions.setClipboardSyncEnabled($0) }
@@ -879,7 +1021,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=automation-clipboard",
-                order: startOrder + 1
+                order: startOrder + 4
             )
 
             SettingsToggleRow(
@@ -892,7 +1034,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=automation-screenshot",
-                order: startOrder + 2
+                order: startOrder + 5
             )
 
             SettingsValueRow(
@@ -902,7 +1044,20 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=automation-watcher",
-                order: startOrder + 3
+                order: startOrder + 6
+            )
+
+            SettingsToggleRow(
+                title: "Operation Log",
+                detail: "Write a short entry to the local log for menu, receive, and settings actions.",
+                isOn: Binding(
+                    get: { snapshot.operationLogEnabled },
+                    set: { store.actions.setOperationLogEnabled($0) }
+                )
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=automation-operation-log",
+                order: startOrder + 7
             )
 
         case .settingsReceiving:
@@ -940,9 +1095,37 @@ struct AirLaneSettingsView: View {
                 order: startOrder + 2
             )
 
+            // PIN 行内联状态（强制可见底线，不经通知门控）：存储在库常
+            // 态提示；不可读警示接收保护未生效；未设置不加行（开关副题
+            // 已引导）。秘密值永不进入本行。
+            switch snapshot.receiverPinStatus {
+            case .stored:
+                SettingsPinStatusRow(
+                    text: "PIN stored securely in the keychain.",
+                    symbolName: "checkmark.shield",
+                    isWarning: false
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=receiving-pin-status",
+                    order: startOrder + 3
+                )
+            case .unavailable:
+                SettingsPinStatusRow(
+                    text: "PIN storage unavailable. Receiver protection is not active. Enter a PIN to restore it.",
+                    symbolName: "exclamationmark.triangle.fill",
+                    isWarning: true
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=receiving-pin-status",
+                    order: startOrder + 3
+                )
+            case .notSet:
+                EmptyView()
+            }
+
             SettingsToggleRow(
                 title: "Notifications",
-                detail: "Alert for incoming requests and transfer results.",
+                detail: "Master switch for the four notification categories below.",
                 isOn: Binding(
                     get: { snapshot.notificationsEnabled },
                     set: { store.actions.setNotificationsEnabled($0) }
@@ -950,8 +1133,76 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=receiving-notifications",
-                order: startOrder + 3
+                order: startOrder + 4
             )
+
+            SettingsNotificationCategoryRow(
+                title: "Incoming Requests",
+                detail: "System notifications for ask-first receive prompts.",
+                isMasterEnabled: snapshot.notificationsEnabled,
+                isOn: Binding(
+                    get: { snapshot.incomingRequestNotificationsEnabled },
+                    set: { store.actions.setIncomingRequestNotificationsEnabled($0) }
+                )
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=receiving-notifications-incoming",
+                order: startOrder + 5
+            )
+
+            SettingsNotificationCategoryRow(
+                title: "Transfer Results",
+                detail: "Completion and failure notices for file transfers.",
+                isMasterEnabled: snapshot.notificationsEnabled,
+                isOn: Binding(
+                    get: { snapshot.transferResultNotificationsEnabled },
+                    set: { store.actions.setTransferResultNotificationsEnabled($0) }
+                )
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=receiving-notifications-results",
+                order: startOrder + 6
+            )
+
+            SettingsNotificationCategoryRow(
+                title: "Clipboard Sync",
+                detail: "Clipboard text and image notices between devices.",
+                isMasterEnabled: snapshot.notificationsEnabled,
+                isOn: Binding(
+                    get: { snapshot.clipboardSyncNotificationsEnabled },
+                    set: { store.actions.setClipboardSyncNotificationsEnabled($0) }
+                )
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=receiving-notifications-clipboard",
+                order: startOrder + 7
+            )
+
+            SettingsNotificationCategoryRow(
+                title: "Web Share",
+                detail: "Web upload completions and web clipboard notices.",
+                isMasterEnabled: snapshot.notificationsEnabled,
+                isOn: Binding(
+                    get: { snapshot.webShareNotificationsEnabled },
+                    set: { store.actions.setWebShareNotificationsEnabled($0) }
+                )
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=receiving-notifications-web",
+                order: startOrder + 8
+            )
+
+            if snapshot.notificationAuthorizationDenied {
+                SettingsInlineCommandRow(
+                    title: "System notification permission is off — open System Settings",
+                    symbolName: "bell.slash",
+                    action: { store.actions.openNotificationSystemSettings() }
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=receiving-notifications-blocked",
+                    order: startOrder + 9
+                )
+            }
 
             SettingsDestinationRow(
                 title: "Files",
@@ -960,7 +1211,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=receiving-files",
-                order: startOrder + 4
+                order: startOrder + 10
             )
 
             SettingsDestinationRow(
@@ -970,7 +1221,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=receiving-media",
-                order: startOrder + 5
+                order: startOrder + 11
             )
 
         case .settingsTrustedDevices:
@@ -1006,7 +1257,205 @@ struct AirLaneSettingsView: View {
                 order: startOrder + snapshot.trustedPeers.count + 1
             )
 
+            // Remembered PINs 分区：对端 PIN 的设备级记忆（401 弹窗勾选
+            // Remember 产生）管理面——PIN 值永不显示，行内 Clear 删除记
+            // 忆（对端再次开 PIN 时回到弹窗流程）；孤儿条目（指纹不在当
+            // 前 peers）dim+offline 标注，不做自动清理。存储不可用时显
+            // 示状态行禁列清单；存储可用而无记忆显示空态行——分区标题
+            // 常驻使任何快照形态（装载前后/清除后）都有稳定视觉锚，不
+            // 出现整区消失的状态黑洞。
+            SettingsSectionTitleRow(title: "Remembered PINs")
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=remembered-pins-title",
+                    order: startOrder + snapshot.trustedPeers.count + 2
+                )
+            if snapshot.isPeerPinStorageAvailable {
+                if snapshot.rememberedPins.isEmpty {
+                    SettingsPinStatusRow(
+                        text: "No remembered PINs yet. Sending to a PIN-protected peer will offer to remember it.",
+                        symbolName: "key.slash",
+                        isWarning: false
+                    )
+                    .settingsPageEntrance(
+                        trigger: "\(trigger)|row=remembered-pins-empty",
+                        order: startOrder + snapshot.trustedPeers.count + 3
+                    )
+                } else {
+                    ForEach(
+                        Array(snapshot.rememberedPins.enumerated()),
+                        id: \.element.id
+                    ) { index, entry in
+                        SettingsRememberedPinRow(
+                            entry: entry,
+                            clearAction: { store.actions.clearRememberedPin(entry.id) }
+                        )
+                        .settingsPageEntrance(
+                            trigger: "\(trigger)|row=remembered-pin-\(entry.id)",
+                            order: startOrder + snapshot.trustedPeers.count + 3 + index
+                        )
+                    }
+                }
+            } else {
+                SettingsPinStatusRow(
+                    text: "Remembered PIN storage is unavailable. Peers asking for a PIN will prompt again.",
+                    symbolName: "exclamationmark.triangle.fill",
+                    isWarning: true
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=remembered-pins-unavailable",
+                    order: startOrder + snapshot.trustedPeers.count + 3
+                )
+            }
+
+        case .settingsWebShare:
+            SettingsWebShareModeRow(
+                summary: snapshot.webShare,
+                startShareAction: { store.actions.chooseWebShareFiles() },
+                startReceiveAction: { store.actions.startWebReceive() },
+                stopAction: { store.actions.stopWebShare() }
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=webshare-mode",
+                order: startOrder
+            )
+
+            if let listenError = snapshot.webShare.listenError {
+                SettingsWebShareNoticeRow(
+                    message: listenError,
+                    symbolName: "exclamationmark.triangle.fill"
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=webshare-error",
+                    order: startOrder + 1
+                )
+            }
+
+            if snapshot.webShare.active {
+                if snapshot.webShare.isReceive {
+                    SettingsValueRow(
+                        title: "Receive page",
+                        value: "Browsers can upload files here"
+                    )
+                    .settingsPageEntrance(
+                        trigger: "\(trigger)|row=webshare-receive",
+                        order: startOrder + 2
+                    )
+                } else {
+                    SettingsValueRow(
+                        title: "Offered files",
+                        value: webShareFileSummary(
+                            count: snapshot.webShare.fileCount,
+                            totalBytes: snapshot.webShare.totalBytes
+                        )
+                    )
+                    .settingsPageEntrance(
+                        trigger: "\(trigger)|row=webshare-files",
+                        order: startOrder + 2
+                    )
+                }
+
+                ForEach(Array(snapshot.webShare.urls.enumerated()), id: \.offset) { index, url in
+                    SettingsWebShareLinkRow(
+                        url: url,
+                        copyAction: { store.actions.copyWebShareLink(url) },
+                        showQrAction: { webShareQrURL = url }
+                    )
+                    .settingsPageEntrance(
+                        trigger: "\(trigger)|row=webshare-link-\(index)",
+                        order: startOrder + 3 + index
+                    )
+                }
+
+                if snapshot.webShare.requests.isEmpty {
+                    SettingsEmptyStateRow(
+                        title: "No active requests",
+                        message: "Browsers that open the link will ask for your approval here."
+                    )
+                    .settingsPageEntrance(
+                        trigger: "\(trigger)|row=webshare-requests-empty",
+                        order: startOrder + 4
+                    )
+                } else {
+                    ForEach(Array(snapshot.webShare.requests.enumerated()), id: \.element.id) { index, request in
+                        SettingsWebShareRequestRow(
+                            request: request,
+                            acceptAction: { store.actions.acceptWebShareRequest(request.id) },
+                            declineAction: { store.actions.declineWebShareRequest(request.id) }
+                        )
+                        .settingsPageEntrance(
+                            trigger: "\(trigger)|row=webshare-request-\(request.id)",
+                            order: startOrder + 4 + index
+                        )
+                    }
+                }
+
+                SettingsToggleRow(
+                    title: "Auto Accept",
+                    detail: "Approve browser requests without confirmation.",
+                    isOn: Binding(
+                        get: { snapshot.webShare.autoAccept },
+                        set: { store.actions.setWebShareAutoAccept($0) }
+                    )
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=webshare-autoaccept",
+                    order: startOrder + 5
+                )
+
+                SettingsToggleRow(
+                    title: "Require PIN",
+                    detail: "Browsers must enter this PIN before downloading or uploading.",
+                    isOn: Binding(
+                        get: { snapshot.webShare.pin != nil },
+                        set: { enabled in
+                            if enabled {
+                                store.actions.setWebSharePin()
+                            } else {
+                                store.actions.clearWebSharePin()
+                            }
+                        }
+                    )
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=webshare-pin",
+                    order: startOrder + 6
+                )
+
+                if let pin = snapshot.webShare.pin {
+                    SettingsValueRow(title: "Current PIN", value: pin)
+                        .settingsPageEntrance(
+                            trigger: "\(trigger)|row=webshare-pin-value",
+                            order: startOrder + 7
+                        )
+                }
+
+                SettingsInlineCommandRow(
+                    title: snapshot.webShare.pin == nil ? "Set PIN…" : "Change PIN…",
+                    symbolName: "key.horizontal",
+                    action: { store.actions.setWebSharePin() }
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=webshare-pin-set",
+                    order: startOrder + 8
+                )
+            }
+
         case .settingsNetwork:
+            // 传输监听终态警告行（SettingsWebShareNoticeRow 同构）：
+            // 失败态与处置指引（端口占用处置 + 防火墙允许指引）。
+            let hasListenErrorRow = snapshot.transferListenError != nil
+            let baseOrder = startOrder + (hasListenErrorRow ? 1 : 0)
+            if let listenError = snapshot.transferListenError {
+                SettingsWebShareNoticeRow(
+                    message: listenError,
+                    symbolName: "exclamationmark.triangle.fill"
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=network-listen-error",
+                    order: startOrder
+                )
+            }
+
             SettingsToggleRow(
                 title: "Compatibility Mode",
                 detail: "Use the simpler HTTP path on tricky networks.",
@@ -1017,13 +1466,13 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=network-compatibility",
-                order: startOrder
+                order: baseOrder
             )
 
             SettingsValueRow(title: "Current transport", value: snapshot.protocolLabel)
                 .settingsPageEntrance(
                     trigger: "\(trigger)|row=network-transport",
-                    order: startOrder + 1
+                    order: baseOrder + 1
                 )
 
         case .settingsHistory:
@@ -1050,49 +1499,58 @@ struct AirLaneSettingsView: View {
                 order: startOrder
             )
 
-            SettingsToggleRow(
-                title: "Auto-check for updates",
-                detail: "Check in the background and download new builds automatically.",
-                isOn: Binding(
-                    get: { snapshot.autoUpdateEnabled },
-                    set: { store.actions.setAutoUpdateEnabled($0) }
-                )
-            )
-            .settingsPageEntrance(
-                trigger: "\(trigger)|row=updates-auto-check",
-                order: startOrder + 1
-            )
-
-            SettingsButtonRow(
-                primaryTitle: "Check for Updates",
-                primaryAction: { store.actions.checkForUpdates() }
-            )
-            .settingsPageEntrance(
-                trigger: "\(trigger)|row=updates-check",
-                order: startOrder + 2
-            )
-
         case .settingsDiagnostics:
+            SettingsValueRow(
+                title: "Last diagnostics",
+                value: snapshot.diagnosticsUpdatedAt.map {
+                    AirLaneRelativeTimeFormatter.label(since: $0)
+                } ?? "Not yet run"
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=diagnostics-updated-at",
+                order: startOrder
+            )
+
             ForEach(Array(snapshot.diagnostics.enumerated()), id: \.element.id) { index, diagnostic in
-                SettingsDiagnosticRow(diagnostic: diagnostic)
+                SettingsDiagnosticRow(
+                    diagnostic: diagnostic,
+                    action: diagnosticRowAction(diagnostic)
+                )
                     .settingsPageEntrance(
                         trigger: "\(trigger)|row=diagnostic-\(diagnostic.id)",
-                        order: startOrder + index
+                        order: startOrder + 1 + index
                     )
             }
 
         case .settingsDiagnosticTools:
-            SettingsButtonRow(
-                primaryTitle: "Run Diagnostics",
-                primaryAction: { store.actions.runDiagnostics() },
-                secondaryTitle: "Restart Runtime",
-                secondaryAction: { store.actions.restartRuntime() },
-                tertiaryTitle: "Export Logs",
-                tertiaryAction: { store.actions.exportLogs() }
+            SettingsInlineCommandRow(
+                title: snapshot.isDiagnosticsRunning ? "Running diagnostics…" : "Run Diagnostics",
+                symbolName: "waveform.path.ecg",
+                action: { store.actions.runDiagnostics() }
             )
             .settingsPageEntrance(
-                trigger: "\(trigger)|row=diagnostic-tools",
+                trigger: "\(trigger)|row=diagnostic-tools-run",
                 order: startOrder
+            )
+
+            SettingsInlineCommandRow(
+                title: "Restart Runtime",
+                symbolName: "arrow.triangle.2.circlepath",
+                action: { store.actions.restartRuntime() }
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=diagnostic-tools-restart",
+                order: startOrder + 1
+            )
+
+            SettingsInlineCommandRow(
+                title: "Export Logs",
+                symbolName: "square.and.arrow.up",
+                action: { store.actions.exportLogs() }
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=diagnostic-tools-export",
+                order: startOrder + 2
             )
 
         case .settingsLogs:
@@ -1120,15 +1578,26 @@ struct AirLaneSettingsView: View {
                     order: startOrder
                 )
 
-            SettingsButtonRow(
-                primaryTitle: "Reset Identity",
-                primaryAction: { store.actions.resetIdentity() },
-                secondaryTitle: "Clear Devices",
-                secondaryAction: { store.actions.clearDiscoveredDevices() }
+            SettingsInlineCommandRow(
+                title: "Reset Identity",
+                symbolName: "key.slash",
+                role: .destructive,
+                action: { store.actions.resetIdentity() }
             )
             .settingsPageEntrance(
-                trigger: "\(trigger)|row=identity-actions",
+                trigger: "\(trigger)|row=identity-reset",
                 order: startOrder + 1
+            )
+
+            SettingsInlineCommandRow(
+                title: "Clear Devices",
+                symbolName: "person.2.slash",
+                role: .destructive,
+                action: { store.actions.clearDiscoveredDevices() }
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=identity-clear-devices",
+                order: startOrder + 2
             )
 
         case .settingsAbout:
@@ -1148,25 +1617,21 @@ struct AirLaneSettingsView: View {
                 trigger: "\(trigger)|row=about-repository",
                 order: startOrder + 1
             )
-
-        case nil:
-            EmptyView()
         }
     }
 
     private func selectCategory(_ category: AirLaneSettingsCategory) {
         guard category != selectedCategory else { return }
 
-        if reduceMotion {
-            selectedCategoryRawValue = category.rawValue
-            return
-        }
-
-        withAnimation(
-            .linear(duration: AirLaneSettingsMetrics.pageTransitionTriggerDuration)
-        ) {
-            selectedCategoryRawValue = category.rawValue
-        }
+        // F3 换页重建窗时序：选中先落（@AppStorage 持久化
+        // airlane.console.selectedCategory.v2）——重建的新窗构建时
+        // selectedCategoryRawValue 已是新页，直接渲染最终页无闪烁；
+        // 通知后投（同步链内发起重建，旧树来不及渲染新页即销毁）。
+        selectedCategoryRawValue = category.rawValue
+        NotificationCenter.default.post(
+            name: .airLaneSettingsPageWillChange,
+            object: nil
+        )
     }
 
     private func selectTransferHistoryFilter(_ filter: AirLaneTransferHistoryFilter) {
@@ -1213,56 +1678,107 @@ struct AirLaneSettingsView: View {
 
 private struct WindowDragSurface: View {
     var body: some View {
+        // 空白区拖拽版本分叉：15+ 走 WindowDragGesture+allowsWindowActivationEvents
+        // （原体验）；13/14 无这两个 15+ API，拖拽退化为 AppKit 空白区拖拽
+        // （AirLaneSettingsWindowController 侧 isMovableByWindowBackground = true）。
+        if #available(macOS 15, *) {
+            dragSurface
+                .gesture(WindowDragGesture())
+                .allowsWindowActivationEvents(true)
+        } else {
+            dragSurface
+        }
+    }
+
+    private var dragSurface: some View {
         Rectangle()
             .fill(.clear)
             .contentShape(Rectangle())
-            .gesture(WindowDragGesture())
-            .allowsWindowActivationEvents(true)
             .accessibilityHidden(true)
     }
 }
 
 private struct SettingsSidebarSeparator: View {
+    @Environment(\.airLaneEffectsEnabled) private var effectsEnabled
+
     var body: some View {
         ZStack {
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.00),
-                            .init(color: .black.opacity(0.018), location: 0.18),
-                            .init(color: .clear, location: 0.46),
-                            .init(color: .white.opacity(0.012), location: 0.66),
-                            .init(color: .clear, location: 1.00),
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .blur(radius: 5)
-
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            .clear,
-                            .white.opacity(0.030),
-                            .white.opacity(0.014),
-                            .clear,
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .frame(width: 0.5)
-                .offset(x: -4)
-                .blur(radius: 1.0)
+            mainLayer
+            seamLayer
         }
         .padding(.vertical, 28)
         .compositingGroup()
     }
+
+    /// 装饰 blur 条件挂载（特效开关作用面）：关闭时整个 `.blur` 修饰符
+    /// 不上树（CAFilter 零挂载）；不采用 blur(radius: 0) 等效写法——
+    /// radius 0 是否仍挂 CAFilter 属运行时未确认项，条件分支不押注。
+    @ViewBuilder
+    private var mainLayer: some View {
+        if effectsEnabled {
+            mainGradient
+                .blur(radius: 5)
+        } else {
+            mainGradient
+        }
+    }
+
+    @ViewBuilder
+    private var seamLayer: some View {
+        if effectsEnabled {
+            seamGradient
+                .frame(width: 0.5)
+                .offset(x: -4)
+                .blur(radius: 1.0)
+        } else {
+            seamGradient
+                .frame(width: 0.5)
+                .offset(x: -4)
+        }
+    }
+
+    private var mainGradient: some View {
+        Rectangle()
+            .fill(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.00),
+                        .init(
+                            color: AirLaneSettingsInk.shade(light: 0.08, dark: 0.018),
+                            location: 0.18
+                        ),
+                        .init(color: .clear, location: 0.46),
+                        .init(
+                            color: AirLaneSettingsInk.shade(light: 0.04, dark: 0.012),
+                            location: 0.66
+                        ),
+                        .init(color: .clear, location: 1.00),
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+    }
+
+    private var seamGradient: some View {
+        Rectangle()
+            .fill(
+                LinearGradient(
+                    colors: [
+                        .clear,
+                        AirLaneSettingsInk.shade(light: 0.05, dark: 0.030),
+                        AirLaneSettingsInk.shade(light: 0.025, dark: 0.014),
+                        .clear,
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+    }
 }
 
+/// 1% 浓度装饰渐变：两模式下视觉贡献均趋近于零（白压浅底与白压深底
+/// 同为不可见档），不参与外观分支，保持单一渐变定义。
 private struct SettingsSidebarBackground: View {
     var body: some View {
         LinearGradient(
@@ -1277,6 +1793,7 @@ private struct SettingsSidebarBackground: View {
     }
 }
 
+/// 1% 浓度装饰渐变，视觉贡献趋近于零，不参与外观分支。
 private struct SettingsSidebarEdgeFade: View {
     var body: some View {
         LinearGradient(
@@ -1299,6 +1816,8 @@ private enum SettingsEdgeFadeDirection {
 private struct SettingsEdgeFade: View {
     let direction: SettingsEdgeFadeDirection
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         LinearGradient(
             stops: gradientStops,
@@ -1311,19 +1830,33 @@ private struct SettingsEdgeFade: View {
     private var gradientStops: [Gradient.Stop] {
         switch direction {
         case .top:
-            return [
-                .init(color: .black.opacity(0.18), location: 0.00),
-                .init(color: .black.opacity(0.08), location: 0.36),
-                .init(color: .black.opacity(0.025), location: 0.68),
-                .init(color: .clear, location: 1.00),
-            ]
+            return colorScheme == .dark
+                ? [
+                    .init(color: .black.opacity(0.18), location: 0.00),
+                    .init(color: .black.opacity(0.08), location: 0.36),
+                    .init(color: .black.opacity(0.025), location: 0.68),
+                    .init(color: .clear, location: 1.00),
+                ]
+                : [
+                    .init(color: .white.opacity(0.42), location: 0.00),
+                    .init(color: .white.opacity(0.19), location: 0.36),
+                    .init(color: .white.opacity(0.06), location: 0.68),
+                    .init(color: .clear, location: 1.00),
+                ]
         case .bottom:
-            return [
-                .init(color: .clear, location: 0.00),
-                .init(color: .black.opacity(0.02), location: 0.30),
-                .init(color: .black.opacity(0.07), location: 0.66),
-                .init(color: .black.opacity(0.16), location: 1.00),
-            ]
+            return colorScheme == .dark
+                ? [
+                    .init(color: .clear, location: 0.00),
+                    .init(color: .black.opacity(0.02), location: 0.30),
+                    .init(color: .black.opacity(0.07), location: 0.66),
+                    .init(color: .black.opacity(0.16), location: 1.00),
+                ]
+                : [
+                    .init(color: .clear, location: 0.00),
+                    .init(color: .white.opacity(0.05), location: 0.30),
+                    .init(color: .white.opacity(0.16), location: 0.66),
+                    .init(color: .white.opacity(0.38), location: 1.00),
+                ]
         }
     }
 }
@@ -1349,6 +1882,81 @@ private extension View {
     }
 }
 
+// MARK: - macOS 13 部署目标兼容封装
+// 以下封装统一处理 macOS 14/15+ SwiftUI API 的版本分叉：高版本分支与既有实现
+// 完全一致；macOS 13 分支为降级形态，差异与行为等价性见各封装注释。
+
+private extension View {
+    /// `onChange(of:_:)` 双参形态（macOS 14+）的 13 兼容封装。
+    /// 本文件 6 处调用均未使用 `initial:` 参数（无首帧触发语义），13 单参分支
+    /// 同样只在值变化时触发，行为等价；调用点均不读取旧值，13 分支旧值传 nil
+    /// （调用点保持 `_,` 占位形态，闭包体原样不动）。
+    @ViewBuilder
+    func settingsOnChange<Value: Equatable>(
+        of value: Value,
+        _ action: @escaping (_ oldValue: Value?, _ newValue: Value) -> Void
+    ) -> some View {
+        if #available(macOS 14, *) {
+            onChange(of: value) { oldValue, newValue in
+                action(oldValue, newValue)
+            }
+        } else {
+            // macOS 13：单参形态无旧值可用，传 nil（调用点均不读旧值，行为等价）。
+            onChange(of: value) { newValue in
+                action(nil, newValue)
+            }
+        }
+    }
+
+    /// `focusEffectDisabled()`（macOS 14+）的 13 兼容封装：13 上无此 API，
+    /// 退化为系统默认焦点环（传输行预览按钮聚焦时显示默认焦点装饰，
+    /// 可用性优先于视觉形态）。
+    @ViewBuilder
+    func settingsFocusEffectDisabledCompat() -> some View {
+        if #available(macOS 14, *) {
+            self.focusEffectDisabled()
+        } else {
+            // macOS 13：无 focusEffectDisabled，焦点环按系统默认形态显示。
+            self
+        }
+    }
+
+    /// `onKeyPress(.space)`（macOS 14+）的 13 兼容封装：13 上无此 API，
+    /// 传输行空格预览快捷键降级不可用（点击预览按钮/悬浮等其他入口保留）。
+    @ViewBuilder
+    func settingsSpacePreviewKeyCompat(_ action: @escaping () -> Void) -> some View {
+        if #available(macOS 14, *) {
+            self.onKeyPress(.space) {
+                action()
+                return .handled
+            }
+        } else {
+            // macOS 13：无 onKeyPress，空格预览快捷键不可用（降级预期）。
+            self
+        }
+    }
+
+    /// `onScrollVisibilityChange(threshold:)`（macOS 15+）的 13/14 兼容封装：
+    /// 15+ 保持「滚入视口 6% 可见」触发入场动画；13/14 无此 API，退化为
+    /// onAppear 即刻触发 true（传输行位于 LazyVStack 内，appear 时机与滚入
+    /// 视口接近，入场动画降级可用）。
+    @ViewBuilder
+    func settingsViewportEntranceCompat(
+        _ onVisibilityChange: @escaping (_ isVisible: Bool) -> Void
+    ) -> some View {
+        if #available(macOS 15, *) {
+            self.onScrollVisibilityChange(threshold: 0.06) { isVisible in
+                onVisibilityChange(isVisible)
+            }
+        } else {
+            // macOS 13/14：无 onScrollVisibilityChange，onAppear 直接触发入场。
+            self.onAppear {
+                onVisibilityChange(true)
+            }
+        }
+    }
+}
+
 private enum SettingsTransferRowEntranceStyle: Equatable {
     case page
     case incremental
@@ -1356,6 +1964,7 @@ private enum SettingsTransferRowEntranceStyle: Equatable {
 
 private struct SettingsPageEntranceHost<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.airLaneEffectsEnabled) private var effectsEnabled
 
     let order: Int
     let content: Content
@@ -1374,8 +1983,12 @@ private struct SettingsPageEntranceHost<Content: View>: View {
     }
 
     var body: some View {
-        let focus = reduceMotion ? 1 : min(max(focusProgress, 0), 1)
-        let motion = reduceMotion ? 1 : motionProgress
+        // 静态直渲判式：系统减弱动态或特效关闭任一命中——blur 0、进度
+        // 直通终值，与原 reduceMotion 分支同构（reduceMotion 优先级高于
+        // 特效开关，系统层语义不受开关影响）。
+        let isStaticPresentation = reduceMotion || !effectsEnabled
+        let focus = isStaticPresentation ? 1 : min(max(focusProgress, 0), 1)
+        let motion = isStaticPresentation ? 1 : motionProgress
         let reveal = min(
             1,
             focus / AirLaneSettingsMetrics.pageEntranceRevealFraction
@@ -1383,17 +1996,23 @@ private struct SettingsPageEntranceHost<Content: View>: View {
 
         content
             .opacity(smoothStep(reveal))
-            .blur(
-                radius: reduceMotion
-                    ? 0
-                    : max(
-                        0.001,
-                        AirLaneSettingsMetrics.pageEntranceMaximumBlur * (1 - focus)
-                    )
+            .settingsEntranceBlur(
+                enabled: !isStaticPresentation,
+                radius: max(
+                    0.001,
+                    AirLaneSettingsMetrics.pageEntranceMaximumBlur * (1 - focus)
+                )
             )
             .offset(y: AirLaneSettingsMetrics.pageEntranceOffset * (1 - motion))
             .task {
-                guard !reduceMotion else { return }
+                // 入场动画调度判据（SettingsEntranceMotionGate 单源）：
+                // reduceMotion 开或特效关即早退——不启动入场动画任务、
+                // 不投递 settle 通知（特效关时仍发 settle 会触发无意义
+                // 的 settled 滤镜扫描，早退从源头避免）。
+                guard SettingsEntranceMotionGate.isEntranceAnimationEnabled(
+                    reduceMotion: reduceMotion,
+                    effectsEnabled: effectsEnabled
+                ) else { return }
 
                 try? await Task.sleep(for: .milliseconds(16))
                 guard !Task.isCancelled else { return }
@@ -1503,6 +2122,7 @@ private struct SettingsCardSurfaceEntranceHost<Content: View>: View {
 
 private struct SettingsTransferRowEntranceHost<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.airLaneEffectsEnabled) private var effectsEnabled
 
     let index: Int
     let style: SettingsTransferRowEntranceStyle
@@ -1528,8 +2148,11 @@ private struct SettingsTransferRowEntranceHost<Content: View>: View {
     }
 
     var body: some View {
-        let focus = reduceMotion ? 1 : min(max(focusProgress, 0), 1)
-        let motion = reduceMotion ? 1 : motionProgress
+        // 静态直渲判式：系统减弱动态或特效关闭任一命中——blur 0、进度
+        // 直通终值（与 SettingsPageEntranceHost 同构）。
+        let isStaticPresentation = reduceMotion || !effectsEnabled
+        let focus = isStaticPresentation ? 1 : min(max(focusProgress, 0), 1)
+        let motion = isStaticPresentation ? 1 : motionProgress
         let revealFraction = style == .page
             ? AirLaneSettingsMetrics.pageEntranceRevealFraction
             : 0.46
@@ -1555,16 +2178,15 @@ private struct SettingsTransferRowEntranceHost<Content: View>: View {
 
         content
             .opacity(opacity)
-            .blur(
-                radius: reduceMotion
-                    ? 0
-                    : max(
-                        0.001,
-                        maximumBlur * (1 - focus)
-                    )
+            .settingsEntranceBlur(
+                enabled: !isStaticPresentation,
+                radius: max(
+                    0.001,
+                    maximumBlur * (1 - focus)
+                )
             )
             .offset(y: entranceOffset * (1 - motion))
-            .onScrollVisibilityChange(threshold: 0.06) { isVisible in
+            .settingsViewportEntranceCompat { isVisible in
                 guard style == .incremental,
                       isVisible,
                       !hasEnteredViewport else { return }
@@ -1583,7 +2205,14 @@ private struct SettingsTransferRowEntranceHost<Content: View>: View {
                 }
             }
             .task(id: hasEnteredViewport) {
-                guard hasEnteredViewport, !reduceMotion else { return }
+                // 入场动画调度判据（SettingsEntranceMotionGate 单源，与
+                // 页入场宿主同构）：reduceMotion 开或特效关即早退，不投
+                // 递 settle 通知。
+                guard hasEnteredViewport,
+                      SettingsEntranceMotionGate.isEntranceAnimationEnabled(
+                          reduceMotion: reduceMotion,
+                          effectsEnabled: effectsEnabled
+                      ) else { return }
 
                 // Keep the initial state on screen for one frame before animating.
                 try? await Task.sleep(for: .milliseconds(style == .page ? 16 : 24))
@@ -1719,10 +2348,10 @@ private struct SettingsSidebarButtonStyle: ButtonStyle {
 
     private func background(for isPressed: Bool) -> some ShapeStyle {
         if isPressed {
-            return AnyShapeStyle(.white.opacity(0.055))
+            return AnyShapeStyle(AirLaneSettingsInk.shade(light: 0.055, dark: 0.055))
         }
         if isSelected {
-            return AnyShapeStyle(.white.opacity(0.065))
+            return AnyShapeStyle(AirLaneSettingsInk.shade(light: 0.065, dark: 0.065))
         }
         return AnyShapeStyle(.clear)
     }
@@ -1800,7 +2429,7 @@ private struct SettingsAnimatedCardSurface: View {
         .fill(
             LinearGradient(
                 colors: [
-                    .white.opacity(0.030),
+                    AirLaneSettingsInk.shade(light: 0.030, dark: 0.030),
                     .black.opacity(0.035),
                 ],
                 startPoint: .topLeading,
@@ -1812,7 +2441,10 @@ private struct SettingsAnimatedCardSurface: View {
                 cornerRadius: AirLaneSettingsMetrics.cardCornerRadius,
                 style: .continuous
             )
-            .strokeBorder(.white.opacity(0.09), lineWidth: 1)
+            .strokeBorder(
+                AirLaneSettingsInk.shade(light: 0.10, dark: 0.09),
+                lineWidth: 1
+            )
         }
     }
 }
@@ -1898,7 +2530,12 @@ private struct SettingsConnectionOverviewRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .layoutPriority(1)
 
-                Button(AirLaneLocalization.localized("Run Diagnostics"), action: action)
+                Button(
+                    AirLaneLocalization.localized(
+                        snapshot.isDiagnosticsRunning ? "Running diagnostics…" : "Run Diagnostics"
+                    ),
+                    action: action
+                )
                     .buttonStyle(.bordered)
                     .fixedSize()
             }
@@ -1975,6 +2612,8 @@ private struct SettingsConnectionOverviewRow: View {
 }
 
 private struct SettingsGlowIcon: View {
+    @Environment(\.airLaneEffectsEnabled) private var effectsEnabled
+
     let symbolName: String
     let tint: Color
     let size: CGFloat
@@ -1994,27 +2633,21 @@ private struct SettingsGlowIcon: View {
                     )
                 )
 
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            tint.opacity(0.20),
-                            tint.opacity(0.08),
-                            .clear,
-                        ],
-                        center: .center,
-                        startRadius: 1,
-                        endRadius: size * 0.38
-                    )
-                )
-                .frame(width: size * 0.78, height: size * 0.78)
-                .blur(radius: 2.5)
+            // 图标底光/光晕的装饰 blur 条件挂载（特效开关作用面）：关闭
+            // 时 `.blur` 修饰符整不上树，glow 视觉退化为清晰渐变底。
+            if effectsEnabled {
+                glowUnderlay
+                    .blur(radius: 2.5)
+            } else {
+                glowUnderlay
+            }
 
-            Image(systemName: symbolName)
-                .font(.system(size: size * 0.42, weight: .medium))
-                .foregroundStyle(tint.opacity(0.42))
-                .symbolRenderingMode(.monochrome)
-                .blur(radius: 1.2)
+            if effectsEnabled {
+                underlayIcon
+                    .blur(radius: 1.2)
+            } else {
+                underlayIcon
+            }
 
             Image(systemName: symbolName)
                 .font(.system(size: size * 0.42, weight: .medium))
@@ -2034,8 +2667,8 @@ private struct SettingsGlowIcon: View {
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            .white.opacity(0.035),
-                            .white.opacity(0.012),
+                            AirLaneSettingsInk.shade(light: 0.10, dark: 0.035),
+                            AirLaneSettingsInk.shade(light: 0.04, dark: 0.012),
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -2046,6 +2679,30 @@ private struct SettingsGlowIcon: View {
         .frame(width: size, height: size)
         .clipped()
         .drawingGroup(opaque: false, colorMode: .nonLinear)
+    }
+
+    private var glowUnderlay: some View {
+        Circle()
+            .fill(
+                RadialGradient(
+                    colors: [
+                        tint.opacity(0.20),
+                        tint.opacity(0.08),
+                        .clear,
+                    ],
+                    center: .center,
+                    startRadius: 1,
+                    endRadius: size * 0.38
+                )
+            )
+            .frame(width: size * 0.78, height: size * 0.78)
+    }
+
+    private var underlayIcon: some View {
+        Image(systemName: symbolName)
+            .font(.system(size: size * 0.42, weight: .medium))
+            .foregroundStyle(tint.opacity(0.42))
+            .symbolRenderingMode(.monochrome)
     }
 }
 
@@ -2186,13 +2843,13 @@ private struct SettingsDeviceRow: View {
             .buttonStyle(.plain)
 
             VStack(alignment: .trailing, spacing: 7) {
-                SettingsBadge(title: device.statusLabel, tone: .neutral)
+                SettingsBadge(title: device.isOnline ? "Live" : "Offline", tone: .neutral)
 
                 if device.isSelected {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(Color(nsColor: .systemBlue))
                         .frame(width: 18, height: 18)
-                        .accessibilityLabel("Selected target")
+                        .accessibilityLabel(AirLaneLocalization.localized("Selected target"))
                 }
 
                 AirLaneText("ID \(device.fingerprintSuffix)")
@@ -2206,7 +2863,11 @@ private struct SettingsDeviceRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(device.isSelected ? .white.opacity(0.06) : .clear)
+                .fill(
+                    device.isSelected
+                        ? AirLaneSettingsInk.shade(light: 0.05, dark: 0.06)
+                        : .clear
+                )
         }
         .overlay(alignment: .bottom) {
             Rectangle()
@@ -2216,10 +2877,10 @@ private struct SettingsDeviceRow: View {
     }
 
     private var iconName: String {
-        switch device.deviceType.lowercased() {
-        case "phone":
+        switch device.deviceTypeRaw {
+        case "mobile":
             return "iphone"
-        case "computer":
+        case "desktop":
             return "desktopcomputer"
         case "tablet":
             return "ipad.landscape"
@@ -2281,7 +2942,7 @@ private struct SettingsManualPeerRow: View {
                     .frame(width: 18, height: 18)
             }
             .buttonStyle(.plain)
-            .help("Remove manual device")
+            .help(AirLaneLocalization.localized("Remove manual device"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -2327,6 +2988,64 @@ private struct SettingsTrustedPeerRow: View {
     }
 }
 
+/// 分区小节标题行（列表分组的轻量标题）：常用于一页内的第二个数据分
+/// 区（如 Trusted Devices 页的 Remembered PINs）。
+private struct SettingsSectionTitleRow: View {
+    let title: String
+
+    var body: some View {
+        AirLaneText(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(AirLaneSettingsTextTone.secondary)
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+    }
+}
+
+/// 已记住 PIN 的对端设备行（Remembered PINs 分区）：PIN 值永不显示
+/// ——行内只呈现设备别名、指纹短缀与状态；孤儿条目（指纹不在当前
+/// peers）dim+offline peer 标注（不做自动清理，用户自行 Clear）。
+private struct SettingsRememberedPinRow: View {
+    let entry: AirLaneRememberedPinSummary
+    let clearAction: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsGlowIcon(
+                symbolName: "key.horizontal",
+                tint: Color(nsColor: .systemOrange),
+                size: 34,
+                cornerRadius: 11
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                AirLaneText(entry.title)
+                    .font(.system(size: 13, weight: .semibold))
+                AirLaneText("ID \(entry.fingerprintSuffix)")
+                    .font(.caption)
+                    .foregroundStyle(AirLaneSettingsTextTone.secondary)
+            }
+
+            Spacer(minLength: 8)
+
+            if entry.isOfflinePeer {
+                SettingsBadge(title: "offline peer", tone: .neutral)
+            }
+
+            Button(AirLaneLocalization.localized("Clear"), role: .destructive, action: clearAction)
+                .buttonStyle(.bordered)
+                .help(AirLaneLocalization.localized("Clear remembered PIN"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .opacity(entry.isOfflinePeer ? 0.55 : 1)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(.separator.opacity(0.24)).frame(height: 1)
+        }
+    }
+}
+
 private struct SettingsTransferModeBar: View {
     @Binding var filter: AirLaneTransferHistoryFilter
     let historyCount: Int
@@ -2345,7 +3064,7 @@ private struct SettingsTransferModeBar: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(historyCount == 0)
-                .help("Clear \(filter == .outgoing ? "sent" : "received") history")
+                .help(AirLaneLocalization.localized("Clear \(filter == .outgoing ? "sent" : "received") history"))
             }
         }
         .frame(maxWidth: .infinity)
@@ -2368,7 +3087,7 @@ private struct SettingsTransferTabs: View {
         }
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(.white.opacity(0.085))
+                .fill(AirLaneSettingsInk.shade(light: 0.12, dark: 0.085))
                 .frame(height: 1)
                 .allowsHitTesting(false)
         }
@@ -2423,7 +3142,7 @@ private struct SettingsTransferTabButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .accessibilityLabel(item.rawValue)
+        .accessibilityLabel(AirLaneLocalization.localized(item.rawValue))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -2576,24 +3295,27 @@ private struct SettingsTransferRow: View {
             }
             .buttonStyle(.plain)
             .focusable()
-            .focusEffectDisabled()
+            .settingsFocusEffectDisabledCompat()
             .focused($isPreviewFocused)
-            .onKeyPress(.space) {
+            .settingsSpacePreviewKeyCompat {
                 if isSelected {
                     previewAction()
                 } else {
                     selectAction()
                 }
-                return .handled
             }
             .onAppear {
                 if isSelected { isPreviewFocused = true }
             }
-            .onChange(of: isSelected) { _, selected in
+            .settingsOnChange(of: isSelected) { _, selected in
                 if selected { isPreviewFocused = true }
             }
             .onHover { isPreviewHovered = $0 }
-            .help(isSelected ? "Open with Quick Look" : "Select transfer")
+            .help(
+                AirLaneLocalization.localized(
+                    isSelected ? "Open with Quick Look" : "Select transfer"
+                )
+            )
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 4) {
@@ -2624,7 +3346,9 @@ private struct SettingsTransferRow: View {
             .fill(
                 isSelected
                     ? Color(nsColor: .controlAccentColor).opacity(0.09)
-                    : (isPreviewHovered ? .white.opacity(0.045) : .clear)
+                    : (isPreviewHovered
+                        ? AirLaneSettingsInk.shade(light: 0.04, dark: 0.045)
+                        : .clear)
             )
         }
         .overlay {
@@ -2656,7 +3380,15 @@ private struct SettingsTransferRow: View {
                 .foregroundStyle(AirLaneSettingsTextTone.secondary)
                 .lineLimit(1)
 
-            if transfer.canCancel {
+            if transfer.canCancel, transfer.status == "queued" {
+                // 排队项：无字节进度可显（出站队列席位
+                // 未启动），状态行显 `Queued` 文案；取消按钮对 queued 项透传
+                // cancelTransfer——分档为本地取消（不发远端）。
+                AirLaneText("Queued")
+                    .font(.caption2)
+                    .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                    .frame(height: 25, alignment: .top)
+            } else if transfer.canCancel {
                 VStack(alignment: .leading, spacing: 4) {
                     ProgressView(value: transfer.progress)
                         .progressViewStyle(.linear)
@@ -2717,7 +3449,7 @@ private struct SettingsTransferPreview: View {
             cornerRadius: 8
         )
         .frame(width: 38, height: 38)
-        .accessibilityLabel(fileKind.accessibilityLabel)
+        .accessibilityLabel(AirLaneLocalization.localized(fileKind.accessibilityLabel))
     }
 }
 
@@ -2781,6 +3513,7 @@ private struct SettingsTransferStatusChip: View {
 
     private var label: String {
         switch status {
+        case "queued": return "Queued"
         case "awaitingAcceptance": return "Waiting"
         case "preparing": return "Preparing"
         case "transferring": return "Transferring"
@@ -2835,18 +3568,19 @@ private struct SettingsIconCommand: View {
                 isHovered
                     ? (role == .destructive
                         ? Color(nsColor: .systemRed).opacity(0.12)
-                        : .white.opacity(0.07))
+                        : AirLaneSettingsInk.shade(light: 0.06, dark: 0.07))
                     : .clear
             )
         }
         .onHover { isHovered = $0 }
-        .help(help)
-        .accessibilityLabel(help)
+        .help(AirLaneLocalization.localized(help))
+        .accessibilityLabel(AirLaneLocalization.localized(help))
     }
 }
 
 private struct SettingsDiagnosticRow: View {
     let diagnostic: AirLaneDiagnosticSummary
+    var action: (title: String, run: () -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 12) {
@@ -2866,11 +3600,16 @@ private struct SettingsDiagnosticRow: View {
                         .lineLimit(2)
                 }
             }
+            .layoutPriority(1)
             Spacer(minLength: 10)
             AirLaneText(diagnostic.value)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(diagnostic.tone.tintColor)
                 .multilineTextAlignment(.trailing)
+            if let action {
+                Button(action.title, action: action.run)
+                    .buttonStyle(.bordered)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -2882,6 +3621,8 @@ private struct SettingsDiagnosticRow: View {
 
 private struct SettingsLogTailView: View {
     let lines: [String]
+
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if lines.isEmpty {
@@ -2896,7 +3637,10 @@ private struct SettingsLogTailView: View {
                     .padding(12)
             }
             .frame(minHeight: 150, maxHeight: 230)
-            .background(.black.opacity(0.12))
+            .background(
+                // 内嵌凹槽底：浅色淡灰槽、深色深槽，同色相按模式定档。
+                .black.opacity(colorScheme == .dark ? 0.12 : 0.05)
+            )
         }
     }
 }
@@ -2923,6 +3667,40 @@ private struct SettingsLanguageRow: View {
                 ForEach(AirLaneLanguage.allCases) { language in
                     Text(verbatim: language.displayName)
                         .tag(language.rawValue)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 132)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+}
+
+/// 外观行（与 SettingsLanguageRow 同构）：三档选择即时写入偏好并经
+/// store.actions.setAppearance 生效——语言自选与外观自选在同一区同形。
+private struct SettingsAppearanceRow: View {
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                AirLaneText("Appearance")
+                    .font(.system(size: 13, weight: .medium))
+                AirLaneText("Choose light or dark for the whole app, or follow the system.")
+                    .font(.caption)
+                    .foregroundStyle(AirLaneSettingsTextTone.secondary)
+            }
+
+            Spacer(minLength: 16)
+
+            Picker(
+                AirLaneLocalization.localized("Appearance"),
+                selection: $selection
+            ) {
+                ForEach(AirLaneAppearanceMode.allCases) { mode in
+                    AirLaneText(mode.displayName)
+                        .tag(mode.rawValue)
                 }
             }
             .labelsHidden()
@@ -2981,8 +3759,11 @@ private struct SettingsReceivePolicyControl: View {
                         .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(
                             isSelected
-                                ? Color.white.opacity(0.88)
-                                : Color.white.opacity(isHovered ? 0.72 : 0.62)
+                                ? AirLaneSettingsInk.shade(light: 0.85, dark: 0.88)
+                                : AirLaneSettingsInk.shade(
+                                    light: isHovered ? 0.62 : 0.52,
+                                    dark: isHovered ? 0.72 : 0.62
+                                )
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
@@ -3005,7 +3786,7 @@ private struct SettingsReceivePolicyControl: View {
                 .onHover { isInside in
                     hoveredIndex = isInside ? index : (hoveredIndex == index ? nil : hoveredIndex)
                 }
-                .accessibilityLabel(labels[index])
+                .accessibilityLabel(AirLaneLocalization.localized(labels[index]))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -3017,7 +3798,7 @@ private struct SettingsReceivePolicyControl: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            .white.opacity(0.024),
+                            AirLaneSettingsInk.shade(light: 0.055, dark: 0.024),
                             .black.opacity(0.020),
                         ],
                         startPoint: .topLeading,
@@ -3027,7 +3808,10 @@ private struct SettingsReceivePolicyControl: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(.white.opacity(0.085), lineWidth: 0.6)
+                .strokeBorder(
+                    AirLaneSettingsInk.shade(light: 0.12, dark: 0.085),
+                    lineWidth: 0.6
+                )
         }
         .animation(.easeOut(duration: 0.16), value: selectedIndex)
         .animation(.easeOut(duration: 0.10), value: hoveredIndex)
@@ -3047,7 +3831,360 @@ private struct SettingsReceivePolicyControl: View {
             )
         }
 
-        return AnyShapeStyle(isHovered ? Color.white.opacity(0.045) : Color.clear)
+        return AnyShapeStyle(
+            isHovered ? AirLaneSettingsInk.shade(light: 0.04, dark: 0.045) : Color.clear
+        )
+    }
+}
+
+// MARK: - Web Share rows
+
+/// Web share link mode row: one segment control over off / share / receive.
+/// Choosing a share mode launches the file picker or the receive page;
+/// choosing off stops the link.
+private struct SettingsWebShareModeRow: View {
+    let summary: AirLaneWebShareSummary
+    let startShareAction: () -> Void
+    let startReceiveAction: () -> Void
+    let stopAction: () -> Void
+
+    private var modeOptions: [String] { ["off", "send", "receive"] }
+    private var modeLabels: [String] { ["Off", "Share Files", "Receive"] }
+
+    private var currentIndex: Int {
+        summary.active ? (modeOptions.firstIndex(of: summary.mode) ?? 0) : 0
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AirLaneText("Web share")
+            Spacer(minLength: 12)
+            SettingsReceivePolicyControl(
+                labels: modeLabels,
+                selectedIndex: Binding(
+                    get: { currentIndex },
+                    set: { index in select(modeOptions.indices.contains(index) ? modeOptions[index] : "off") }
+                )
+            )
+            .frame(width: 312)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(.separator.opacity(0.28)).frame(height: 1)
+        }
+    }
+
+    private func select(_ mode: String) {
+        guard mode != (summary.active ? summary.mode : "off") else { return }
+        switch mode {
+        case "send": startShareAction()
+        case "receive": startReceiveAction()
+        default: stopAction()
+        }
+    }
+}
+
+/// Inline warning row for a web share startup failure (for example a port
+/// already in use).
+private struct SettingsWebShareNoticeRow: View {
+    let message: String
+    let symbolName: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbolName)
+                .foregroundStyle(Color(nsColor: .systemOrange))
+                .frame(width: 18, height: 18)
+            AirLaneText(message)
+                .font(.caption)
+                .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                .lineLimit(2)
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+}
+
+/// One share link row with a copy button, copied feedback, and a QR panel
+/// trigger.
+private struct SettingsWebShareLinkRow: View {
+    let url: String
+    let copyAction: () -> Void
+    let showQrAction: () -> Void
+
+    @AirLaneState private var copied = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "link")
+                .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                .frame(width: 18, height: 18)
+
+            AirLaneText(url)
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(url)
+
+            Spacer(minLength: 8)
+
+            Button {
+                showQrAction()
+            } label: {
+                Image(systemName: "qrcode")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 26, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color(nsColor: .controlAccentColor))
+            .accessibilityLabel(AirLaneLocalization.localized("Show QR code"))
+
+            Button {
+                copyAction()
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                    copied = false
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 10, weight: .semibold))
+                    AirLaneText(copied ? "Copied" : "Copy")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .frame(minWidth: 52)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(
+                copied ? Color(nsColor: .systemGreen) : Color(nsColor: .controlAccentColor)
+            )
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(AirLaneSettingsInk.shade(light: 0.045, dark: 0.05))
+            }
+            .accessibilityLabel(AirLaneLocalization.localized(copied ? "Copied" : "Copy link"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(.separator.opacity(0.24)).frame(height: 1)
+        }
+    }
+}
+
+/// QR panel for one share link: the scannable code plus the URL text.
+/// Rendering happens once on appearance at the fixed square size; there is
+/// no zoom control because the code is already rendered at camera-friendly
+/// module scale.
+private struct SettingsWebShareQrPanel: View {
+    let url: String
+
+    @Environment(\.dismiss) private var dismiss
+    @AirLaneState private var qrImage: NSImage?
+
+    private let qrSide: CGFloat = CGFloat(WebShareQrCodeRenderer.defaultSideLength)
+
+    var body: some View {
+        VStack(spacing: 16) {
+            AirLaneText("Scan to open")
+                .font(.system(size: 13, weight: .semibold))
+
+            Group {
+                if let qrImage {
+                    Image(nsImage: qrImage)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: qrSide, height: qrSide)
+                } else {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                        .frame(width: qrSide, height: qrSide)
+                }
+            }
+            // QR 码承载区固定纯白底：扫码对比度要求，两外观模式一致，
+            // 不随 colorScheme 分支。
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(.white.opacity(0.12), lineWidth: 0.6)
+            }
+
+            AirLaneText(url)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 300)
+
+            Button {
+                dismiss()
+            } label: {
+                AirLaneText("Close")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(minWidth: 88)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color(nsColor: .controlAccentColor))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(AirLaneSettingsInk.shade(light: 0.05, dark: 0.06))
+            }
+            .accessibilityLabel(AirLaneLocalization.localized("Close"))
+        }
+        .padding(24)
+        .frame(width: 360)
+        .onAppear {
+            if qrImage == nil {
+                qrImage = WebShareQrCodeRenderer.render(text: url)
+            }
+        }
+    }
+}
+
+/// 诊断结果 sheet 面板：七项健康检查深色卡片逐行（复用 SettingsDiagnosticRow，
+/// 只读——行动作不接入，系统设置跳转留在设置页诊断行）+「上次诊断」时
+/// 间行 + 关闭按钮；运行中态行保留（面板呈现期间另一路诊断在跑时的可
+/// 见反馈）。呈现/关闭状态经快照与 dismissDiagnosticsResult action 透传，
+/// 双入口（状态页总览胶囊+设置诊断工具区行）共用同一呈现链。
+private struct SettingsDiagnosticsResultPanel: View {
+    let diagnostics: [AirLaneDiagnosticSummary]
+    let diagnosticsUpdatedAt: Date?
+    let isDiagnosticsRunning: Bool
+    let dismissAction: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                AirLaneText("Diagnostics")
+                    .font(.system(size: 14, weight: .semibold))
+                Spacer(minLength: 12)
+                AirLaneText("Last diagnostics")
+                    .font(.caption)
+                    .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                AirLaneText(
+                    diagnosticsUpdatedAt.map { AirLaneRelativeTimeFormatter.label(since: $0) }
+                        ?? "Not yet run"
+                )
+                .font(.caption)
+                .foregroundStyle(AirLaneSettingsTextTone.secondary)
+            }
+
+            if isDiagnosticsRunning {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: .systemBlue))
+                    AirLaneText("Running diagnostics…")
+                        .font(.caption)
+                        .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                }
+            }
+
+            VStack(spacing: 0) {
+                ForEach(diagnostics) { diagnostic in
+                    SettingsDiagnosticRow(diagnostic: diagnostic)
+                }
+            }
+            .background(
+                // 内嵌凹槽底：浅色淡灰槽、深色深槽。
+                .black.opacity(colorScheme == .dark ? 0.16 : 0.06)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            HStack {
+                Spacer()
+                Button(action: dismissAction) {
+                    AirLaneText("Close")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(minWidth: 88)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .foregroundStyle(Color(nsColor: .controlAccentColor))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(AirLaneSettingsInk.shade(light: 0.05, dark: 0.06))
+                }
+                .accessibilityLabel(AirLaneLocalization.localized("Close"))
+            }
+        }
+        .padding(24)
+        .frame(width: 460)
+    }
+}
+
+/// A browser request card: device description and IP with accept/decline
+/// buttons while pending, an accepted note afterwards.
+private struct SettingsWebShareRequestRow: View {
+    let request: AirLaneWebShareRequestSummary
+    let acceptAction: () -> Void
+    let declineAction: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                AirLaneText(request.deviceInfo)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(
+                        request.pending
+                            ? Color(nsColor: .systemOrange)
+                            : Color.primary
+                    )
+                AirLaneText(request.ip)
+                    .font(.caption)
+                    .foregroundStyle(AirLaneSettingsTextTone.secondary)
+            }
+
+            Spacer(minLength: 8)
+
+            if request.pending {
+                HStack(spacing: 6) {
+                    Button(action: declineAction) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: 26, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color(nsColor: .systemRed))
+                    .accessibilityLabel(AirLaneLocalization.localized("Decline"))
+
+                    Button(action: acceptAction) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: 26, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color(nsColor: .systemGreen))
+                    .accessibilityLabel(AirLaneLocalization.localized("Accept"))
+                }
+            } else {
+                AirLaneText("Accepted")
+                    .font(.caption)
+                    .foregroundStyle(AirLaneSettingsTextTone.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(.separator.opacity(0.24)).frame(height: 1)
+        }
     }
 }
 
@@ -3072,7 +4209,7 @@ private struct SettingsDestinationRow: View {
                     .frame(width: 18, height: 18)
             }
             .buttonStyle(.bordered)
-            .help("Choose folder")
+            .help(AirLaneLocalization.localized("Choose folder"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -3103,6 +4240,33 @@ private struct SettingsHistoryLimitRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+}
+
+/// PIN 行内联状态行（不可点）：秘密在库的常态提示与存储不可读的警
+/// 示共用此形态——强制可见底线通道，不经通知门控；文字只描述状态，
+/// 永不携带秘密值。
+private struct SettingsPinStatusRow: View {
+    let text: String
+    let symbolName: String
+    let isWarning: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbolName)
+                .frame(width: 18, height: 18)
+            AirLaneText(text)
+                .font(.caption)
+                .lineLimit(2)
+            Spacer()
+        }
+        .foregroundStyle(
+            isWarning
+                ? Color(nsColor: .systemRed)
+                : AirLaneSettingsTextTone.secondary
+        )
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
     }
 }
 
@@ -3247,7 +4411,7 @@ private struct SettingsMetricChip: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.white.opacity(0.04))
+                .fill(AirLaneSettingsInk.shade(light: 0.035, dark: 0.04))
         )
     }
 }
@@ -3269,7 +4433,11 @@ private struct SettingsBadge: View {
             .padding(.vertical, 2)
             .background(
                 Capsule(style: .continuous)
-                    .fill(tone == .neutral ? .white.opacity(0.05) : Color(nsColor: .systemBlue).opacity(0.12))
+                    .fill(
+                        tone == .neutral
+                            ? AirLaneSettingsInk.shade(light: 0.04, dark: 0.05)
+                            : Color(nsColor: .systemBlue).opacity(0.12)
+                    )
             )
     }
 }
@@ -3285,7 +4453,7 @@ private struct SettingsMetaChip: View {
             .padding(.vertical, 3)
             .background(
                 Capsule(style: .continuous)
-                    .fill(.white.opacity(0.04))
+                    .fill(AirLaneSettingsInk.shade(light: 0.035, dark: 0.04))
             )
     }
 }
@@ -3338,6 +4506,44 @@ private struct SettingsToggleRow: View {
     }
 }
 
+/// 通知四分类子行：挂在母行下方的缩进开关行。母闸关闭时行置灰且开
+/// 关不可交互（取值保留——重新开启母闸即恢复各自生效），开启后按分
+/// 类独立切换。
+private struct SettingsNotificationCategoryRow: View {
+    let title: String
+    let detail: String
+    let isMasterEnabled: Bool
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                AirLaneText(title)
+                    .font(.system(size: 13, weight: .medium))
+                AirLaneText(detail)
+                    .font(.caption)
+                    .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 12)
+
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+        }
+        .padding(.horizontal, 14)
+        .padding(.leading, 18)
+        .padding(.vertical, 8)
+        .opacity(isMasterEnabled ? 1 : 0.55)
+        .disabled(!isMasterEnabled)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(.separator.opacity(0.28))
+                .frame(height: 1)
+        }
+    }
+}
+
 private struct SettingsValueRow: View {
     let title: String
     let value: String
@@ -3370,103 +4576,90 @@ private struct SettingsValueRow: View {
     }
 }
 
-private struct SettingsButtonRow: View {
-    let primaryTitle: String
-    let primaryAction: () -> Void
-    var primaryDisabled = false
-    var secondaryTitle: String? = nil
-    var secondaryAction: (() -> Void)? = nil
-    var tertiaryTitle: String? = nil
-    var tertiaryAction: (() -> Void)? = nil
+
+// MARK: - 特效开关环境注入
+
+/// effectsEnabled 注入设置树的自定义环境键（accessibilityReduceMotion
+/// 同构形态）：AirLaneSettingsView 根部单点注入门面 effectiveValue，根
+/// 注入点单一，environment 值变化驱动全树重估。默认 true（无注入语境
+/// 保持动效）。
+private struct AirLaneEffectsEnabledKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+private extension EnvironmentValues {
+    var airLaneEffectsEnabled: Bool {
+        get { self[AirLaneEffectsEnabledKey.self] }
+        set { self[AirLaneEffectsEnabledKey.self] = newValue }
+    }
+}
+
+/// 界面模糊特效开关行：SettingsToggleRow 同构承载开关本体，生效来源
+/// 与架构一并可见（detail 三形文案）；用户值存在时附「恢复智能默认」
+/// 次级入口——点击清值回落架构默认，行回到智能默认态文案。
+private struct SettingsVisualEffectsRow: View {
+    let snapshot: AirLaneSettingsSnapshot
+    let isOn: Binding<Bool>
+    let resetToSmartDefault: () -> Void
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            actionStack
-            VStack(alignment: .leading, spacing: 8) {
-                actionStack
+        VStack(spacing: 0) {
+            SettingsToggleRow(
+                title: "Interface Effects",
+                detail: effectiveStateDetail,
+                isOn: isOn
+            )
+
+            if snapshot.effectsSource == .userValue {
+                SettingsInlineCommandRow(
+                    title: "Reset to Smart Default",
+                    symbolName: "arrow.counterclockwise",
+                    action: resetToSmartDefault
+                )
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 
-    private var actionStack: some View {
-        HStack(spacing: 8) {
-            Button(AirLaneLocalization.localized(primaryTitle), action: primaryAction)
-                .buttonStyle(SettingsBlueActionButtonStyle(isProminent: true))
-                .disabled(primaryDisabled)
-
-            if let secondaryTitle, let secondaryAction {
-                Button(AirLaneLocalization.localized(secondaryTitle), action: secondaryAction)
-                    .buttonStyle(SettingsBlueActionButtonStyle())
-            }
-
-            if let tertiaryTitle, let tertiaryAction {
-                Button(AirLaneLocalization.localized(tertiaryTitle), action: tertiaryAction)
-                    .buttonStyle(SettingsBlueActionButtonStyle())
-            }
+    /// 生效态文案三形：生效值 + 生效来源（智能默认按架构定档 / 用户覆盖）。
+    private var effectiveStateDetail: String {
+        switch (snapshot.effectsEnabled, snapshot.effectsSource) {
+        case (true, .smartDefault):
+            return "On (smart default · Apple Silicon)"
+        case (false, .smartDefault):
+            return "Off (smart default · Intel)"
+        case (true, .userValue):
+            return "On (user setting)"
+        case (false, .userValue):
+            return "Off (user setting)"
         }
     }
 }
 
-private struct SettingsBlueActionButtonStyle: ButtonStyle {
-    var isProminent = false
+/// 静默启动开关行：SettingsToggleRow 同构承载开关本体（默认开＝启动
+/// 纯菜单栏形态；关＝启动序列尾部直显设置窗）。
+private struct SettingsSilentLaunchRow: View {
+    let isOn: Binding<Bool>
 
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-
-        configuration.label
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(
-                Color(nsColor: .systemBlue).opacity(isEnabled ? 0.92 : 0.45)
-            )
-            .padding(.horizontal, 9)
-            .frame(height: 20)
-            .background {
-                shape.fill(
-                    LinearGradient(
-                        colors: fillColors(isPressed: configuration.isPressed),
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-            }
-            .overlay {
-                shape.strokeBorder(
-                    Color(nsColor: .systemBlue).opacity(borderOpacity),
-                    lineWidth: 0.6
-                )
-            }
-            .contentShape(shape)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
+    var body: some View {
+        SettingsToggleRow(
+            title: "Silent Launch",
+            detail: "Start with the menu bar only; turn off to show the window on launch.",
+            isOn: isOn
+        )
     }
+}
 
-    private var borderOpacity: Double {
-        guard isEnabled else { return 0.08 }
-        return isProminent ? 0.30 : 0.22
-    }
-
-    private func fillColors(isPressed: Bool) -> [Color] {
-        guard isEnabled else {
-            return [
-                Color(nsColor: .systemBlue).opacity(0.08),
-                Color(nsColor: .systemBlue).opacity(0.04),
-            ]
+private extension View {
+    /// 入场 blur 条件挂载（D 案）：静态直通态（系统减弱动态或特效关）
+    /// 整个 `.blur` 修饰符不上树——零 CAFilter 挂树，特效关态全树零滤
+    /// 镜（深色单栅乘数大削）；动画态照常挂。radius 0 是否仍挂 CAFilter
+    /// 属运行时未确认项，条件分支不押注（装饰 blur 条件化先例同口径）。
+    @ViewBuilder
+    func settingsEntranceBlur(enabled: Bool, radius: CGFloat) -> some View {
+        if enabled {
+            self.blur(radius: radius)
+        } else {
+            self
         }
-
-        if isProminent {
-            return [
-                Color(nsColor: .controlAccentColor).opacity(isPressed ? 0.24 : 0.18),
-                Color(nsColor: .systemBlue).opacity(isPressed ? 0.17 : 0.11),
-            ]
-        }
-
-        return [
-            Color(nsColor: .controlAccentColor).opacity(isPressed ? 0.19 : 0.13),
-            Color(nsColor: .systemBlue).opacity(isPressed ? 0.13 : 0.08),
-        ]
     }
 }

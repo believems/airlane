@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "AirLane",
     platforms: [
-        .macOS(.v15)
+        .macOS(.v13)
     ],
     products: [
         .library(name: "AirLaneUpdater", targets: ["AirLaneUpdater"]),
@@ -22,7 +22,10 @@ let package = Package(
             name: "AirLaneAutomationSupport"
         ),
         .target(
-            name: "AirLaneConsoleSupport"
+            name: "AirLaneConsoleSupport",
+            dependencies: [
+                "AirLaneRuntimeCore",
+            ]
         ),
         .target(
             name: "AirLaneDiscoverySupport"
@@ -96,6 +99,37 @@ let package = Package(
                 "AirLaneRuntimeCore",
             ],
             path: "Tests/AirLaneRuntimeCoreSelfTests"
+        ),
+        .testTarget(
+            name: "AirLaneSingleInstanceTests",
+            dependencies: [
+                "AirLane",
+            ],
+            path: "Tests/AirLaneSingleInstanceTests"
+        ),
+        .testTarget(
+            name: "AirLaneMenuLocalizationTests",
+            dependencies: [
+                "AirLane",
+                "AirLaneConsoleSupport",
+                "AirLaneRuntimeCore",
+            ],
+            path: "Tests/AirLaneMenuLocalizationTests"
+        ),
+        .testTarget(
+            name: "AirLaneAppearanceMatrixTests",
+            dependencies: [
+                "AirLane",
+            ],
+            path: "Tests/AirLaneAppearanceMatrixTests"
+        ),
+        .testTarget(
+            name: "AirLaneNotificationSettingsTests",
+            dependencies: [
+                "AirLane",
+                "AirLaneRuntimeCore",
+            ],
+            path: "Tests/AirLaneNotificationSettingsTests"
         ),
     ]
 )

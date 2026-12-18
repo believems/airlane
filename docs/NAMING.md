@@ -21,6 +21,209 @@
 | 菜单栏常驻入口 | 塔台信标位 | `MenuBarExtra` |
 | 主窗口（历史/设置） | 航站楼大厅 | `MainWindow` |
 | 剪贴板/文本互传 | 空邮 | `clipboard` |
+| Web 分享菜单地址行（点击复制链接） | — | `WebShareAddressMenuItemView` |
+
+## macOS 状态栏菜单组件
+
+状态栏菜单视觉统一引入的命名，全部为技术标识（英文直白），无航空隐喻词；
+`WebShareAddressMenuItemView` 已在上表登记，不重复列出。
+
+- 菜单纯逻辑（库 target）：`MenuMetrics`、`ReceiveStatusTint`、`StatusMenuSnapshot`、`StatusMenuRow`、`StatusMenuRowPlan`、`StatusMenuDeviceGroup`、`StatusMenuDeviceCandidate`、`StatusMenuDeviceRowModel`、`StatusMenuDeviceRowState`、`StatusMenuCardLayout`、`StatusMenuAction`、`StatusMenuWebShareMode`、`StatusMenuTransferCard`
+- 菜单视图（app target `UI/`）：`BrandHeaderMenuItemView`、`ReceiveStatusCapsuleView`、`ActionMenuItemView`、`FooterMenuItemView`、`BroadcastMenuItemView`
+- 状态栏按钮域（app target `main.swift`）：`StatusItemBadge`（状态栏按钮角标：计数语义 + 圆点/胶囊位图合成，按钮零子视图）、`StatusItemIconRenderState`（状态栏图标渲染键：showDot/角标文本/带角标外观的变化检测早退）
+- 承载与扩展成员：`StatusMenuController.swift`（菜单构建模块文件）、`refreshOpenMenuRowStates()`（菜单打开期间的行状态原位刷新入口）、`ReceivePolicy.menuStatusTextKey` / `ReceivePolicy.menuStatusTint`（接收策略到菜单胶囊呈现的映射扩展成员）、`StatusMenuRowPlan.sendTargetSummary(...)` / `StatusMenuRowPlan.SendTargetSummary`（发送动作行目标摘要口径纯函数与承载枚举：空集合隐藏/单台设备名/N 台设备，M3-0.3a 任务 14）
+
+## M3-0.3a 功能补齐批命名
+
+M3-0.3a 三功能批（图片剪贴板同步 / 多选群发 / 传输队列）新增命名，合计
+21 名（macOS 15 + Windows 6），全部为技术标识（英文直白），无航空隐喻词
+（transfer/queue/cancel/retry/selection 均直白）。`isClipboardImagePayload`
+落点定案：判定核心入 `AirLaneRuntimeCore` 纯函数（SelfTest 可达），
+`HTTPTransferServer` 持会话级单文件检查并调用（行使设计稿「以实施时
+入宪为准」弹性条款）。
+
+### macOS 域（AirLaneRuntimeCore / app target）
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `isClipboardImagePayload` | RuntimeCore 纯函数 | 图片剪贴板负载判定（MIME/文件名形态/大小上限，大小写不敏感） | — |
+| `ClipboardPayloadRules` | RuntimeCore enum | 剪贴板负载判定规则与常量承载 | — |
+| `clipboardImageByteLimit` | RuntimeCore 常量 | 图片剪贴板 64MB 字节上限（接收判定与发送侧预检共用，双端同值 67108864） | — |
+| `setContent(pngData:)`（重载） | app · ClipboardService 方法 | 剪贴板图片写回（PNG 写入系统剪贴板，序列号抑制与文本共用） | — |
+| `selectedDeviceGroupKeys`（复数）/ 存储键 `selected_device_group_keys_v3` | app · 属性 + UserDefaults 键 | 菜单设备多选勾选集合（v3 键，迁移自单选 v2 键） | — |
+| `DeviceSelectionMigration` | RuntimeCore enum 纯函数 | 多选集合 v3 键迁移纯函数 | — |
+| `OutboundTransferQueue` | RuntimeCore actor | 出站会话队列调度器（并发上限 K=3、取消分档，fake 可注入，FileSender 薄壳化） | — |
+| `MultiTargetSendCoordinator` | RuntimeCore 编排器 | 多选群发多目标编排（并行派发/失败隔离/三态汇总，闭包注入传输执行器） | — |
+| `SendBatchSummary` | RuntimeCore struct | 批次三态汇总（全成/部分成功/全败，对齐 Windows `SendBroadcastSummary` 先例） | — |
+| `SendBatchOutcomeKind` | RuntimeCore enum | 批次结果三态枚举 | — |
+| `SendBatchResult` | RuntimeCore struct | 批次结果（三态汇总 + 已启动会话 ID 集合） | — |
+| `sendToSelectedGroups` | app · main.swift 函数 | 统一多目标发送入口薄壳（四处并行形态收敛点） | — |
+| `outboundSessionLimit` | 常量 | 出站会话并发上限（值为 3，不做配置面） | — |
+| `PinPromptPolicy` | app · FileSender 策略枚举 | 会话级 PIN 策略（prompt 弹窗重试一次 / failFast 直接失败不弹） | — |
+| `TransferBatchProgress` | RuntimeCore enum 纯函数 | 拖放批次聚合进度纯函数（字节求和/终态过滤/降级信号） | — |
+
+### Windows 域
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `ClipboardWatcher` | Windows · 监听器类 | 剪贴板监听器（`ClipboardTextWatcher` 扩图片后改名，文本+图片双探测） | — |
+| `TryGetImageAsync` | Windows · IClipboardProbe 方法 | 剪贴板图片读取（注册 PNG 格式优先，回退 CF_DIBV5 转码） | — |
+| `TrySetImageAsync` | Windows · IClipboardProbe 方法 | 剪贴板图片写入（CF_DIBV5 + 可选附注册 PNG 格式） | — |
+| `OutgoingTransferQueue` | Windows · 队列调度器 | 出站会话队列调度器（与 macOS `OutboundTransferQueue` 同语义，K=3） | — |
+| `SendTargetsSelection` | Windows · 发送页会话态 | 发送页设备多选勾选集合（会话内状态，不入设置持久化） | — |
+| `ClipboardImageSyncEnabled` | Windows · 设置存储键 | 图片剪贴板同步开关（与文本 `ClipboardSyncEnabled` 并列，目标沿用同一指纹列表） | — |
+
+## M3-0.3b 打磨批命名
+
+M3-0.3b macOS 域打磨批新增命名，合计 5 名（macOS 3 名 + Windows 伴生改名 2 名），全部为技术标识（英文直白），
+无航空隐喻词。本批为打磨批，其余各项零新命名（删码与复用既有）。
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `OutboundCancelOutcome.isQueuedCancellation` | RuntimeCore 扩展成员 | 排队取消判据（`removedFromQueue` 为 true，其余 false）——排队取消文案/通知的判据来源（项十） | — |
+| `ClipboardPayloadRules.isClipboardTextRequest` | RuntimeCore 纯函数 | 剪贴板文本请求形态判定（会话级单文件 + clipboard.txt/10–13 位数字名 .txt，与既有 `isClipboardImagePayload` 对称；项六固化） | — |
+| `DeviceRowSubmenuAction` | ConsoleSupport 枚举+纯函数 | 设备行子菜单动作语义（首项切换选择、收藏/取消收藏、忘记设备；输入 isFavorite/canForget 输出子菜单项序列的语义 kind；项五 BOSS 裁决①形态） | — |
+| `OnSegmentedLoaded` | Windows 伴生改名（原 `OnAutoSaveLoaded`） | ReceivePage Access Segment 加载回调（AutoSave 卡删除后仅剩 Access 引用，原名误导） | — |
+| `RestoreSegmentedLayout` | Windows 伴生改名（原 `RestoreAutoSaveLayout`） | ReceivePage Segment 布局恢复辅助（同上） | — |
+注记：协调席 2026-12-10 批准（0.3b Windows AutoSave 任务书 W2 伴生件），Windows 执行席按任务书批准口径直接改，合流时与本宪对账。
+
+## 菜单视觉修复批命名
+
+菜单视觉修复批（设备行名称宽度口径 + 状态栏底图剪影）新增命名，全
+部为技术标识（英文直白），无航空隐喻词。
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `DeviceRowTitleWidth` | ConsoleSupport enum 纯函数 | 设备行名称帧宽口径（显式字体度量宽 → ceil → 夹逼 [1, 118]：上限为对勾与副题保底、下限为零宽占位） | — |
+| `DeviceRowTitleDiagnostics` | app · UI 诊断 enum | 设备行名称宽度诊断日志（显式度量与 intrinsicContentSize 对账 + 度量超帧宽 + 非预期字符三条件，正常路径静默，读数走 FileLogger） | — |
+| `StatusItemSilhouette` | ConsoleSupport enum | 状态栏底图：定稿 app 图标两块三角机翼单色剪影模板图（SVG 1024 画布坐标等比换算 18pt、@2x 36px 烘焙、isTemplate 保系统着色与角标分治；尾迹弧在菜单栏尺度不可读不纳入） | — |
+
+## DropZone 收发分向批命名
+
+DropZone 收发分向批（收发并发方向语义混淆修复）新增命名 1 名，
+技术标识（英文直白），无航空隐喻词；状态前缀 ↓/↑ 与方向图标为语言
+无关符号，不走本地化键。
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `DropZoneTransferDirection` | app · UI 枚举 | DropZone 面板收发方向呈现态（idle/receiving/sending）：单槽状态标签的方向消歧口径——进行中与成功文案带 ↓/↑ 前缀、图标随方向切换 arrow.down/arrow.up.doc，进度与终态呈现按方向路由 | — |
+
+## DropZone 面板归属定案
+
+DropZone 面板为拖放批次专属呈现面：批次进行中单批独占（重入拖放拒
+绝），批内会话按 `dropBatchSessionIDs` 归属路由；非拖放出站会话（剪
+贴板/截图自动同步、菜单发送）的完成反馈归各自通知/控制台活动链路，
+不占用面板。面板被接收会话占用时，拖放批次的终态与降级进度同样不覆
+盖面板，改走通知/控制台活动链路（对齐接收侧终态兜底形态）。
+
+## DropZone 批代归属批命名
+
+DropZone 批代归属批（批次会话不变式收口）新增命名 4 名，全部为技术
+标识（英文直白），无航空隐喻词。
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `dropBatchScope` | app · main.swift 属性 | 当前拖放批次批代 token（didPerformDrop 生成、批次收尾清空，非 nil ⟺ 批次进行）：DropZone 面板挂点（接受/取消回调门、事件桥入批）以「source 为 dropZone 且 token 匹配当前批」判会话归属，批外 dropZone 会话（控制台重试）不误入当前批 | — |
+| `batchScope` | app · FileSender 会话字段 | 会话批代 token（SendContext/ActiveTransfer 构造透传）：发送入口携当前批 UUID，重试与批外路径为 nil——批外 dropZone 会话凭 nil 自然排除出批 | — |
+| `cancelBatchTransfers(scope:)` | app · FileSender 方法 | 批次取消（按 token 圈定批内全部活跃/排队会话逐笔取消，逐会话走 cancelTransfer 同一分档路径）：多目标批的取消语义是整批收束，非批路径维持 cancelCurrentTransfer 单会话取消 | — |
+| `sessionBatchScope(of:)` | app · FileSender 查询 | 会话批代 token 查询（事件桥消费）：transferChanged 事件不带 token，新出现 dropZone 出站会话是否入聚合集合由本查询判定 | — |
+
+## Web 接收通知批命名
+
+Web 接收通知批（web share auto-accept 短路完成发 Web 专属系统通知＋
+分歧③ ask 档统一 WebShare 分类）新增命名 3 名，技术标识（英文直
+白），无航空隐喻词。
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `TransferCompletionContext` | app · HTTPTransferServer 载荷 struct | 接收会话完成回调载荷（会话 ID/成败/消息/来源标记/文件摘要）：Web share auto-accept 短路准入的会话不驱动接收决策回调、无 TransferRequest 记录，其完成通知的文案与揭示路径由本载荷提供 | — |
+| `WebShareCompletionNotice` | app · Service/WebShare 纯函数 enum | Web 来源文件完成通知的来源分流与 count/size 模板正文单源（webShare/transferResult 按合成对端 alias 分流＋中英文模板插值；分歧③＝m3b 决策记录 #13，e112a49 落地） | — |
+| `WebShareServer.webPeerAlias` | app · Service/WebShare 常量 | Web 合成对端别名（Web share 注册与上传注入的固定 alias，完成通知来源分流的唯一可判信号——合成指纹与真 peer 同形态不可判） | — |
+
+## 发版前收口批命名（M3b）
+
+（落点分支 feature/m2b-macos）
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `UserActionLog` | ConsoleSupport enum | 用户动作日志门面（动作名+时间戳一行落盘走 FileLogStore 同仓同轮转；门控开关注入，store 注入供自测隔离） | — |
+| `logUserAction(_:)` | app · main.swift helper | 用户动作日志单一入口（菜单动作端点/入站裁决 settle/设置开关变更接入；发布最小字段口径，仅动作名） | — |
+| `airlane.ui.operation-log.v1` | UserDefaults 键 | 操作日志开关持久化键（循 airlane.ui.language.v1 先例，无值默认开，GUI 侧单一真相源；RuntimeConfiguration.operationLogEnabled 为配置镜像字段：变更点写 UserDefaults→镜像→persist，启动对齐读 UserDefaults→覆写镜像→persist） | — |
+| `activateAppBeforeModalPanel()` | app · UI/AppActivation.swift 全局函数 | 面板弹出前请求激活（原 AppDelegate 私有方法共享化收敛散落裸激活点，名称沿用） | — |
+| `launchAtLoginEnabledCache` / `refreshLaunchAtLoginStatusCache()` | app · main.swift | 开机启动态缓存与后台回填（SMAppService 同步 XPC 离开主线程；启动回填一次+变更点失效回填） | — |
+| `settingsWindowRefreshCoalesceWorkItem` / `settingsWindowRefreshCoalesceInterval` | app · main.swift | 设置窗快照刷新合并窗口（300ms trailing coalesce；forceRefresh 直刷 bypass） | — |
+| `transferByteFormatter` | app · main.swift | 传输记录字节串共享格式化器（ByteCountFormatter 主线程共享单一实例，快照构建逐记录复用，免逐条创建） | — |
+| `isDiagnosticsResultPresented` / `dismissDiagnosticsResult` | app · 快照字段 + store action | 诊断结果 sheet 呈现位与关闭动作（状态页总览胶囊与设置诊断工具区行双入口同链，经快照/actions 透传，设置窗内模态不锁全 app） | — |
+| `SettingsDiagnosticsResultPanel` | app · UI/AirLaneSettingsView sheet 面板 | 诊断结果面板（七项健康检查深色卡片复用 SettingsDiagnosticRow+「上次诊断」时间行+关闭按钮+运行中态行） | — |
+| `launchAtLoginStatusGeneration` | app · main.swift | 开机启动态回填代数序号（快切防乱序覆盖：后台 XPC 回填仅最新代数写缓存） | — |
+| `FileLogStore.persistSynchronously(_:)` / `UserActionLog.recordSynchronously(_:isEnabled:store:now:)` | ConsoleSupport | 退出路径同步落盘通道（POSIX O_APPEND 内核原子追加直写当前日志，quit 动作日志不随进程终止静默丢失；仅退出路径使用） | — |
+
+## 分歧②清零批命名（Mac 补通知·方向 B）
+
+（落点分支 feature/m2b-macos；m3b 决策记录 #14，BOSS 2026-12-13 拍板）
+新增命名 6 名，技术标识（英文直白），无航空隐喻词。
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `IncomingCompletionNoticeDecision` | app · Service 纯函数 struct | 接收会话完成通知的形态决策单源（剪贴板专用单发与通用完成面的并发关系；输入剪贴板文本/图片命中+落盘项数，输出 clipboardNotice 与 filesNoticeCount 两正交槽；协议 ask/Allow 两路与 Web auto 短路路同汇消费） | — |
+| `IncomingCompletionNoticeDecision.resolve(hasClipboardText:hasClipboardImage:savedFileCount:)` | app · 纯函数决策入口 | 混带/全判据命中即发剪贴板单发（与单文件形态同口径）；通用面计数取落盘项数；零落盘抑制通用面（剪贴板单发承载） | — |
+| `ConsoleActivityDetail` / `IncomingCompletionNoticeDecision.consoleActivityDetail` | app · 纯函数内嵌枚举+派生计算属性 | 控制台去向口径（与剪贴板单发同源判据：有写回记剪贴板去向、纯普通记落盘去向，通知面与控制台面同决策单源不漂移；计算属性形态消除镜像存储槽） | — |
+| `TransferCompletionContext.savedFileCount` | app · HTTPTransferServer 载荷字段 | 落盘项数（剪贴板短路写回项不计入，与 fileCount 差值即写回未落盘项数）：通用完成面计数口径，失败会话恒 0 | — |
+| `TransferCompletionContext.savedTotalBytes` | app · HTTPTransferServer 载荷字段 | 落盘字节和（与 savedFileCount 同源集合）：通用完成面 size 槽对称口径，失败会话恒 0 | — |
+| `postIncomingClipboardTextNotice` / `postIncomingClipboardImageNotice` | app · main.swift 通知 helper | 协议会话剪贴板专用单发（clipboardSync 分类门控：文本正文=末次命中文本预览、图片正文=字节数，均无 Finder 动作） | — |
+
+## Intel 可用性批命名
+
+（落点分支 feature/m2b-macos；Intel 可用性设计稿
+docs/superpowers/specs/2026-12-14-intel-usability-design.md 六表 +
+实施新增，按笔同步入宪）
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `airlane.ui.effects.v1` | UserDefaults 键 | 界面模糊特效开关用户值（airlane.ui.*.v1 族，appearance 先例同族；无值=编译期架构智能默认） | — |
+| `AirLaneVisualEffectsPreference` | app · UI 门面 enum | 界面模糊特效偏好门面（AirLaneAppearance 同构：smartDefaultEnabled 编译期常量 #if arch(arm64) 定档 / effectiveValue 用户值覆盖解析 / resetToSmartDefault 清值回落） | — |
+| `AirLaneVisualEffectsSource` | app · UI 枚举 | 特效生效来源（smartDefault / userValue）：设置行呈现三形文案与快照字段 | — |
+| `airLaneEffectsEnabled` | SwiftUI EnvironmentKey | effectsEnabled 注入设置树的自定义环境键（@Environment 取值，reduceMotion 同构形态，AirLaneSettingsView 根部单点注入） | — |
+| `SettingsVisualEffectsRow` | app · UI/AirLaneSettingsView 私有视图 | 特效开关设置行（SettingsToggleRow 同构族：生效态文案三形 + 恢复智能默认次级入口） | — |
+| `SettingsEntranceMotionGate` | ConsoleSupport 纯函数 enum | 设置窗入场动效调度判据单源（reduceMotion 或特效关任一命中即不调度入场动画、不投递 settle 通知） | — |
+| `AirLaneSettingsEntranceFilterSweep` | app · UI/AirLaneSettingsWindowController enum | settled 入场滤镜剔除纯函数面（gaussianBlur 描述 + inputRadius ∈ (0, 0.01] 判据、从 layer.filters 数组剔除，static 形态供 CALayer 构造回归） | — |
+| `airlane.ui.silent-launch.v1` | UserDefaults 键 | 静默启动用户值（airlane.ui.*.v1 族；无值默认开=纯菜单栏冷启动，显式关=启动尾部直显设置窗） | — |
+| `AirLaneSilentLaunchPreference` | app · UI 门面 enum | 静默启动偏好门面（特效门面同构：无值默认开 / object(forKey:) 存在性判别 / setUserValue / resetToSmartDefault） | — |
+| `SettingsSilentLaunchRow` | app · UI/AirLaneSettingsView 私有视图 | 静默启动开关设置行（SettingsToggleRow 同构族） | — |
+| `TransferListenPortFallback` | DiscoverySupport 纯函数 enum | 传输监听备选端口状态机（EADDRINUSE 判别/候选链推进 nextStep/重试冷却判定/announce port 回写值——终态 nil 停发失效宣告） | — |
+| `candidateListenPorts(randomHighPort:)` | app · HTTPTransferServer static 函数 | 传输监听备选候选序列（与子网探测 candidateProbePorts 对偶：53318→53319→53317+随机高位一次取值，随机位注入供回归断言） | — |
+| `TransferServerHealthSnapshot.effectivePort` | app · 健康快照字段 | 实际监听端口（备选生效后非首选值；终态 nil——诊断行展示与 main 侧宣告回写的消费源） | — |
+| `transferListenError` | app · main.swift 属性 | 传输监听终态失败可见化文案（webShareListenError 同范式三呈现位：菜单行/设置页警告行/控制台活动） | — |
+| `StatusMenuSnapshot.transferListenError` / `StatusMenuRow.transferListenFailure` | ConsoleSupport 快照字段+行 case | 菜单呈现位扩展（失败行点击 openSettingsWindow 为处置入口，走既有差分刷新管线） | — |
+| `UDPDiscoveryService.setAnnouncedPort` | app · Service 方法 | 实际监听端口回写入口（announce/register DTO 的 port 字段取值；nil=终态停发） | — |
+| `handleListenerFailure` / `startHTTPSListener` / `startPlainCompatListener` | app · HTTPTransferServer 私有方法 | 监听失败处置（备选链触发点）与监听构造/起动分层（HTTPS 构造与 plain 候选循环分流） | — |
+| `SettingsEntranceRasterizationPolicy` | ConsoleSupport 纯函数 enum | 设置窗栅格化生命周期决策单源（v3 时序：windowWillShow 首帧静态栅格 true / entranceAnimationLive 动画期 false / pageWillChange 换页 live 串 false / entranceDidSettle 与 entranceQuiesced 恢复 true——effectsEnabled 不差异化目标值，开关只影响控制器调度层事件可达性；供控制器与回归矩阵共用） | — |
+| `entranceAnimationLive` / `entranceQuiesced` | ConsoleSupport · Event 枚举成员 | v3 新事件：开窗首帧栅格后的 live 动画期转换（仅特效开态调度）与静态静默届满恢复（0.3 秒延迟定时，特效关态换页的唯一恢复路径） | — |
+| `transitionToLiveRasterization` / `restoreRasterizationAfterQuiescence` / `cancelRasterizationTimers` | app · 控制器私有方法 | v3 调度：live 期转换定时、静默恢复定时与竞争取消（settle 先到取消在途定时，cancelPreviousPerformRequests 惯例） | — |
+| `settingsEntranceBlur(enabled:radius:)` | app · UI 私有 View extension | 入场 blur 条件挂载（D 案）：静态直通态整个 .blur 修饰符不上树（零 CAFilter 挂树，深色单栅乘数大削），动画态照常挂 | — |
+| `NSAppearanceDarkMatchCache` | app · UI 私有缓存类 | matchesDarkAppearance 判别结果缓存（name rawValue 键+锁保护：bestMatch 跨 objc 桥探测高频，同名外观判别结果恒定进程周期缓存安全） | — |
+| `onWindowRebuildRequested` | app · 控制器回调 | F3 换页重建窗请求（selectCategory 页面变更通知到达发起，参数为旧窗 frame 记忆——main.swift 持窗生命周期经此请求关旧窗重建） | — |
+| `rebuildSettingsWindow(preservingFrame:)` | app · main.swift 方法 | F3 换页重建窗执行（摘旧控制器回调防中间态→close→新建路径→frame 记忆复位→makeKeyAndOrderFront；新窗直渲最终页无闪烁） | — |
+| `showSettingsWindow(preservingFrame:)` | app · 控制器方法 | 显示设置窗的 frame 保持参数形态（重建路径传旧窗 frame 不跳位；默认 nil 走居中——菜单/reopen/静默入口零语义变化） | — |
+| `cancelPendingCompositorRequests` | app · 控制器方法 | 窗重建前挂起合成请求清空（栅格化定时与 settle 剔除 perform 一并取消——防 NSObject perform 延长旧控制器生命周期） | — |
+| `prewarmOffscreen(preservingFrame:)` | app · 控制器方法 | F3.1 热切换预渲（新窗 offscreen：frame 复位+v3 首帧栅格置位+整窗强渲——预渲后上屏瞬时呈现已渲内容） | — |
+| `makeSettingsWindowController()` | app · main.swift 方法 | 设置窗控制器构造段（快照+Actions 装配+回调接线，不含挂主属性与上屏——ensure 复用路径与热切换预建路径共用） | — |
+| `fallbackCloseAndRebuild(preservingFrame:)` | app · main.swift 方法 | 关后建保底路径（热切换预建异常形态退回——不卡死） | — |
+| `airLaneSettingsPageWillChange` | Notification.Name | TAB 切页通知（AirLaneSettingsView.selectCategory 投递、AirLaneSettingsWindowController 消费复位栅格化——视图层到控制器层的切页复位通道，settle 通知的对偶事件） | — |
+| `TransferListenFailureKind` | app · main.swift enum | 传输监听终态失败分类（portsBusy/receiverFailed 二形判据）：菜单短文案与设置页处置指引按类派生键，banner 触发点按 listenerState 对全耗尽常量判定归类（实施批评审 P2-1） | — |
+| `HTTPTransferServer.allListenPortsUnavailableState` | app · 常量 | 全候选耗尽终态的 listenerState 单源值：main 侧终态失败二形分类的判定锚（与散串比对防漂移，实施批评审 P1 配套） | — |
+| `establishOutboundIdentity()` | app · main.swift 方法 | 出站身份支后台化收口（getP12Data 后 loadCredential 经 Task.detached 跑并发执行器、凭据/指纹回 MainActor 接线——主线程证书 XPC 零占用的单一入口，restartNetworkingStack 三调用点共用） | — |
+| `AirLaneSettingsFlatBackdropView` | app · UI 私有视图 | 特效关态纯色窗底层（draw 解析 windowBackgroundColor 动态色，非 26 分支与毛玻璃同位互斥显隐——跨窗采样零成本） | — |
+| `AirLaneSettingsGlassContainer.applyVisualEffectsMaterial(effectsEnabled:debugForceFlat:)` | app · UI 容器方法 | 窗底材质随特效开关重估（开态毛玻璃/关态纯色互斥显隐；控制器 configureWindowBackgroundBlurIfNeeded 收口，开窗与快照订阅两入口共用） | — |
+
+## Intel 可用性批 debug 判别键（非用户面）
+
+（二轮深查定案配套：默认 false 零行为差；Intel 复测仍卡时的三形态交叉定位——A 仅 forceRasterize 开＝卡顿消失则栅格化位图缓存关键（件 1 有效面）；B 仅 forceFlat 开＝卡顿消失则毛玻璃跨窗采样关键（件 2 有效面）；C 两键同开仍卡＝残留面另查。写法：`defaults write <bundle-id> <键> -bool true`）
+
+| 键 | 语义 |
+|---|---|
+| `airlane.debug.rasterize.forceEnabled` | 栅格化判别键：SettingsEntranceRasterizationPolicy.targetRasterization 注入位恒 true（无视事件与特效开关） |
+| `airlane.debug.windowMaterial.forceFlat` | 窗材质判别键：AirLaneSettingsGlassContainer 强制纯平窗底（跳过毛玻璃） |
 
 ## 使用规则
 

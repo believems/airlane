@@ -24,6 +24,15 @@ enum AirLaneLocalization {
         return rawValue.flatMap(AirLaneLanguage.init(rawValue:)) ?? defaultLanguage
     }
 
+    /// 语言代次：当前语言的稳定标识，语言切换即变、语言内恒定。菜单
+    /// 差分就地更新的等价短路键只覆盖行数据与文本键、不含语言——行数
+    /// 据未变而代次不匹配时，构造时固化的本地化文本须强制重刷（品牌头
+    /// 胶囊、设备行副题状态词与朗读描述、广播行标题、传输卡文案的
+    /// configure 按此判定）。
+    static var languageTag: String {
+        currentLanguage.rawValue
+    }
+
     static func setCurrentLanguage(_ rawValue: String) {
         let language = AirLaneLanguage(rawValue: rawValue) ?? defaultLanguage
         UserDefaults.standard.set(language.rawValue, forKey: preferenceKey)
@@ -71,9 +80,6 @@ enum AirLaneLocalization {
             let target = value.dropFirst("Sent to ".count)
             return "已发送至 \(target)"
         }
-        if value.hasPrefix("v"), value.hasSuffix(" downloaded") {
-            return value.dropLast(" downloaded".count) + " 已下载"
-        }
         if value == "just now" {
             return "刚刚"
         }
@@ -105,12 +111,16 @@ enum AirLaneLocalization {
                 .replacingOccurrences(of: "Screenshots unavailable", with: "截图不可用")
                 .replacingOccurrences(of: "Screenshots off", with: "截图已关闭")
         }
-        if value.hasSuffix(" available"), let count = Int(value.dropLast(" available".count)) {
-            return "\(count) 项可用"
+        if value.hasPrefix("Watching ") {
+            return "正在监视 " + value.dropFirst("Watching ".count)
         }
         if value.hasSuffix(" active transfer") || value.hasSuffix(" active transfers") {
             let count = value.split(separator: " ").first ?? "0"
             return "\(count) 个活动传输"
+        }
+        if value.hasSuffix(" more transfers...") {
+            let count = value.split(separator: " ").first ?? "0"
+            return "还有 \(count) 个传输…"
         }
         if value.hasSuffix(" device visible") || value.hasSuffix(" devices visible") {
             let count = value.split(separator: " ").first ?? "0"
@@ -121,6 +131,11 @@ enum AirLaneLocalization {
             let marker = " · checked "
             guard let range = value.range(of: marker) else { return nil }
             return "\(mode) · \(localized(String(value[range.upperBound...])))检查"
+        }
+        if value.hasPrefix("HTTPS · failed: ") || value.hasPrefix("HTTP · failed: ") {
+            let prefix = value.hasPrefix("HTTPS") ? "HTTPS" : "HTTP"
+            let reason = value.dropFirst("\(prefix) · failed: ".count)
+            return reason.isEmpty ? "\(prefix) · 失败" : "\(prefix) · 失败：\(reason)"
         }
         if value == "HTTPS · live state pending" || value == "HTTP compatibility · live state pending" {
             return value.hasPrefix("HTTPS") ? "HTTPS · 正在获取实时状态" : "HTTP 兼容模式 · 正在获取实时状态"
@@ -138,6 +153,9 @@ enum AirLaneLocalization {
         }
         if value.hasSuffix(" · ready") {
             return String(value.dropLast("ready".count)) + "就绪"
+        }
+        if value.hasSuffix(" · Offline") {
+            return String(value.dropLast("Offline".count)) + "离线"
         }
         if value.hasPrefix("ID ") {
             return value
@@ -157,6 +175,58 @@ enum AirLaneLocalization {
         if value == "Clear Received History?" {
             return "清除已接收历史记录？"
         }
+        if value == "Clear sent history" {
+            return "清除已发送历史记录"
+        }
+        if value == "Clear received history" {
+            return "清除已接收历史记录"
+        }
+        if value.hasSuffix("s ago"), let seconds = Int(value.dropLast("s ago".count)) {
+            return "\(seconds) 秒前"
+        }
+        if value.hasSuffix(" online"), let count = Int(value.dropLast(" online".count)) {
+            return "\(count) 台在线"
+        }
+        if value.hasSuffix(" active"), let count = Int(value.dropLast(" active".count)) {
+            return "\(count) 个活动"
+        }
+        if value.hasSuffix(" live"), let count = Int(value.dropLast(" live".count)) {
+            return "\(count) 台在线"
+        }
+        if value.hasPrefix("Found "), value.hasSuffix(" online device") || value.hasSuffix(" online devices") {
+            let count = value
+                .dropFirst("Found ".count)
+                .dropLast(value.hasSuffix(" online device") ? " online device".count : " online devices".count)
+            return "发现 \(count) 台在线设备"
+        }
+        if value.hasSuffix(" requires a PIN before receiving. Enter it to retry the transfer.") {
+            let peer = value.dropLast(" requires a PIN before receiving. Enter it to retry the transfer.".count)
+            return "\(peer) 接收前需要 PIN。输入 PIN 后重试传输。"
+        }
+        if value.hasSuffix(" requires a PIN. Send manually once to remember it.") {
+            let peer = value.dropLast(" requires a PIN. Send manually once to remember it.".count)
+            return "\(peer) 需要 PIN。手动发送一次即可记住。"
+        }
+        if let separator = value.range(of: " item(s) · "),
+           let count = Int(value[..<separator.lowerBound]) {
+            return "\(count) 项 · \(value[separator.upperBound...])"
+        }
+        if value.hasPrefix("Clipboard sent to ") {
+            return "已将剪贴板发送到 " + value.dropFirst("Clipboard sent to ".count)
+        }
+        if value.hasPrefix("Clipboard received from ") {
+            return "已收到来自 " + value.dropFirst("Clipboard received from ".count) + " 的剪贴板"
+        }
+        if value.hasPrefix("HTTPS · ") {
+            let state = String(value.dropFirst("HTTPS · ".count))
+            guard !state.isEmpty else { return nil }
+            return "HTTPS · \(localized(state.capitalized))"
+        }
+        if value.hasPrefix("HTTP · ") {
+            let state = String(value.dropFirst("HTTP · ".count))
+            guard !state.isEmpty else { return nil }
+            return "HTTP · \(localized(state.capitalized))"
+        }
         return nil
     }
 
@@ -166,15 +236,34 @@ enum AirLaneLocalization {
         "Transfers": "传输",
         "Settings": "设置",
         "Console": "控制台",
-        "Runtime health, automation, and quick actions.": "运行状态、自动化与快捷操作。",
+        "Runtime health, automation, and diagnostics.": "运行状态、自动化与诊断。",
         "Current target, nearby devices, and discovery.": "当前目标、附近设备与发现。",
         "Send and receive activity, progress, and history.": "发送与接收活动、进度和历史记录。",
         "Automation, receiving, network, diagnostics, and identity.": "语言、自动化、接收、网络、诊断与身份。",
         "General": "通用",
         "Language": "语言",
         "Choose the language used throughout AirLane.": "选择 AirLane 全局使用的语言。",
+        "Appearance": "外观",
+        "Choose light or dark for the whole app, or follow the system.": "选择 App 全局使用的浅色或深色外观，或跟随系统。",
+        "Follow System": "跟随系统",
+        "Light": "浅色",
+        "Dark": "深色",
+        "Interface Effects": "界面模糊特效",
+        "On (smart default · Apple Silicon)": "开（智能默认 · Apple Silicon）",
+        "Off (smart default · Intel)": "关（智能默认 · Intel）",
+        "On (user setting)": "开（用户设置）",
+        "Off (user setting)": "关（用户设置）",
+        "Reset to Smart Default": "恢复智能默认",
+        "Silent Launch": "静默启动",
+        "Start with the menu bar only; turn off to show the window on launch.": "启动后仅常驻菜单栏；关闭后启动时打开设置窗口。",
+        "Receiver Failed": "接收失败",
+        "Ports 53317-53319 are busy": "53317-53319 端口被占用",
+        "Ports 53317-53319 are busy. Close the app using those ports or restart AirLane. If the firewall asks to allow incoming connections, click Allow.": "53317-53319 端口被占用。请关闭占用端口的进程或重启 AirLane；若系统防火墙提示「允许传入连接」，请点「允许」。",
+        "Receiver could not start": "接收服务未能启动",
+        "The receiver could not start. Restart AirLane and check the network settings. If the firewall asks to allow incoming connections, click Allow.": "接收服务未能启动。请重启 AirLane 并检查网络设置；若系统防火墙提示「允许传入连接」，请点「允许」。",
+        "Receiver failed to start": "接收服务启动失败",
+        "Receiver port fallback": "接收端口备选",
         "Health": "运行状况",
-        "Quick Actions": "快捷操作",
         "Recent Activity": "最近活动",
         "Current Target": "当前目标",
         "LAN Devices": "局域网设备",
@@ -188,7 +277,7 @@ enum AirLaneLocalization {
         "Trusted Devices": "受信任设备",
         "Network": "网络",
         "History": "历史记录",
-        "Startup & Updates": "启动与更新",
+        "Startup": "启动",
         "Diagnostics": "诊断",
         "Diagnostic Tools": "诊断工具",
         "Logs": "日志",
@@ -198,20 +287,98 @@ enum AirLaneLocalization {
         "Receive": "接收",
         "Clipboard Sync": "剪贴板同步",
         "Notifications": "通知",
-        "Alert for incoming requests and transfer results.": "接收请求与传输结果的系统通知。",
+        "Master switch for the four notification categories below.": "统管下方四类通知的总开关。",
+        "Incoming Requests": "接收请求",
+        "System notifications for ask-first receive prompts.": "询问接收弹窗同时发出的系统通知。",
+        "Transfer Results": "传输结果",
+        "Completion and failure notices for file transfers.": "文件传输的完成与失败通知。",
+        "Clipboard text and image notices between devices.": "设备间剪贴板文本与图片的通知。",
+        "Web upload completions and web clipboard notices.": "网页上传完成与网页剪贴板形态通知。",
+        "Incoming requests, transfer results, clipboard sync, and web share": "接收请求、传输结果、剪贴板同步与 Web 分享",
+        "Allow AirLane in System Settings notifications": "请在系统设置中允许 AirLane 发送通知",
+        "System notification permission is off — open System Settings": "系统通知权限已关闭——点按打开系统设置",
+        "Denied by system": "被系统拒绝",
+        "Allowed": "已允许",
+        "Open System Settings": "打开系统设置",
+        "PIN Protection": "PIN 保护",
+        "Require a PIN before a sender can start an upload. Set a code to activate it.": "发送方开始上传前需提供 PIN，设置一个 PIN 码即可启用。",
+        "Set Receiver PIN": "设置接收 PIN",
+        "Senders must include this PIN when they start an upload. Leave it empty to keep the PIN gate off.": "发送方开始上传时需附带此 PIN。留空表示不启用 PIN 门槛。",
+        "PIN stored securely in the keychain.": "PIN 已安全存储于钥匙串。",
+        "PIN storage unavailable. Receiver protection is not active. Enter a PIN to restore it.": "PIN 存储不可用，接收保护未生效。重新输入 PIN 可恢复。",
         "Ask": "每次询问",
         "Show in Finder": "在 Finder 中显示",
+        "Open with Quick Look": "用快速预览打开",
+        "Select transfer": "选择传输",
+        "Cancel transfer": "取消传输",
+        "Retry transfer": "重试传输",
+        "Delete history item": "删除历史记录项",
         "Receive Failed": "接收失败",
         "Send Failed": "发送失败",
-        "Sync copied text and images to the current Android target.": "将复制的文本和图片同步到当前 Android 目标。",
+        "Declined by Peer": "对方已拒绝",
+        "Transfer received": "已接收传输",
+        "Transfer sent": "已发送传输",
+        "Transfer failed": "传输失败",
+        "Transfer Failed": "传输失败",
+        "Saved to Downloads": "已保存到下载文件夹",
+        "Written to clipboard": "已写入剪贴板",
+        "Files sent": "文件已发送",
+        "Files not sent": "文件未发送",
+        "File send failed": "文件发送失败",
+        "No candidates available": "没有可用设备",
+        "Clipboard text sent": "剪贴板文本已发送",
+        "Clipboard image sent": "剪贴板图片已发送",
+        "Clipboard send failed": "剪贴板发送失败",
+        "Image send failed": "图片发送失败",
+        "Drop files only": "仅支持拖放文件",
+        "Device Offline": "设备离线",
+        "Screenshot sent": "截图已发送",
+        "Screenshot not sent": "截图未发送",
+        "Screenshot send failed": "截图发送失败",
+        "Choose one trusted device for automatic screenshots": "请为自动截图选择一个受信任的设备",
+        "Device reachable": "设备可达",
+        "Device updated": "设备信息已更新",
+        "AirLane will recover when the LAN returns": "局域网恢复后 AirLane 会自动恢复",
+        "Configuration recovered": "配置已恢复",
+        "Configuration unavailable": "配置不可用",
+        "Settings not saved": "设置未保存",
+        "PIN storage unavailable": "PIN 存储不可用",
+        "PIN migration unavailable": "PIN 迁移不可用",
+        "Configuration cleanup unavailable": "配置清理不可用",
+        "Retry failed": "重试失败",
+        "Retry unavailable": "无法重试",
+        "The original target is offline": "原来的目标设备已离线",
+        "Trust unavailable": "无法设置信任",
+        "Add the device fingerprint to this manual peer first": "请先将设备指纹补充到此手动设备",
+        "Device trusted": "设备已信任",
+        "Device trust revoked": "已撤销设备信任",
+        "Manual device added": "手动设备已添加",
+        "Manual device not added": "手动设备未添加",
+        "Connecting to manual device": "正在连接手动设备",
+        "Enter a valid address and port": "请输入有效的地址和端口",
+        "Sync copied text and images to the current target device.": "将复制的文本和图片同步到当前选中的目标设备。",
+        "New text and images copied on your Mac will be pushed to the selected mobile client.": "在本 Mac 上新复制的文本和图片将推送到选中的移动客户端。",
         "Screenshot Sync": "截图同步",
         "Send new macOS screenshots to one trusted target.": "将新的 macOS 截图发送到一个受信任目标。",
         "Watch new screenshots and send them to one trusted target.": "监视新截图并发送到一个受信任目标。",
         "Screenshot watcher": "截图监视器",
         "Run Diagnostics": "运行诊断",
+        "Running diagnostics…": "正在诊断…",
+        "Last diagnostics": "上次诊断",
+        "Not yet run": "尚未运行",
         "Refresh Devices": "刷新设备",
         "Refreshing…": "正在刷新…",
         "Restart Runtime": "重启运行服务",
+        "Refreshing devices": "正在刷新设备",
+        "Refreshing devices on the current LAN": "正在刷新当前局域网的设备",
+        "Rebinding discovery on the current network": "正在当前网络上重新绑定发现服务",
+        "Devices refreshed": "设备已刷新",
+        "Ready to refresh devices": "可以刷新设备",
+        "No online devices found": "未发现在线设备",
+        "Diagnostics started": "诊断已开始",
+        "Reading live runtime state": "正在读取实时运行状态",
+        "Diagnostics complete": "诊断完成",
+        "Runtime state refreshed": "运行状态已刷新",
         "No recent activity": "暂无最近活动",
         "Discovery, transfers, and diagnostics will appear here.": "设备发现、传输和诊断记录将显示在这里。",
         "No devices found": "未发现设备",
@@ -236,9 +403,7 @@ enum AirLaneLocalization {
         "KNOWN DEVICES": "已知设备",
         "OTHER DEVICES": "其他设备",
         "FAVORITES": "收藏设备",
-        "  Searching nearby...": "  正在搜索附近设备…",
         "Waiting for phone...": "正在等待手机…",
-        "Update ready, restart now?": "更新已就绪，立即重启？",
         "Text or image from the clipboard": "剪贴板中的文本或图片",
         "Files": "文件",
         "Images & Video": "图片与视频",
@@ -250,9 +415,6 @@ enum AirLaneLocalization {
         "Current transport": "当前传输协议",
         "Launch at login": "登录时启动",
         "Start AirLane when you sign in.": "登录系统时启动 AirLane。",
-        "Auto-check for updates": "自动检查更新",
-        "Check in the background and download new builds automatically.": "在后台检查并自动下载新版本。",
-        "Check for Updates": "检查更新",
         "Export Logs": "导出日志",
         "Clear Logs": "清除日志",
         "Fingerprint": "指纹",
@@ -269,6 +431,17 @@ enum AirLaneLocalization {
         "Manual": "手动",
         "Online": "在线",
         "Offline": "离线",
+        "Live": "在线",
+        "Selected target": "已选目标",
+        "Waiting for other AirLane devices on this LAN.": "正在等待同一局域网内的其他 AirLane 设备。",
+        "Phone": "手机",
+        "Computer": "电脑",
+        "Tablet": "平板电脑",
+        "Server": "服务器",
+        "Web": "网页端",
+        "Headless": "无界面设备",
+        "Device": "设备",
+        "companion module": "伴生模块",
         "Revoke": "撤销信任",
         "No sent files yet": "暂无已发送文件",
         "No received files yet": "暂无已接收文件",
@@ -295,6 +468,7 @@ enum AirLaneLocalization {
         "File": "文件",
         "Waiting": "等待中",
         "Preparing": "准备中",
+        "Preparing...": "准备中…",
         "Transferring": "传输中",
         "Completed": "已完成",
         "Failed": "失败",
@@ -318,7 +492,9 @@ enum AirLaneLocalization {
         "Broadcast to every online device": "广播到所有在线设备",
         "HTTP Compatibility": "HTTP 兼容模式",
         "HTTPS Default": "HTTPS 默认模式",
+        "HTTPS Mode": "HTTPS 模式",
         "Watching": "监视中",
+        "Starting": "正在启动",
         "Active": "活动",
         "Idle": "空闲",
         "Available": "可用",
@@ -333,17 +509,44 @@ enum AirLaneLocalization {
         "Storage": "存储",
         "Downloads and media destinations": "下载与媒体保存位置",
         "Runtime": "运行时",
-        "Capabilities": "功能能力",
         "Compatibility mode": "兼容模式",
         "Open AirLane…": "打开 AirLane…",
         "All Devices (Broadcast)": "所有设备（广播）",
+        "Searching nearby devices…": "正在搜索附近的设备…",
         "Quit AirLane": "退出 AirLane",
+        "Auto accept": "自动接收",
+        "Ask first": "询问后接收",
+        "Trusted only": "仅信任设备",
+        "Receiving off": "接收已关闭",
+        "Favorite": "收藏",
+        "Unfavorite": "取消收藏",
+        "Forget device": "忘记设备",
+        "Receive status": "接收状态",
         "Clear History": "清除历史记录",
         "Cancel": "取消",
         "Accept": "接受",
         "Decline": "拒绝",
         "OK": "好",
         "No Devices Available to Trust": "没有可供信任的设备",
+        "PIN Required": "需要 PIN",
+        "Retry": "重试",
+        "Save": "保存",
+        "Remember this device": "记住此设备",
+        "The entered PIN will replace the PIN remembered for this device.": "输入的 PIN 将替换此设备已记住的 PIN。",
+        "Remembered PINs": "已记住的 PIN",
+        "No remembered PINs yet. Sending to a PIN-protected peer will offer to remember it.": "暂无已记住的 PIN。向开启 PIN 的对端发送时可勾选记住。",
+        "offline peer": "离线设备",
+        "Clear": "清除",
+        "Clear remembered PIN": "清除已记住的 PIN",
+        "Remembered PIN storage is unavailable. Peers asking for a PIN will prompt again.": "已记住 PIN 的存储不可用。对端要求 PIN 时会重新弹出输入。",
+        "Remembered PIN cleared": "已记住的 PIN 已清除",
+        "The peer could not verify this Mac's identity": "对方无法验证本 Mac 的身份",
+        "The peer declined the transfer": "对方拒绝了本次传输",
+        "The peer rejected the submitted PIN": "对方拒绝了提交的 PIN",
+        "Could not connect to the peer": "无法连接对方设备",
+        "The peer's certificate is not trusted": "无法信任对方证书",
+        "The peer returned an unexpected response": "对方返回了异常响应",
+        "The transfer failed": "传输失败",
         "Discover an untrusted device on the current LAN, then try again.": "请先在当前局域网中发现一台尚未信任的设备，然后重试。",
         "Trust a Device": "信任设备",
         "Trusted devices may send files without a prompt when receiving is limited to trusted devices. Only trust devices you control.": "当接收范围设为仅受信任设备时，受信任设备可无需确认直接发送文件。请只信任你控制的设备。",
@@ -360,10 +563,87 @@ enum AirLaneLocalization {
         "Device Could Not Be Added": "无法添加设备",
         "Open Repository": "打开仓库",
         "Continue": "继续",
-        "Updates Unavailable": "无法更新",
-        "This build cannot use automatic updates.": "此构建无法使用自动更新。",
-        "Check for Update": "检查更新",
         "This removes completed and failed transfer records. Saved files are not deleted.": "这会移除已完成和失败的传输记录，但不会删除已保存的文件。",
+        "Web Share": "Web 分享",
+        "Web share": "Web 分享",
+        "Share Files": "分享文件",
+        "Share Files via Web…": "通过 Web 分享文件…",
+        "Web Receive…": "Web 接收…",
+        "Web Share Active": "Web 分享进行中",
+        "Web Receive Active": "Web 接收进行中",
+        "Stop Web Share": "停止 Web 分享",
+        "Web share started": "Web 分享已开启",
+        "Web receive started": "Web 接收已开启",
+        "Browsers can upload files to this Mac": "浏览器可向此 Mac 上传文件",
+        "Web share stopped": "Web 分享已停止",
+        "The share link no longer answers": "分享链接已不再响应",
+        "Web share failed": "Web 分享启动失败",
+        "Set Web Share PIN": "设置 Web 分享 PIN",
+        "Screenshot sync enabled": "截图同步已开启",
+        "Screenshot sync disabled": "截图同步已关闭",
+        "Screenshot folder watcher stopped": "截图文件夹监视已停止",
+        "Compatibility mode enabled": "兼容模式已开启",
+        "HTTPS mode enabled": "HTTPS 模式已开启",
+        "Local receiver prefers HTTP compatibility": "本地接收服务优先使用 HTTP 兼容模式",
+        "Local receiver prefers HTTPS": "本地接收服务优先使用 HTTPS",
+        "Incoming transfer failed": "入站传输失败",
+        "Operation Log": "操作日志",
+        "Write a short entry to the local log for menu, receive, and settings actions.": "菜单动作、接收裁决与开关变更会在本地日志留下一条动作名记录。",
+        "Share": "共享",
+        "Choose": "选择",
+        "Export": "导出",
+        "Choose where received files are saved.": "选择接收文件的保存位置。",
+        "Choose where received images and videos are saved.": "选择接收图片和视频的保存位置。",
+        "Choose folder": "选择文件夹",
+        "Remove manual device": "移除手动设备",
+        "Browsers must include this PIN before they can download or upload. Leave it empty to keep the PIN gate off.": "浏览器下载或上传前需输入此 PIN。留空即保持 PIN 门关闭。",
+        "Auto Accept": "自动接受",
+        "Approve browser requests without confirmation.": "无需确认即批准浏览器请求。",
+        "Require PIN": "需要 PIN",
+        "Browsers must enter this PIN before downloading or uploading.": "浏览器下载或上传前需输入此 PIN。",
+        "Current PIN": "当前 PIN",
+        "Set PIN…": "设置 PIN…",
+        "Change PIN…": "更改 PIN…",
+        "Copied": "已复制",
+        "Copy": "复制",
+        "Copy link": "复制链接",
+        "Copy Access Address": "复制访问地址",
+        "Accepted": "已接受",
+        "Browsers that open the link will ask for your approval here.": "打开链接的浏览器会在此请求你的批准。",
+        "Offered files": "分享文件",
+        "Receive page": "接收页",
+        "Browsers can upload files here": "浏览器可在此上传文件",
+        "Unknown": "未知",
+        "Unknown device": "未知设备",
+        "Browser": "浏览器",
+        "Show QR code": "显示二维码",
+        "Scan to open": "扫码打开",
+        "Close": "关闭",
+        "About AirLane": "关于 AirLane",
+        "Edit": "编辑",
+        "Window": "窗口",
+        "Close Window": "关闭窗口",
+        "Undo": "撤销",
+        "Redo": "重做",
+        "Cut": "剪切",
+        "Paste": "粘贴",
+        "Select All": "全选",
+        "Minimize": "最小化",
+        "Zoom": "缩放",
+        "Clipboard image received from \\(sender)": "已接收来自 \\(sender) 的剪贴板图片",
+        "Clipboard image sent to \\(names)": "剪贴板图片已发送至 \\(names)",
+        "No sendable content in the clipboard": "剪贴板中没有可发送的内容",
+        "Copy text or an image on this Mac, then send it again.": "在这台 Mac 上复制文本或图片后重试",
+        "Image too large to sync": "图片过大未同步",
+        "Queued": "排队中",
+        "Sending to \\(n) devices...": "正在发送至 \\(n) 台设备…",
+        "Send target: \\(n) devices": "发送目标：\\(n) 台设备",
+        "\\(succeeded)/\\(count) devices succeeded": "\\(succeeded)/\\(count) 台设备成功",
+        "Transfer cancelled while queued": "已取消排队中的传输",
+        "Row selected": "已选中",
+        "Row not selected": "未选中",
+        "Received from Web browser": "已从网页接收",
+        "Web browser upload · \\(count) · \\(size)": "网页上传 · \\(count) · \\(size)",
     ]
 }
 

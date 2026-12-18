@@ -1,5 +1,6 @@
 import Cocoa
 import Network
+import AirLaneDiscoverySupport
 import AirLaneRuntimeCore
 import Darwin
 
@@ -11,6 +12,10 @@ struct TransferServerHealthSnapshot: Sendable {
     let isHTTPS: Bool
     let activeSessionCount: Int
     let listenerState: String
+    /// 实际监听端口（备选生效后非首选值）：announce/register 回写与
+    /// 诊断行展示的消费源；终态（无监听）为 nil——停发失效宣告的
+    /// 判据。
+    let effectivePort: UInt16?
 }
 
 // Data model for the request
@@ -23,6 +28,32 @@ struct TransferRequest: Sendable {
     let totalSize: Int64
 }
 
+/// 接收会话完成回调载荷：通知面所需的会话摘要。Web share
+/// auto-accept 短路准入的会话不驱动接收决策回调（app 层无
+/// TransferRequest 记录），其完成通知的文案与揭示路径由本载荷提供；
+/// 协议与浏览器确认准入的会话照旧走 app 层确认管线记录。
+struct TransferCompletionContext: Sendable {
+    let sessionID: String
+    let success: Bool
+    let message: String?
+    /// Web share auto-accept 短路准入标记：唯一不经确认管线走到完成
+    /// 回调的来源形态（协议路径 admitUpload 恒 false，浏览器确认
+    /// 准入驱动 onTransferRequest）。
+    let webShareAutoAccepted: Bool
+    let fileCount: Int
+    let fileNames: [String]
+    let totalSize: Int64
+    /// 落盘项数：剪贴板短路写回项（文本逐文件短路与图片整会话短路）
+    /// 不计入，与 fileCount 的差值即写回剪贴板未落盘的项数——通知面
+    /// 通用完成面的计数口径（m3b 决策记录 #14）；失败会话恒 0（失败
+    /// 路径无落盘语义，app 层失败通知不消费该字段）。
+    let savedFileCount: Int
+    /// 落盘字节和：与 savedFileCount 同源集合（落盘项）的字节和，
+    /// totalSize 剔除剪贴板写回项字节的口径——通知面通用完成面 size
+    /// 槽的对称计数口径（m3b 决策记录 #14）；失败会话恒 0（同上）。
+    let savedTotalBytes: Int64
+}
+
 private struct ReceiverSessionState: Sendable {
     let id: String
     let transferID: UUID
@@ -32,6 +63,7 @@ private struct ReceiverSessionState: Sendable {
     var completedFileIDs: Set<String>
     var stagingURLsByFile: [String: URL]
     let stagingDirectory: URL
+    let isWebShareAutoAccept: Bool
     let createdAt: Date
     var lastActivityAt: Date
 
@@ -41,6 +73,20 @@ private struct ReceiverSessionState: Sendable {
 
     var receivedBytes: Int64 {
         min(totalSize, receivedBytesByFile.values.reduce(0, +))
+    }
+
+    func completionContext(success: Bool, message: String?, savedFileCount: Int = 0, savedTotalBytes: Int64 = 0) -> TransferCompletionContext {
+        TransferCompletionContext(
+            sessionID: id,
+            success: success,
+            message: message,
+            webShareAutoAccepted: isWebShareAutoAccept,
+            fileCount: files.count,
+            fileNames: files.values.map(\.fileName).sorted(),
+            totalSize: totalSize,
+            savedFileCount: savedFileCount,
+            savedTotalBytes: savedTotalBytes
+        )
     }
 }
 
@@ -58,6 +104,21 @@ private struct CompletedReceiverSession: Sendable {
     let files: [String: FileDto]
     let stagingDirectory: URL
     let stagingURLsByFile: [String: URL]
+    let isWebShareAutoAccept: Bool
+
+    func completionContext(success: Bool, message: String?, savedFileCount: Int = 0, savedTotalBytes: Int64 = 0) -> TransferCompletionContext {
+        TransferCompletionContext(
+            sessionID: id,
+            success: success,
+            message: message,
+            webShareAutoAccepted: isWebShareAutoAccept,
+            fileCount: files.count,
+            fileNames: files.values.map(\.fileName).sorted(),
+            totalSize: files.values.reduce(0) { $0 + max(0, $1.size) },
+            savedFileCount: savedFileCount,
+            savedTotalBytes: savedTotalBytes
+        )
+    }
 }
 
 actor HTTPTransferServer {
@@ -66,13 +127,24 @@ actor HTTPTransferServer {
     private let deviceModel = "macOS"
     private let deviceType = DeviceType.desktop
     private var macAddress: String? { LocalNetworkIdentity.primaryHardwareAddress() }
-    
-    
+
+
     private var listener: NWListener?
     private var plainCompatServer: PlainHTTPCompatServer?
     private var port: UInt16
     private var isHTTPS: Bool = false
     private let transferCoordinator: TransferCoordinator
+
+    /// 传输监听备选链会话状态：start 会话内一次生成候选序列（随机高位
+    /// 只取一次，O4 定档一次随机重试不扫描）与当前候选序号；重试受
+    /// 重入闸 + 2 秒 cooldown 约束（沿用 UDP 自愈语义）。activeP12Data
+    /// 供运行期失败重试时重构 HTTPS listener（证书内存快照，不落日志）。
+    private var listenPortCandidates: [UInt16] = []
+    private var currentListenCandidateIndex = 0
+    private var isListenFallbackActive = false
+    private var lastListenFailureAt: Date?
+    private let listenRetryCooldown: TimeInterval = 2.0
+    private var activeP12Data: Data?
     
     // Dedicated queue for the listener and general management
     private let listenerQueue = DispatchQueue(label: "com.localsend.server.listener", qos: .userInteractive)
@@ -85,6 +157,7 @@ actor HTTPTransferServer {
     // Callbacks
     var onDeviceRegistered: (@Sendable (Device) -> Void)?
     var onTextReceived: (@Sendable (String) -> Void)?
+    var onImageReceived: (@Sendable (Data) -> Void)?
     var onCancelReceived: (@Sendable (String) -> Void)?
     private var onHealthChanged: (@Sendable (TransferServerHealthSnapshot) -> Void)?
     
@@ -100,7 +173,7 @@ actor HTTPTransferServer {
 
     // Receiver Progress Callbacks
     var onProgress: (@Sendable (String, Double) -> Void)?
-    var onTransferComplete: (@Sendable (String, Bool, String?) -> Void)?
+    var onTransferComplete: (@Sendable (TransferCompletionContext) -> Void)?
 
     func setOnDeviceRegistered(_ callback: @escaping @Sendable (Device) -> Void) {
         self.onDeviceRegistered = callback
@@ -122,12 +195,16 @@ actor HTTPTransferServer {
         self.onProgress = callback
     }
     
-    func setOnTransferComplete(_ callback: @escaping @Sendable (String, Bool, String?) -> Void) {
+    func setOnTransferComplete(_ callback: @escaping @Sendable (TransferCompletionContext) -> Void) {
         self.onTransferComplete = callback
     }
 
     func setOnTextReceived(_ callback: @escaping @Sendable (String) -> Void) {
         self.onTextReceived = callback
+    }
+
+    func setOnImageReceived(_ callback: @escaping @Sendable (Data) -> Void) {
+        self.onImageReceived = callback
     }
     
     func setOnCancelReceived(_ callback: @escaping @Sendable (String) -> Void) {
@@ -155,12 +232,16 @@ actor HTTPTransferServer {
         self.onProgress?(sessionID, progress)
     }
     
-    func triggerTransferComplete(sessionID: String, success: Bool, message: String?) {
-        self.onTransferComplete?(sessionID, success, message)
+    func triggerTransferComplete(_ context: TransferCompletionContext) {
+        self.onTransferComplete?(context)
     }
     
     func triggerTextReceived(_ text: String) {
         self.onTextReceived?(text)
+    }
+
+    func triggerImageReceived(_ imageData: Data) {
+        self.onImageReceived?(imageData)
     }
     
     func triggerCancelReceived(sessionID: String) {
@@ -172,12 +253,67 @@ actor HTTPTransferServer {
     }
 
     func healthSnapshot() -> TransferServerHealthSnapshot {
-        TransferServerHealthSnapshot(
-            isListening: listener != nil || plainCompatServer != nil,
+        let isListeningNow = listener != nil || plainCompatServer != nil
+        return TransferServerHealthSnapshot(
+            isListening: isListeningNow,
             isHTTPS: isHTTPS,
             activeSessionCount: receiverSessions.count,
-            listenerState: listenerState
+            listenerState: listenerState,
+            effectivePort: isListeningNow ? port : nil
         )
+    }
+
+    /// 传输监听备选候选序列（与 UDPDiscoveryService.candidateProbePorts
+    /// 探测序对偶——HTTPS 序 53318→53319→53317 一致，对端探测路径最
+    /// 短）：末位随机高位（IANA 动态段 49152-65535 一次取值）。随机位
+    /// 注入供回归断言；去重防随机位撞前序候选。
+    ///
+    /// `preferredPort` 是构造声明的首选监听端口（生产默认 transferPort，
+    /// 去重后与固定序首位同值零行为差；测试用专用高位端口构造时，首
+    /// 选位使实际监听端口与构造声明一致——候选链只在首选位失败后才
+    /// 走固定序）。
+    static func candidateListenPorts(
+        randomHighPort: UInt16? = nil,
+        preferredPort: UInt16? = nil
+    ) -> [UInt16] {
+        let highPort = randomHighPort ?? UInt16.random(in: 49152...65535)
+        var ports: [UInt16] = []
+        if let preferredPort, !ports.contains(preferredPort) {
+            ports.append(preferredPort)
+        }
+        for fixedPort in [
+            NetworkPorts.transferPort,
+            NetworkPorts.webSharePort,
+            NetworkPorts.discoveryPort,
+        ] where !ports.contains(fixedPort) {
+            ports.append(fixedPort)
+        }
+        if !ports.contains(highPort) {
+            ports.append(highPort)
+        }
+        return ports
+    }
+
+    /// 全候选耗尽终态的 listenerState 值（单源常量）：main 侧据此区分
+    /// 终态失败的二形文案（端口占用处置 vs 其他失败处置）——比对
+    /// listenerState 与本常量即端口耗尽态，其余 failed 串为其他失败。
+    static let allListenPortsUnavailableState = "failed: all listen port candidates unavailable"
+
+    /// 错误的 POSIX 码提取（NWError 与 NSError 两形态）：供端口不可用
+    /// 判别（TransferListenPortFallback.isPortUnavailable）。
+    private static func posixCode(of error: Error) -> Int32? {
+        if let nwError = error as? NWError,
+           case let .posix(code) = nwError {
+            return code.rawValue
+        }
+        if let posixError = error as? POSIXError {
+            return posixError.code.rawValue
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSPOSIXErrorDomain {
+            return Int32(nsError.code)
+        }
+        return nil
     }
 
     func cancelTransfer(id transferID: UUID) async -> Bool {
@@ -185,7 +321,7 @@ actor HTTPTransferServer {
               let cancelled = performSessionCancellation(sessionID: session.id) else { return false }
         try? FileManager.default.removeItem(at: cancelled.stagingDirectory)
         _ = try? await transferCoordinator.finishCancelled(id: transferID)
-        triggerTransferComplete(sessionID: session.id, success: false, message: "Cancelled locally")
+        triggerTransferComplete(session.completionContext(success: false, message: "Cancelled locally"))
         return true
     }
 
@@ -225,7 +361,8 @@ actor HTTPTransferServer {
         transferID: UUID,
         files: [String: FileDto],
         tokens: [String: String],
-        stagingDirectory: URL
+        stagingDirectory: URL,
+        isWebShareAutoAccept: Bool
     ) throws {
         try FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
         receiverSessions[id] = ReceiverSessionState(
@@ -237,6 +374,7 @@ actor HTTPTransferServer {
             completedFileIDs: [],
             stagingURLsByFile: [:],
             stagingDirectory: stagingDirectory,
+            isWebShareAutoAccept: isWebShareAutoAccept,
             createdAt: Date(),
             lastActivityAt: Date()
         )
@@ -286,7 +424,8 @@ actor HTTPTransferServer {
             transferID: session.transferID,
             files: session.files,
             stagingDirectory: session.stagingDirectory,
-            stagingURLsByFile: session.stagingURLsByFile
+            stagingURLsByFile: session.stagingURLsByFile,
+            isWebShareAutoAccept: session.isWebShareAutoAccept
         )
     }
 
@@ -340,9 +479,7 @@ actor HTTPTransferServer {
             retryable: true
         )
         triggerTransferComplete(
-            sessionID: sessionID,
-            success: false,
-            message: "Transfer timed out"
+            expiredSession.completionContext(success: false, message: "Transfer timed out")
         )
     }
     
@@ -354,27 +491,83 @@ actor HTTPTransferServer {
         listenerState = "starting"
         publishHealthSnapshot()
 
-        guard let p12Data = p12Data else {
+        // 备选链会话状态：候选序列一次生成（随机高位只掷一次，首选位
+        // 是构造声明端口——生产默认与固定序首位同值，测试专用端口直
+        // 达），逐候选推进 currentListenCandidateIndex；activeP12Data
+        // 留存供运行期失败重试重构 HTTPS listener。
+        listenPortCandidates = Self.candidateListenPorts(preferredPort: port)
+        currentListenCandidateIndex = 0
+        activeP12Data = p12Data
+
+        guard let p12Data else {
             self.isHTTPS = false
-            let plainServer = PlainHTTPCompatServer(port: port)
+            try await startPlainCompatListener()
+            return
+        }
+
+        try startHTTPSListener(p12Data: p12Data)
+    }
+
+    /// Plain-HTTP 兼容监听的备选链：BSD socket bind 同步抛错——
+    /// EADDRINUSE 按候选链重试（候选间 2 秒 cooldown），非端口错误直通
+    /// 终态抛出（上层落 diagnosticsError 可见化）。
+    private func startPlainCompatListener() async throws {
+        while currentListenCandidateIndex < listenPortCandidates.count {
+            let candidatePort = listenPortCandidates[currentListenCandidateIndex]
+            let plainServer = PlainHTTPCompatServer(port: candidatePort)
             plainServer.onNewConnection = { [weak self] connection in
                 logTransfer("🔌 [HTTPTransferServer] [Compat] New incoming connection from \(connection.remoteDescription)")
                 Task.detached(priority: .userInitiated) { [weak self] in
                     await self?.processIncomingCompatRequest(connection)
                 }
             }
-            try plainServer.start()
-            self.plainCompatServer = plainServer
-            listenerState = "ready"
-            publishHealthSnapshot()
-            return
+            do {
+                try plainServer.start()
+                self.plainCompatServer = plainServer
+                self.port = candidatePort
+                listenerState = "ready"
+                publishHealthSnapshot()
+                return
+            } catch {
+                let posixCode = Self.posixCode(of: error)
+                let failure: TransferListenPortFallback.ListenFailure =
+                    TransferListenPortFallback.isPortUnavailable(posixCode: posixCode ?? -1)
+                        ? .portUnavailable
+                        : .other
+                let nextStep = TransferListenPortFallback.nextStep(
+                    afterFailure: failure,
+                    candidates: listenPortCandidates,
+                    currentIndex: currentListenCandidateIndex
+                )
+                switch nextStep {
+                case .terminal:
+                    listenerState = "failed: \(error.localizedDescription)"
+                    publishHealthSnapshot()
+                    throw error
+                case .retry(let nextPort):
+                    logTransfer(
+                        "⚠️ [HTTPTransferServer] Listen port \(candidatePort) unavailable (\(error.localizedDescription)); retrying on \(nextPort)."
+                    )
+                    currentListenCandidateIndex += 1
+                    lastListenFailureAt = Date()
+                    try? await Task.sleep(
+                        nanoseconds: UInt64(listenRetryCooldown * 1_000_000_000)
+                    )
+                }
+            }
         }
+    }
+
+    /// HTTPS 监听构造与起动（同步路径）：端口占用不在构造期抛出——
+    /// bind 失败经 stateUpdateHandler 的 .failed 态异步到达
+    /// handleListenerFailure 走备选链。
+    private func startHTTPSListener(p12Data: Data) throws {
+        self.isHTTPS = true
+        logTransfer("🌐 Starting HTTPS Server (NWListener) on port \(port)...")
 
         let parameters: NWParameters
-        
+
         do {
-            self.isHTTPS = true
-            logTransfer("🌐 Starting HTTPS Server (NWListener) on port \(port)...")
             let options = NWProtocolTLS.Options()
             
             // Setup TLS with P12
@@ -480,6 +673,9 @@ actor HTTPTransferServer {
                 Task { await self?.updateListenerState(String(describing: state)) }
                 if case .failed(let error) = state {
                     logTransfer("❌ Server CRASHED: \(error)")
+                    // 备选端口链触发点：.failed 态按错误分类走候选链或直通
+                    // 终态（failed 状态行即健康快照的可见化载体）。
+                    Task { await self?.handleListenerFailure(error) }
                 }
             }
             
@@ -503,6 +699,78 @@ actor HTTPTransferServer {
         plainCompatServer = nil
         listenerState = "stopped"
         publishHealthSnapshot()
+    }
+
+    /// 监听失败处置（备选端口链）：EADDRINUSE 类端口不可用按候选链
+    /// 重试下一端口（候选间 2 秒 cooldown）；其他错误（证书/参数/
+    /// EACCES 类）不备选——显式终态（cancel 清 listener 让健康快照
+    /// isListening=false、failed 状态行驱动终态可见化与宣告停发），
+    /// 与全候选耗尽终态同构。重入闸防重试期并发失败事件插队；actor
+    /// 串行化下闸持有期无 await 让出点，新 listener 的失败事件在闸
+    /// 释放后到达、链式推进。
+    private func handleListenerFailure(_ error: NWError) async {
+        guard TransferListenPortFallback.isPortUnavailable(
+            posixCode: Self.posixCode(of: error) ?? -1
+        ) else {
+            // 非端口错误终态：listener 残留会让 healthSnapshot 的
+            // isListening 恒 true——banner 不出、失效端口继续宣告、
+            // 诊断行呈绿色错误态；cancel 清空即走终态可见化。
+            listener?.cancel()
+            listener = nil
+            listenerState = "failed: \(error.localizedDescription)"
+            publishHealthSnapshot()
+            logTransfer(
+                "❌ [HTTPTransferServer] Listener terminal failure (non-port error): \(error.localizedDescription)"
+            )
+            return
+        }
+        guard !isListenFallbackActive,
+              TransferListenPortFallback.isRetryAllowed(
+                  lastFailureAt: lastListenFailureAt,
+                  now: Date(),
+                  cooldown: listenRetryCooldown
+              ) else {
+            return
+        }
+        isListenFallbackActive = true
+        defer { isListenFallbackActive = false }
+        lastListenFailureAt = Date()
+
+        let nextStep = TransferListenPortFallback.nextStep(
+            afterFailure: .portUnavailable,
+            candidates: listenPortCandidates,
+            currentIndex: currentListenCandidateIndex
+        )
+        switch nextStep {
+        case .terminal:
+            listener?.cancel()
+            listener = nil
+            listenerState = Self.allListenPortsUnavailableState
+            publishHealthSnapshot()
+            logTransfer("❌ [HTTPTransferServer] All listen port candidates exhausted; receiver is down.")
+        case .retry(let nextPort):
+            logTransfer(
+                "⚠️ [HTTPTransferServer] Listen port \(port) unavailable (\(error.localizedDescription)); retrying on \(nextPort)."
+            )
+            listener?.cancel()
+            listener = nil
+            currentListenCandidateIndex += 1
+            port = nextPort
+            try? await Task.sleep(
+                nanoseconds: UInt64(listenRetryCooldown * 1_000_000_000)
+            )
+            guard !Task.isCancelled else { return }
+            do {
+                if let p12Data = activeP12Data {
+                    try startHTTPSListener(p12Data: p12Data)
+                } else {
+                    try await startPlainCompatListener()
+                }
+            } catch {
+                listenerState = "failed: \(error.localizedDescription)"
+                publishHealthSnapshot()
+            }
+        }
     }
     
     /// Processes the request in a NONISOLATED context to prevent blocking the actor.
@@ -1010,6 +1278,24 @@ actor HTTPTransferServer {
         }
         do {
             let dto = try JSONDecoder().decode(PrepareUploadRequestDto.self, from: request.body)
+            return await admitUpload(dto: dto, autoAccepted: false)
+        } catch {
+            return HTTPRawResponse(statusCode: 400, body: "Bad Request".data(using: .utf8)!)
+        }
+    }
+
+    /// Web share upload admission: the browser's PIN already cleared the web
+    /// share PIN gate, so this path goes straight into the shared admission
+    /// flow — same validation, host confirmation, staging, and tokens as a
+    /// peer upload. `autoAccepted` mirrors the web share auto-accept switch:
+    /// when enabled the request never wakes the receive decision callback.
+    func prepareUploadForWebShare(dto: PrepareUploadRequestDto, remoteIP: String, autoAccepted: Bool) async -> HTTPRawResponse {
+        _ = remoteIP // The synthetic web peer identity carries the address.
+        return await admitUpload(dto: dto, autoAccepted: autoAccepted)
+    }
+
+    private func admitUpload(dto: PrepareUploadRequestDto, autoAccepted: Bool) async -> HTTPRawResponse {
+        do {
             guard !dto.files.isEmpty, dto.files.count <= 512 else {
                 return HTTPRawResponse(statusCode: 413, body: "Invalid file count".data(using: .utf8)!)
             }
@@ -1049,17 +1335,23 @@ actor HTTPTransferServer {
                 previewText: dto.files.count == 1 ? dto.files.values.first?.preview : nil
             )
 
-            let transferRequest = TransferRequest(
-                sessionId: sessionId,
-                senderAlias: senderAlias,
-                senderFingerprint: dto.info.fingerprint,
-                fileCount: fileCount,
-                fileNames: fileNames,
-                totalSize: totalSize
-            )
+            let allowed: Bool
+            if autoAccepted {
+                logTransfer("✅ Transfer auto-accepted from \(senderAlias) (web share auto-accept).")
+                allowed = true
+            } else {
+                let transferRequest = TransferRequest(
+                    sessionId: sessionId,
+                    senderAlias: senderAlias,
+                    senderFingerprint: dto.info.fingerprint,
+                    fileCount: fileCount,
+                    fileNames: fileNames,
+                    totalSize: totalSize
+                )
 
-            logTransfer("🛑 Intercepting transfer request from \(senderAlias)...")
-            let allowed = await onTransferRequest?(transferRequest) ?? false
+                logTransfer("🛑 Intercepting transfer request from \(senderAlias)...")
+                allowed = await onTransferRequest?(transferRequest) ?? false
+            }
             if !allowed {
                 logTransfer("🚫 Transfer declined from \(senderAlias).")
                 _ = try? await transferCoordinator.finishDeclined(id: transferID)
@@ -1078,7 +1370,8 @@ actor HTTPTransferServer {
                     transferID: transferID,
                     files: dto.files,
                     tokens: responseFiles,
-                    stagingDirectory: stagingDirectory
+                    stagingDirectory: stagingDirectory,
+                    isWebShareAutoAccept: autoAccepted
                 )
                 _ = try await transferCoordinator.transition(id: transferID, to: .preparing)
             } catch {
@@ -1342,6 +1635,124 @@ actor HTTPTransferServer {
         }
     }
 
+    /// Web share upload streaming: same claim/staging/progress/finalize flow
+    /// as peer uploads, with the socket reads injected by the caller (the
+    /// web share server owns the connection type). Nonisolated so long
+    /// browser uploads never block the actor.
+    nonisolated func handleWebShareUploadStreaming(
+        query: [String: String],
+        contentLength: Int,
+        isChunked: Bool,
+        bodyPrefix: Data,
+        readChunk: (Int) throws -> Data,
+        readLine: (inout Data) throws -> String
+    ) async -> HTTPRawResponse {
+        guard let sessionId = query["sessionId"],
+              let fileId = query["fileId"],
+              let token = query["token"] else {
+            return HTTPRawResponse(statusCode: 400, body: "Bad Request".data(using: .utf8)!)
+        }
+
+        guard let claim = await self.claimUpload(sessionID: sessionId, fileID: fileId, token: token) else {
+            return HTTPRawResponse(statusCode: 403, body: "Forbidden".data(using: .utf8)!)
+        }
+        if !isChunked && Int64(contentLength) != claim.file.size {
+            await self.failUploadSession(claim: claim, code: "size_mismatch", message: "Declared upload size does not match prepared file size")
+            return HTTPRawResponse(statusCode: 400, body: "Size Mismatch".data(using: .utf8)!)
+        }
+
+        let destinationURL = claim.stagingURL
+        do {
+            let fileManager = FileManager.default
+            try? fileManager.removeItem(at: destinationURL)
+            fileManager.createFile(atPath: destinationURL.path, contents: nil)
+            let fileHandle = try FileHandle(forWritingTo: destinationURL)
+            defer { try? fileHandle.close() }
+
+            var receivedBytes: Int64 = 0
+            var mutableBuffer = bodyPrefix
+            let bufferSize = 65_536
+            var lastProgressUpdate = Date()
+            var chunkStreamEndedNormally = false
+
+            if isChunked {
+                while true {
+                    let sizeLine = try readLine(&mutableBuffer)
+                    let hexStr = sizeLine.components(separatedBy: ";")[0].trimmingCharacters(in: .whitespaces)
+                    guard !hexStr.isEmpty, let size = Int(hexStr, radix: 16) else {
+                        throw NSError(domain: "HTTPTransferServer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid chunk size"])
+                    }
+
+                    if size == 0 {
+                        _ = try readLine(&mutableBuffer)
+                        chunkStreamEndedNormally = true
+                        break
+                    }
+
+                    var totalReadThisChunk = 0
+                    while totalReadThisChunk < size {
+                        let toTake = min(mutableBuffer.count, size - totalReadThisChunk)
+                        if toTake > 0 {
+                            let chunk = mutableBuffer.subdata(in: 0..<toTake)
+                            try fileHandle.write(contentsOf: chunk)
+                            mutableBuffer.removeSubrange(0..<toTake)
+                            totalReadThisChunk += toTake
+                            receivedBytes += Int64(toTake)
+                            guard receivedBytes <= claim.file.size else {
+                                throw NSError(domain: "HTTPTransferServer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Upload exceeded prepared file size"])
+                            }
+                            if Date().timeIntervalSince(lastProgressUpdate) >= 0.1 {
+                                await self.reportUploadProgress(claim: claim, receivedBytes: receivedBytes, forceEvent: false)
+                                lastProgressUpdate = Date()
+                            }
+                        } else {
+                            let next = try readChunk(min(size - totalReadThisChunk, bufferSize))
+                            if next.isEmpty {
+                                throw NSError(domain: "HTTPTransferServer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Stream ended in chunk"])
+                            }
+                            mutableBuffer.append(next)
+                        }
+                    }
+                    _ = try readLine(&mutableBuffer)
+                }
+            } else {
+                if !mutableBuffer.isEmpty {
+                    let allowedPrefixCount = min(mutableBuffer.count, contentLength)
+                    let prefix = mutableBuffer.prefix(allowedPrefixCount)
+                    try fileHandle.write(contentsOf: prefix)
+                    receivedBytes += Int64(allowedPrefixCount)
+                    mutableBuffer.removeAll()
+                }
+
+                while receivedBytes < Int64(contentLength) {
+                    let remaining = Int64(contentLength) - receivedBytes
+                    let chunk = try readChunk(Int(min(remaining, Int64(bufferSize))))
+                    if chunk.isEmpty { break }
+
+                    try fileHandle.write(contentsOf: chunk)
+                    receivedBytes += Int64(chunk.count)
+                    if Date().timeIntervalSince(lastProgressUpdate) >= 0.1 {
+                        await self.reportUploadProgress(claim: claim, receivedBytes: receivedBytes, forceEvent: false)
+                        lastProgressUpdate = Date()
+                    }
+                }
+            }
+
+            guard receivedBytes == claim.file.size, !isChunked || chunkStreamEndedNormally else {
+                throw NSError(domain: "HTTPTransferServer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Transfer truncated"])
+            }
+            try fileHandle.synchronize()
+            await self.reportUploadProgress(claim: claim, receivedBytes: receivedBytes, forceEvent: true)
+            logTransfer("✅ [WebShare] File staged at \(destinationURL.path) (\(receivedBytes) bytes)")
+            return await self.finishStagedUpload(claim: claim)
+        } catch {
+            logTransfer("❌ [WebShare] Upload Failed: \(error.localizedDescription)")
+            try? FileManager.default.removeItem(at: destinationURL)
+            await self.failUploadSession(claim: claim, code: "receive_upload_failed", message: error.localizedDescription)
+            return HTTPRawResponse(statusCode: 500, body: "Internal Server Error".data(using: .utf8)!)
+        }
+    }
+
     nonisolated private func reportUploadProgress(
         claim: ReceiverUploadClaim,
         receivedBytes: Int64,
@@ -1377,7 +1788,9 @@ actor HTTPTransferServer {
             message: message,
             retryable: true
         )
-        await self.triggerTransferComplete(sessionID: claim.sessionID, success: false, message: message)
+        await self.triggerTransferComplete(
+            session.completionContext(success: false, message: message)
+        )
     }
 
     nonisolated private func finishStagedUpload(claim: ReceiverUploadClaim) async -> HTTPRawResponse {
@@ -1402,7 +1815,19 @@ actor HTTPTransferServer {
                 savedPathsByFile: savedPathsByFile,
                 previewPathsByFile: previewPathsByFile
             )
-            await self.triggerTransferComplete(sessionID: completedSession.id, success: true, message: nil)
+            // 落盘字节和与落盘项数同源（savedPathsByFile 键集）：size 槽
+            // 与 count 槽口径对称，混带会话不含已删剪贴板写回项字节。
+            let savedTotalBytes = savedPathsByFile.keys.reduce(Int64(0)) {
+                $0 + max(0, completedSession.files[$1]?.size ?? 0)
+            }
+            await self.triggerTransferComplete(
+                completedSession.completionContext(
+                    success: true,
+                    message: nil,
+                    savedFileCount: savedPathsByFile.count,
+                    savedTotalBytes: savedTotalBytes
+                )
+            )
             return HTTPRawResponse(statusCode: 200, body: Data())
         } catch {
             try? FileManager.default.removeItem(at: completedSession.stagingDirectory)
@@ -1413,9 +1838,7 @@ actor HTTPTransferServer {
                 retryable: false
             )
             await self.triggerTransferComplete(
-                sessionID: completedSession.id,
-                success: false,
-                message: error.localizedDescription
+                completedSession.completionContext(success: false, message: error.localizedDescription)
             )
             return HTTPRawResponse(statusCode: 500, body: "Save Failed".data(using: .utf8)!)
         }
@@ -1424,6 +1847,25 @@ actor HTTPTransferServer {
     nonisolated private func finalizeReceiverSession(
         _ session: CompletedReceiverSession
     ) async throws -> [String: String] {
+        // 图片剪贴板短路（会话级）：整会话单文件且命中图片判定 → 读暂存
+        // Data 直接触发写回回调，不落盘。与文本侧逐文件短路语义不同
+        //（多文件会话中的 clipboard.txt 仍逐文件短路），图片侧自新代码
+        // 起即带会话级约束；判定核心复用 RuntimeCore。
+        if session.files.count == 1,
+           let file = session.files.values.first,
+           ClipboardPayloadRules.isClipboardImagePayload(
+               fileName: file.fileName,
+               mimeType: file.fileType,
+               byteSize: file.size
+           ),
+           let stagingURL = session.stagingURLsByFile[file.id] {
+            let imageData = try Data(contentsOf: stagingURL, options: .mappedIfSafe)
+            await self.triggerImageReceived(imageData)
+            try FileManager.default.removeItem(at: stagingURL)
+            try? FileManager.default.removeItem(at: session.stagingDirectory)
+            return [:]
+        }
+
         var savedPathsByFile: [String: String] = [:]
         for fileID in session.files.keys.sorted() {
             guard let file = session.files[fileID],
@@ -1463,6 +1905,11 @@ actor HTTPTransferServer {
         return savedPathsByFile
     }
 
+    /// 文本写回短路判据（逐文件变体）：名称形态与
+    /// `ClipboardPayloadRules.isClipboardTextRequest` 同基准（clipboard.txt
+    /// /10–13 位数字名 .txt），另附大小（0 < size ≤ 1MB）与 MIME
+    /// （text/plain）约束——名称形态变更须双点同步（基准侧纯函数 doc
+    /// 为对向警示锚点）。
     nonisolated private func isClipboardPayload(_ file: FileDto) -> Bool {
         guard file.size > 0, file.size <= 1_000_000 else { return false }
         let mimeType = file.fileType
@@ -1571,7 +2018,9 @@ actor HTTPTransferServer {
         try? FileManager.default.removeItem(at: session.stagingDirectory)
         _ = try? await transferCoordinator.finishCancelled(id: session.transferID)
         await triggerCancelReceived(sessionID: sessionID)
-        await triggerTransferComplete(sessionID: sessionID, success: false, message: "Cancelled by peer")
+        await triggerTransferComplete(
+            session.completionContext(success: false, message: "Cancelled by peer")
+        )
         return HTTPRawResponse(statusCode: 200, body: Data())
     }
     
@@ -1661,7 +2110,7 @@ struct HTTPRawResponse {
     应用已成功重启，HTTPS 握手稳定性大幅提升：
     ```text
     [13:11:49Z] ✅ Ultra-minimal certificate generated (O='', Extensions restored).
-    [13:11:51Z] 🌐 Starting HTTPS Server (NWListener) on port 53317...
+    [13:11:51Z] 🌐 Starting HTTPS Server (NWListener) on port 53318...
     [2026-02-18T13:11:51Z] 🌐 Server (NWListener) state: ready
     ```
     */

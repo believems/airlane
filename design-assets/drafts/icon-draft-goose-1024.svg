@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">AirLane 图标探索稿 · 雁形</title>
+  <desc id="desc">鸿雁传书：一只长颈雁向右上方飞行，后掠双翼兼取机翼意象，尾部一道渐隐航迹。透明底纯形状结构，可单色化作 macOS 模板图。</desc>
+  <defs>
+    <linearGradient id="gooseBody" x1="-350" y1="0" x2="400" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2A4FC4"/>
+      <stop offset="1" stop-color="#6FA3FF"/>
+    </linearGradient>
+    <linearGradient id="gooseTrail" x1="-360" y1="20" x2="-600" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6FA3FF" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#6FA3FF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(543 407) rotate(-30) scale(0.92)">
+    <path d="M -360 20 Q -500 70 -600 40" fill="none" stroke="url(#gooseTrail)" stroke-width="30" stroke-linecap="round"/>
+    <path fill="url(#gooseBody)" fill-rule="evenodd" d="M 400 0 L 330 -30 C 305 -40 285 -34 270 -28 C 220 -42 180 -50 130 -54 C 60 -62 -40 -62 -130 -52 L -310 -38 Q -348 0 -310 38 L -130 52 C -40 62 60 62 130 54 C 180 50 220 42 270 28 C 285 34 305 40 330 30 Z M 318 -22 A 10 10 0 1 0 318 -2 A 10 10 0 1 0 318 -22 Z"/>
+    <path fill="url(#gooseBody)" d="M 110 -40 C 60 -180 -60 -330 -230 -430 C -160 -300 -150 -160 -160 -46 Z"/>
+    <path fill="url(#gooseBody)" transform="scale(1 -1)" d="M 110 -40 C 60 -180 -60 -330 -230 -430 C -160 -300 -150 -160 -160 -46 Z"/>
+  </g>
+</svg>

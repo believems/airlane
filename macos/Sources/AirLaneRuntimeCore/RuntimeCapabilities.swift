@@ -38,6 +38,5 @@ public enum AirLaneRuntimeCapabilities {
         "finder_reveal",
         "system_share",
         "drop_zone",
-        "campus_fallback",
     ]
 }

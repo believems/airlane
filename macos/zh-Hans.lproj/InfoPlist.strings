@@ -1,0 +1,2 @@
+/* Localized versions of Info.plist keys (Simplified Chinese). */
+"NSLocalNetworkUsageDescription" = "AirLane 需要访问你的本地网络，以发现其他设备并与它们传输文件。";

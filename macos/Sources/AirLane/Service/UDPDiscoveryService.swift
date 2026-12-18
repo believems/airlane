@@ -31,29 +31,69 @@ final class UDPDiscoveryService: @unchecked Sendable {
     
     var onDeviceFound: ((Device) -> Void)?
     var onTransportFailure: ((String) -> Void)?
-    var onCampusFallbackPacket: ((Data, String) -> Void)?
-    
+
     private let fingerprint: String
     private let alias = Host.current().localizedName ?? "AirLane"
     private let deviceModel = "macOS"
     private let deviceType = DeviceType.desktop
     let protocolType: ProtocolType
     private var macAddress: String? { LocalNetworkIdentity.primaryHardwareAddress() }
-    
+    private var clientCredential: URLCredential?
+
+    /// announce/register DTO 的 port 字段取值：实际监听端口（传输监听
+    /// 备选生效后回写，对端按宣告端口直连；启动窗口期宣告首选端口）；
+    /// nil＝传输监听终态，宣告停止（发失效端口会误导对端连接）。表在
+    /// 状态队列内读写（main 线程写、NW 队列读）。
+    private var announcedPort: Int?
+    private let announcedPortStateQueue = DispatchQueue(
+        label: "com.airlane.discovery.announce-port",
+        qos: .utility
+    )
+
     init(fingerprint: String, protocolType: ProtocolType = .https) {
         self.fingerprint = fingerprint
         self.protocolType = protocolType
+        announcedPort = Int(NetworkPorts.transferPort)
+    }
+
+    /// 实际监听端口回写（传输监听健康变化时 main 侧调用）：备选生效后
+    /// announce/register 携带实际端口；传 nil 停止宣告（终态）。
+    func setAnnouncedPort(_ port: Int?) {
+        announcedPortStateQueue.sync {
+            announcedPort = port
+        }
+    }
+
+    private var currentAnnouncedPort: Int? {
+        announcedPortStateQueue.sync {
+            announcedPort
+        }
+    }
+
+    /// Outbound HTTPS identity: peers that request a client certificate
+    /// during the TLS handshake receive this device credential; peers that
+    /// never ask see no change.
+    func setClientIdentity(_ credential: URLCredential?) {
+        clientCredential = credential
     }
     
     private var broadcastConnection: NWConnection?
     private var broadcastListener: NWListener? // Extra listener for raw broadcast
     private var lastFailureReportAt: Date = .distantPast
     private let failureReportCooldown: TimeInterval = 1.0
+    /// 同指纹 announce 回应节流窗（秒）：对端短时重复 announce（组播与
+    /// 广播双路到达或连发重试）只回一条，抑制「对端连发 → 本机逐条回
+    /// → 对端逐条 register」的回应环放大；首响即时、窗过再放行。判定
+    /// 与键归一在 AnnouncementResponseThrottle（纯函数），表在状态队
+    /// 列内读写。
+    private let announcementResponseThrottleWindow: TimeInterval = 10
+    private let announcementResponseStateQueue = DispatchQueue(label: "com.airlane.discovery.announce-response-state", qos: .utility)
+    private var lastAnnouncementResponseAt: [String: Date] = [:]
     private let subnetProbeQueue = DispatchQueue(label: "com.airlane.discovery.subnet-probe", qos: .utility)
-    private let subnetProbeStateQueue = DispatchQueue(label: "com.airlane.discovery.subnet-probe-state")
+    private let subnetProbeStateQueue = DispatchQueue(label: "com.airlane.discovery.subnet-probe-state", qos: .utility)
     private var isSubnetProbeRunning = false
     private let preferredProbeQueue = DispatchQueue(label: "com.airlane.discovery.preferred-probe", qos: .utility)
-    private let preferredProbeStateQueue = DispatchQueue(label: "com.airlane.discovery.preferred-probe-state")
+    private let preferredProbeStateQueue = DispatchQueue(label: "com.airlane.discovery.preferred-probe-state", qos: .utility)
     private let preferredProbeHostsStore = PreferredDiscoveryHostsStore()
     private var isPreferredProbeRunning = false
     private let subnetProbeConcurrency = 48
@@ -166,6 +206,9 @@ final class UDPDiscoveryService: @unchecked Sendable {
     }
     
     func sendAnnouncement(isAnnouncement: Bool = true) {
+        // 终态停发判据：传输监听全耗尽时 announcedPort 为 nil——失效端
+        // 口宣告会误导对端连接，直接停发（与传输监听死亡一致）。
+        guard let announcedPort = currentAnnouncedPort else { return }
         let dto = MulticastDto(
             alias: alias,
             version: AirLaneAppMetadata.version,
@@ -173,7 +216,7 @@ final class UDPDiscoveryService: @unchecked Sendable {
             deviceType: deviceType.rawValue,
             fingerprint: fingerprint,
             macAddress: macAddress,
-            port: Int(NetworkPorts.transferPort),
+            port: announcedPort,
             protocolType: protocolType,
             download: true,
             announcement: isAnnouncement,
@@ -184,23 +227,24 @@ final class UDPDiscoveryService: @unchecked Sendable {
             let data = try JSONEncoder().encode(dto)
             
             // Send Multicast
-            group?.send(content: data) { _ in }
-            
+            group?.send(content: data) { error in
+                if let error {
+                    FileLogger.log("❌ Discovery: Multicast send failed: \(error)")
+                }
+            }
+
             // Send Broadcast
-            broadcastConnection?.send(content: data, completion: .contentProcessed({ _ in }))
+            broadcastConnection?.send(content: data, completion: .contentProcessed({ error in
+                if let error {
+                    FileLogger.log("❌ Discovery: Broadcast send failed: \(error)")
+                }
+            }))
             
         } catch {
             print("Failed to encode announcement: \(error)")
         }
     }
 
-    func sendCampusPacket(_ data: Data) {
-        if let group {
-            group.send(content: data) { _ in }
-        }
-        broadcastConnection?.send(content: data, completion: .contentProcessed({ _ in }))
-    }
-    
     // Explicit Scan for external triggers
     func triggerScan(allowSubnetSweep: Bool = true) {
         FileLogger.log("📡 Triggering manual discovery scan (Step Burst)...")
@@ -286,7 +330,8 @@ final class UDPDiscoveryService: @unchecked Sendable {
             .filter(\.isHexDigit)
         let delegate = SessionDelegate(
             expectedFingerprint: protocolType == .https ? normalizedExpected : nil,
-            host: protocolType == .https && normalizedExpected?.isEmpty == false ? address : nil
+            host: protocolType == .https && normalizedExpected?.isEmpty == false ? address : nil,
+            clientCredential: clientCredential
         )
         let session = makeDiscoverySession(timeout: timeout, delegate: delegate)
         defer { session.finishTasksAndInvalidate() }
@@ -344,11 +389,6 @@ final class UDPDiscoveryService: @unchecked Sendable {
     private func handleMessage(content: Data, source: NWEndpoint) {
         let resolvedIP = normalizedRemoteIP(from: source)
 
-        if CampusFallbackCoordinator.looksLikeCampusPacket(content) {
-            onCampusFallbackPacket?(content, resolvedIP)
-            return
-        }
-
         do {
             let dto = try JSONDecoder().decode(MulticastDto.decode, from: content)
             
@@ -375,13 +415,31 @@ final class UDPDiscoveryService: @unchecked Sendable {
             
             // 🔋 日志已移至 main.swift onDeviceFound 回调中（仅新设备）
             onDeviceFound?(device)
-            
-            // ACTIVE RESPONSE: If this is an announcement, respond immediately so they see us too
+
+            // ACTIVE RESPONSE: If this is an announcement, respond so they see
+            // us too. 同指纹节流只抑回应报文——上方 onDeviceFound 已先
+            // 行完成设备注册与 lastSeen 刷新（announce 携带的在场信息不
+            // 受节流影响），30s 周期广播是发送侧事务不经此闸。回应时间
+            // 表在状态队列内判定并记录，指纹键经 AnnouncementResponseThrottle.key 归一。
             if dto.announcement == true || dto.announce == true {
-                FileLogger.log("📡 Discovery: Responding to announcement from [\(device.alias)]")
-                self.sendAnnouncement(isAnnouncement: false)
+                let shouldRespond = announcementResponseStateQueue.sync { () -> Bool in
+                    let key = AnnouncementResponseThrottle.key(for: dto.fingerprint)
+                    let now = Date()
+                    guard AnnouncementResponseThrottle.shouldRespond(
+                        fingerprint: dto.fingerprint,
+                        lastRespondedAt: lastAnnouncementResponseAt,
+                        now: now,
+                        window: announcementResponseThrottleWindow
+                    ) else { return false }
+                    lastAnnouncementResponseAt[key] = now
+                    return true
+                }
+                if shouldRespond {
+                    FileLogger.log("📡 Discovery: Responding to announcement from [\(device.alias)]")
+                    sendAnnouncement(isAnnouncement: false)
+                }
             }
-            
+
         } catch {
             let contentString = String(data: content, encoding: .utf8) ?? "binary data"
             FileLogger.log("❌ Discovery: Failed to decode UDP message from \(source). Error: \(error). Content: \(contentString)")
@@ -486,6 +544,10 @@ final class UDPDiscoveryService: @unchecked Sendable {
     }
 
     private func probeHost(_ host: String, timeout: TimeInterval) async {
+        // 终态停发判据与 announce 同源：传输监听全耗尽时携带失效端口的
+        // register 同样停止（子网探测是宣告形态——找到对端后对端按
+        // 宣告端口回连/register 本机，失效端口同样误导）。
+        guard let announcedPort = currentAnnouncedPort else { return }
         let registerDto = RegisterDto(
             alias: alias,
             version: AirLaneAppMetadata.version,
@@ -493,7 +555,7 @@ final class UDPDiscoveryService: @unchecked Sendable {
             deviceType: deviceType.rawValue,
             fingerprint: fingerprint,
             macAddress: macAddress,
-            port: Int(NetworkPorts.transferPort),
+            port: announcedPort,
             protocolType: protocolType.rawValue,
             download: true
         )
@@ -504,7 +566,7 @@ final class UDPDiscoveryService: @unchecked Sendable {
             }
 
             do {
-                let delegate = SessionDelegate()
+                let delegate = SessionDelegate(clientCredential: clientCredential)
                 let session = makeDiscoverySession(timeout: timeout, delegate: delegate)
                 defer { session.finishTasksAndInvalidate() }
                 var request = URLRequest(url: url, timeoutInterval: timeout)

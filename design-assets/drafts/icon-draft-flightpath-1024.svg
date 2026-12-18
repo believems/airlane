@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">AirLane 图标探索稿 · 航迹抽象</title>
+  <desc id="desc">纯几何航线：左下实心节点为起点，一道起飞式弧线爬升向右，末端收为航向箭头；下方一道低透明度平行回声弧暗示「双车道」的 Lane。透明底纯形状结构，可单色化作 macOS 模板图。</desc>
+  <defs>
+    <linearGradient id="routeArc" x1="230" y1="760" x2="780" y2="252" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2A4FC4"/>
+      <stop offset="1" stop-color="#6FA3FF"/>
+    </linearGradient>
+  </defs>
+  <path d="M 320 810 Q 360 560 520 450" fill="none" stroke="#6FA3FF" stroke-opacity="0.3" stroke-width="24" stroke-linecap="round"/>
+  <path d="M 230 760 Q 300 280 780 252" fill="none" stroke="url(#routeArc)" stroke-width="60" stroke-linecap="round"/>
+  <circle cx="230" cy="760" r="84" fill="#2A4FC4"/>
+  <path fill="#6FA3FF" d="M 892 242 L 748 168 L 762 318 Z"/>
+</svg>

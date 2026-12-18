@@ -2,6 +2,8 @@
 
 原生（非跨平台框架）局域网文件互传工具，兼容 [LocalSend](https://github.com/localsend/localsend) v2.2 协议。
 
+本项目为独立开发的非官方 LocalSend 协议兼容客户端，与 LocalSend 官方项目无关联、未获其背书；LocalSend 名称仅用于协议兼容与识别说明。
+
 ## 目标
 
 - **兼容 LocalSend 协议 v2.2**：与现有 LocalSend 客户端（含手机端）直接互传
@@ -13,7 +15,7 @@
 | 端 | UI | 网络层 |
 |---|---|---|
 | Windows（Win10 1809+） | C# + WinUI 3 + H.NotifyIcon（托盘） | ASP.NET Core Kestrel + UDP 组播 |
-| macOS（15+） | Swift + SwiftUI（NSStatusItem 菜单栏；SwiftUI 负责设置与主窗口） | Network.framework（NWListener）自实现 HTTP + UDP 组播 |
+| macOS（13+，Intel x86_64 / Apple Silicon universal 构建） | Swift + SwiftUI（NSStatusItem 菜单栏；SwiftUI 负责设置与主窗口） | Network.framework（NWListener）自实现 HTTP + UDP 组播 |
 
 ## 协议要点（LocalSend v2.2）
 
@@ -33,7 +35,7 @@ Network.framework 自实现 HTTP 层），日志写入
 ```bash
 cd macos
 swift build                      # 编译
-bash build.sh                    # 打包产出 dist/AirLane.app（默认 ad-hoc 签名）
+bash build.sh                    # 打包产出 dist/AirLane.app（签名身份：SIGNING_IDENTITY 变量 > 钥匙串自签证书 AirLane Development > ad-hoc 兜底）
 swift run AirLaneRuntimeCoreSelfTests         # 自测，六组逐个实跑：
 swift run AirLaneUpdaterSelfTests
 swift run AirLaneDragHandoffSelfTests

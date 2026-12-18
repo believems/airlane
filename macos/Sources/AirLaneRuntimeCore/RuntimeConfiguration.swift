@@ -12,6 +12,39 @@ public enum ReceivePolicy: String, Codable, Sendable, CaseIterable {
     case off
 }
 
+/// Semantic tint of the menu capsule that states the receive status. The
+/// AppKit color lookup stays in the view layer; this enum carries only the
+/// pure data mapping.
+public enum ReceiveStatusTint: String, Equatable, Sendable {
+    case green
+    case amber
+    case accent
+    case red
+}
+
+public extension ReceivePolicy {
+    /// Copy for the menu capsule, worded as a state of its own — it is
+    /// intentionally distinct from the settings segment titles, which read
+    /// as option names rather than states.
+    var menuStatusTextKey: String {
+        switch self {
+        case .fullAccess: "Auto accept"
+        case .ask: "Ask first"
+        case .trustedOnly: "Trusted only"
+        case .off: "Receiving off"
+        }
+    }
+
+    var menuStatusTint: ReceiveStatusTint {
+        switch self {
+        case .fullAccess: .green
+        case .ask: .amber
+        case .trustedOnly: .accent
+        case .off: .red
+        }
+    }
+}
+
 public enum TransportPreference: String, Codable, Sendable, CaseIterable {
     case https
     case httpCompatibility = "http_compatibility"
@@ -33,6 +66,79 @@ public struct ManualPeer: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// 通知分类：每类覆盖一组通知发送点——接收请求（ask 档弹窗的系统
+/// 通知通道）、传输结果（文件收发完成与失败）、剪贴板同步（设备间
+/// 剪贴板文本/图片的收发与预检）、Web 分享（网页上传完成与网页剪贴
+/// 板形态）。分类只决定门控归属，不承载发送逻辑。
+public enum NotificationCategory: String, Codable, Sendable, CaseIterable {
+    case incomingRequest
+    case transferResult
+    case clipboardSync
+    case webShare
+}
+
+/// 四分类开关取值集合：配置持久化与设置窗快照各持一份拷贝，门控判
+/// 定统一交 NotificationGate 汇合。
+public struct NotificationCategoryFlags: Equatable, Sendable {
+    public var incomingRequests: Bool
+    public var transferResults: Bool
+    public var clipboardSync: Bool
+    public var webShare: Bool
+
+    public init(
+        incomingRequests: Bool = true,
+        transferResults: Bool = true,
+        clipboardSync: Bool = true,
+        webShare: Bool = true
+    ) {
+        self.incomingRequests = incomingRequests
+        self.transferResults = transferResults
+        self.clipboardSync = clipboardSync
+        self.webShare = webShare
+    }
+}
+
+/// 通知门控矩阵（纯函数）：母闸关＝全关（分类取值保留不生效），母
+/// 闸开＝按分类闸各自生效。全部通知发送点经此判定，不落任何一刀
+/// 切的散置守卫。
+public enum NotificationGate {
+    public static func isEnabled(
+        master: Bool,
+        categoryFlags: NotificationCategoryFlags,
+        category: NotificationCategory
+    ) -> Bool {
+        guard master else { return false }
+        switch category {
+        case .incomingRequest: return categoryFlags.incomingRequests
+        case .transferResult: return categoryFlags.transferResults
+        case .clipboardSync: return categoryFlags.clipboardSync
+        case .webShare: return categoryFlags.webShare
+        }
+    }
+}
+
+public extension AirLaneRuntimeConfiguration {
+    /// 四分类开关的快照取值（从配置字段映射，门控判定单源）。
+    var notificationCategoryFlags: NotificationCategoryFlags {
+        NotificationCategoryFlags(
+            incomingRequests: incomingRequestNotificationsEnabled,
+            transferResults: transferResultNotificationsEnabled,
+            clipboardSync: clipboardSyncNotificationsEnabled,
+            webShare: webShareNotificationsEnabled
+        )
+    }
+
+    /// 通知发送点门控入口：母闸 && 分类闸。
+    func isNotificationEnabled(_ category: NotificationCategory) -> Bool {
+        NotificationGate.isEnabled(
+            master: notificationsEnabled,
+            categoryFlags: notificationCategoryFlags,
+            category: category
+        )
+    }
+}
+
+
 public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
     public var version: Int
     public var preferredTargetID: String?
@@ -48,9 +154,13 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
     public var transportPreference: TransportPreference
     public var historyLimitPerDirection: Int
     public var notificationsEnabled: Bool
+    public var incomingRequestNotificationsEnabled: Bool
+    public var transferResultNotificationsEnabled: Bool
+    public var clipboardSyncNotificationsEnabled: Bool
+    public var webShareNotificationsEnabled: Bool
     public var pinEnabled: Bool
-    public var pinCode: String
     public var favoriteDevices: [String]
+    public var operationLogEnabled: Bool
 
     public init(
         version: Int = airLaneConfigurationVersion,
@@ -67,9 +177,13 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         transportPreference: TransportPreference = .https,
         historyLimitPerDirection: Int = 30,
         notificationsEnabled: Bool = true,
+        incomingRequestNotificationsEnabled: Bool = true,
+        transferResultNotificationsEnabled: Bool = true,
+        clipboardSyncNotificationsEnabled: Bool = true,
+        webShareNotificationsEnabled: Bool = true,
         pinEnabled: Bool = false,
-        pinCode: String = "",
-        favoriteDevices: [String] = []
+        favoriteDevices: [String] = [],
+        operationLogEnabled: Bool = true
     ) {
         self.version = version
         self.preferredTargetID = preferredTargetID
@@ -85,14 +199,21 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         self.transportPreference = transportPreference
         self.historyLimitPerDirection = historyLimitPerDirection
         self.notificationsEnabled = notificationsEnabled
+        self.incomingRequestNotificationsEnabled = incomingRequestNotificationsEnabled
+        self.transferResultNotificationsEnabled = transferResultNotificationsEnabled
+        self.clipboardSyncNotificationsEnabled = clipboardSyncNotificationsEnabled
+        self.webShareNotificationsEnabled = webShareNotificationsEnabled
         self.pinEnabled = pinEnabled
-        self.pinCode = pinCode
         self.favoriteDevices = favoriteDevices
+        self.operationLogEnabled = operationLogEnabled
     }
 
-    // Configurations persisted before the notifications, PIN, and favorite
-    // device fields existed lack those keys; they decode with the defaults
-    // instead of failing the strict decode and discarding the whole file.
+    // Configurations persisted before the notification master switch, its
+    // four category flags, the PIN gate switch, and the favorite device
+    // fields existed lack those keys; they decode with the defaults instead
+    // of failing the strict decode and discarding the whole file. The PIN
+    // secret itself lives in the keychain (PinSecretStoring), never in this
+    // file; a legacy pinCode key is an unknown key and is ignored here.
     // All other keys stay strict.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -110,9 +231,13 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         transportPreference = try container.decode(TransportPreference.self, forKey: .transportPreference)
         historyLimitPerDirection = try container.decode(Int.self, forKey: .historyLimitPerDirection)
         notificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
+        incomingRequestNotificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .incomingRequestNotificationsEnabled) ?? true
+        transferResultNotificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .transferResultNotificationsEnabled) ?? true
+        clipboardSyncNotificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardSyncNotificationsEnabled) ?? true
+        webShareNotificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .webShareNotificationsEnabled) ?? true
         pinEnabled = try container.decodeIfPresent(Bool.self, forKey: .pinEnabled) ?? false
-        pinCode = try container.decodeIfPresent(String.self, forKey: .pinCode) ?? ""
         favoriteDevices = try container.decodeIfPresent([String].self, forKey: .favoriteDevices) ?? []
+        operationLogEnabled = try container.decodeIfPresent(Bool.self, forKey: .operationLogEnabled) ?? true
     }
 
     public func normalized() throws -> AirLaneRuntimeConfiguration {
@@ -126,7 +251,6 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         let preferredTargetID = preferredTargetID?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let downloadDestination = downloadDestination.trimmingCharacters(in: .whitespacesAndNewlines)
         let mediaDestination = mediaDestination.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pinCode = pinCode.trimmingCharacters(in: .whitespacesAndNewlines)
         let favoriteDevices = Set(
             favoriteDevices
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -172,9 +296,13 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
             transportPreference: transportPreference,
             historyLimitPerDirection: historyLimitPerDirection,
             notificationsEnabled: notificationsEnabled,
+            incomingRequestNotificationsEnabled: incomingRequestNotificationsEnabled,
+            transferResultNotificationsEnabled: transferResultNotificationsEnabled,
+            clipboardSyncNotificationsEnabled: clipboardSyncNotificationsEnabled,
+            webShareNotificationsEnabled: webShareNotificationsEnabled,
             pinEnabled: pinEnabled,
-            pinCode: pinCode,
-            favoriteDevices: favoriteDevices
+            favoriteDevices: favoriteDevices,
+            operationLogEnabled: operationLogEnabled
         )
     }
 

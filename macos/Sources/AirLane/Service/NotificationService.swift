@@ -33,11 +33,13 @@ final class IncomingTransferDecisionChannel {
     /// 点击通知正文：聚焦确认弹窗（不裁决）。
     func focusAlert() {
         guard continuation != nil else { return }
-        NSApp.activate(ignoringOtherApps: true)
+        // 聚焦已有弹窗：activateAppBeforeModalPanel 仅条件化激活应用，聚焦前置由 makeKeyAndOrderFront 完成。
+        activateAppBeforeModalPanel()
         alert?.window.makeKeyAndOrderFront(nil)
     }
 
     /// runModal 返回（按钮点击或被通知动作打断）后结算：先到先得。
+    @discardableResult
     func settle(modalAccepted: Bool) -> Bool {
         let resolved = decision ?? modalAccepted
         continuation?.resume(returning: resolved)
@@ -66,6 +68,14 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
 
     private let isAvailable: Bool
     private var incomingChannel: IncomingTransferDecisionChannel?
+    /// category 注册串行队列：setNotificationCategories 迁后台执行
+    /// （主线程同步 XPC 是启动秒内 Security 告警最强嫌疑）；串行 FIFO
+    /// 保证快速连续重注册（语言切换）按派发顺序落地——最新一轮恒为
+    /// 最终生效值。
+    private let categoryRegistrationQueue = DispatchQueue(
+        label: "com.airlane.notification.category-registration",
+        qos: .userInitiated
+    )
 
     override init() {
         self.isAvailable = Bundle.main.bundleIdentifier != nil
@@ -73,15 +83,59 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
     }
 
     /// 启动期接线：delegate、category 注册与授权申请。
-    /// 动作标题按当前 app 语言注册，语言切换后下次启动生效。
     func activate() {
         guard isAvailable else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.setNotificationCategories(notificationCategories())
+        refreshCategories()
         center.requestAuthorization(options: [.alert, .sound]) { _, error in
             if let error {
                 FileLogger.log("⚠️ Notification authorization failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// 按当前 app 语言重注册 category，使新通知的动作标题即时跟随
+    /// 语言切换（语言变更点调用）。通知中心已展示的旧通知标题
+    /// 不追改——系统通知一经投递即不可变更。
+    /// 注册迁后台（串行队列）：setNotificationCategories 的主线程同步
+    /// XPC 是启动秒内 Security 告警最强嫌疑（启动路径 activate → 本方
+    /// 法）；后台化后主线程零阻塞，语言切换调用点同样受益。categories
+    /// 值快照捕获（无共享态）。
+    func refreshCategories() {
+        guard isAvailable else { return }
+        // nonisolated(unsafe)：UNNotificationCategory CF 桥类型未标
+        // Sendable；值快照跨线程交接线程安全（构造后不再可变，主线程
+        // 无后续触碰）。
+        nonisolated(unsafe) let categories = notificationCategories()
+        categoryRegistrationQueue.async {
+            UNUserNotificationCenter.current().setNotificationCategories(categories)
+        }
+    }
+
+    /// 系统授权现状（getNotificationSettings）：denied 时调用方据此在
+    /// 设置页与诊断摘要里如实展示，而不是让开关看起来「开着但什么都不
+    /// 发生」。返回 nil 表示本进程无通知能力（无 bundle 身份的无头语境）。
+    /// 回调形态供启动、激活、获焦、开关切换等 fire-and-forget 刷新路径使用。
+    func authorizationStatus(_ completion: @escaping @Sendable (UNAuthorizationStatus?) -> Void) {
+        guard isAvailable else {
+            completion(nil)
+            return
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            completion(settings.authorizationStatus)
+        }
+    }
+
+    /// 同一查询的 async 形态：诊断刷新链 await 返回后再组装摘要与结果
+    /// 弹框，弹框读到的授权行必是本次查询的落地值，不依赖回调竞态时序。
+    /// getNotificationSettings 无原生 async 重载，走 withCheckedContinuation
+    /// 桥接（恰一次 resume）。
+    func authorizationStatus() async -> UNAuthorizationStatus? {
+        guard isAvailable else { return nil }
+        return await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
             }
         }
     }
@@ -134,7 +188,27 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
         }
     }
 
-    /// 场景三：传输失败摘要通知。
+    /// 场景三（剪贴板文本到达）：无动作的普通通知——正文即文本预览，
+    /// 无落盘文件可揭示，不带 Show in Finder。
+    func postClipboardTextReceived(title: String, body: String) {
+        guard isAvailable else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "clipboard-received-\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error {
+                FileLogger.log("⚠️ Clipboard notification post failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// 场景四：传输失败摘要通知。
     func postTransferFailed(title: String, body: String) {
         guard isAvailable else { return }
         let content = UNMutableNotificationContent()
@@ -183,10 +257,19 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
         case Self.showInFinderActionIdentifier:
             revealInFinder(response.notification.request.content.userInfo)
         case UNNotificationDefaultActionIdentifier:
+            // 点击横幅正文分派：incoming＝聚焦确认弹窗；transferCompleted
+            // ＝Finder 揭示——与点「Show in Finder」按钮同一路径（系统通
+            // 知惯例，复用 revealInFinder 的 revealPaths userInfo 与
+            // fileExists guard）；剪贴板文本与失败通知无 category，维持无
+            // 动作（无落盘文件可揭示/无明确动作语义，不强造）。
             if response.notification.request.content.categoryIdentifier
                 == Self.incomingCategoryIdentifier
             {
                 incomingChannel?.focusAlert()
+            } else if response.notification.request.content.categoryIdentifier
+                == Self.transferCompletedCategoryIdentifier
+            {
+                revealInFinder(response.notification.request.content.userInfo)
             }
         default:
             break
@@ -202,7 +285,9 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
         NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
 
-    private func notificationCategories() -> Set<UNNotificationCategory> {
+    /// 当前语言下的通知 category 构造（incoming 裁决动作 + completed
+    /// 的 Finder 动作）。internal 供自测断言语言切换后的标题输出。
+    func notificationCategories() -> Set<UNNotificationCategory> {
         let incoming = UNNotificationCategory(
             identifier: Self.incomingCategoryIdentifier,
             actions: [

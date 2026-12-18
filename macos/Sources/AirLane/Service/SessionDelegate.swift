@@ -8,14 +8,21 @@ final class SessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendab
     private var fingerprintsByHost: [String: String]
     private var progressHandler: ProgressHandler?
     private var lastCertificateFingerprint: String?
+    private let clientCredential: URLCredential?
 
-    init(expectedFingerprint: String? = nil, host: String? = nil, onProgress: ProgressHandler? = nil) {
+    init(
+        expectedFingerprint: String? = nil,
+        host: String? = nil,
+        onProgress: ProgressHandler? = nil,
+        clientCredential: URLCredential? = nil
+    ) {
         if let expectedFingerprint, let host {
             self.fingerprintsByHost = [Self.normalizeHost(host): Self.normalizeFingerprint(expectedFingerprint)]
         } else {
             self.fingerprintsByHost = [:]
         }
         self.progressHandler = onProgress
+        self.clientCredential = clientCredential
         super.init()
     }
 
@@ -76,6 +83,19 @@ final class SessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         challenge: URLAuthenticationChallenge,
         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
+        // The peer requested a client certificate (LocalSend peers verify the
+        // sender's device identity). Present the loaded device credential;
+        // peers that never ask never trigger this challenge, so their
+        // handshake is unchanged.
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodClientCertificate {
+            if let clientCredential {
+                completionHandler(.useCredential, clientCredential)
+            } else {
+                completionHandler(.performDefaultHandling, nil)
+            }
+            return
+        }
+
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let serverTrust = challenge.protectionSpace.serverTrust else {
             completionHandler(.performDefaultHandling, nil)

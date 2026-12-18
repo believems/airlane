@@ -13,7 +13,7 @@ SwiftUI、Windows 走 WinUI 3，拒绝跨平台套壳。演进全在本仓 git �
 | macOS | Swift + SwiftUI（NSStatusItem 菜单栏，SwiftUI 负责设置与主窗口面），HTTP 层 Network.framework（NWListener）自实现，UDP 组播；macos/ 为 AirSend vendored fork，SwiftPM 零外部依赖 | 本机（ARM Mac）闭环验证 |
 | Windows | C# + WinUI 3（Windows App SDK），托盘 H.NotifyIcon，HTTP 层 ASP.NET Core Kestrel | 本机无 Windows——代码产出标注「未本机验证」，由持 Windows 环境的协作者回执编译/测试结果 |
 
-最低支持：macOS 15（fork 基线，Info.plist LSMinimumSystemVersion=15.0）/ Windows 10 1809（WinAppSDK）。
+最低支持：macOS 13（universal x86_64+arm64 构建，设置窗 14/15+ SwiftUI API 已条件化降级，Info.plist LSMinimumSystemVersion=13.0）/ Windows 10 1809（WinAppSDK）。
 
 ## GitHub 访问分工（本协作线铁律）
 
@@ -61,10 +61,13 @@ SwiftUI、Windows 走 WinUI 3，拒绝跨平台套壳。演进全在本仓 git �
 1. **讨论方案**——会话内对齐基本方向
 2. **`/brainstorming`** 完善设计（配合只读勘察摸现状，决策点以问答卡片提请
    BOSS 拍板）→ 设计稿入 `docs/superpowers/specs/`
-3. **`/requesting-code-review`** 评审 → **`/receiving-code-review`** 处理意见
-   （评审或计划发现设计问题，修正后回写设计稿）
+3. **评审闭环（BOSS 2026-12-13 强化铁律）**：所有设计在完成初版确认后必须
+   评审——`/requesting-code-review` 发起评审、按 `/receiving-code-review`
+   口径处理意见并**修复发现的问题**、修正后回写设计稿；**评审-修复闭环
+   未完成不得派工实施**。小功能/双端对齐件的设计同受约束，不因体量小豁免
 4. **方案正文同步 GitHub issue**——协作者看 issue 即知全貌，无需进会话
-5. **`/writing-plans`** 生成实施计划 → `docs/superpowers/plans/`（正文同步 issue）
+5. **`/writing-plans`** 生成实施计划 → `docs/superpowers/plans/`（正文同步 issue）；
+   实施计划初版确认后同受第 3 步评审闭环约束
 6. **后台子代理逐任务推进执行**（分层派发：macOS 域 / Windows 域 / 协议域）
 
 Bug 修复不经本链路，直接走 Bug 修复纪律。

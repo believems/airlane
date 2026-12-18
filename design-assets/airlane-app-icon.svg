@@ -1,27 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" role="img" aria-labelledby="title desc">
   <title id="title">AirLane</title>
-  <desc id="desc">AirLane app icon: a paper plane in aviation-blue gradients climbing toward the upper right, trailing three fading contrail arcs.</desc>
+  <desc id="desc">AirLane app icon: a paper plane in aviation-blue gradients climbing toward the upper right, two fold faces separated by a transparent slit, trailing one main and one echo fading contrail arc.</desc>
   <defs>
-    <linearGradient id="planeTop" x1="858" y1="168" x2="138" y2="610" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#7DB0FF"/>
-      <stop offset="1" stop-color="#3566E0"/>
+    <linearGradient id="planeTop" x1="872" y1="152" x2="128" y2="584" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8CBAFF"/>
+      <stop offset="1" stop-color="#3B6FE8"/>
     </linearGradient>
-    <linearGradient id="planeBottom" x1="858" y1="168" x2="712" y2="872" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#2E55D8"/>
-      <stop offset="1" stop-color="#1A3AA6"/>
+    <linearGradient id="planeBottom" x1="872" y1="152" x2="596" y2="888" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2C55D0"/>
+      <stop offset="1" stop-color="#16339B"/>
     </linearGradient>
-    <linearGradient id="trail" x1="80" y1="980" x2="460" y2="720" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#9CC5FF" stop-opacity="0"/>
-      <stop offset="0.55" stop-color="#9CC5FF" stop-opacity="0.4"/>
-      <stop offset="1" stop-color="#9CC5FF" stop-opacity="0.9"/>
+    <linearGradient id="trailMain" x1="500" y1="810" x2="150" y2="980" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7DB0FF" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#7DB0FF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="trailEcho" x1="540" y1="880" x2="240" y2="1005" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7DB0FF" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#7DB0FF" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <g transform="translate(53 -64)">
-    <path d="M100 900Q300 760 430 700" stroke="url(#trail)" stroke-width="26" stroke-linecap="round"/>
-    <path d="M60 980Q280 840 440 776" stroke="url(#trail)" stroke-width="18" stroke-linecap="round"/>
-    <path d="M150 990Q320 880 420 810" stroke="url(#trail)" stroke-width="13" stroke-linecap="round"/>
-    <path fill="url(#planeBottom)" d="M858 168L466 759L712 872Z"/>
-    <path fill="url(#planeTop)" d="M858 168L138 610L466 759Z"/>
-    <path d="M858 168L466 759" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="22" stroke-linecap="round"/>
+  <g transform="translate(0 -20)">
+    <path d="M 150 980 Q 330 910 500 810" fill="none" stroke="url(#trailMain)" stroke-width="34" stroke-linecap="round"/>
+    <path d="M 240 1005 Q 390 950 540 880" fill="none" stroke="url(#trailEcho)" stroke-width="20" stroke-linecap="round"/>
+    <path fill="url(#planeTop)" d="M 872 152 L 128 584 L 441 700 Z"/>
+    <path fill="url(#planeBottom)" d="M 872 152 L 463 716 L 596 888 Z"/>
   </g>
 </svg>

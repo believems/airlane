@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">AirLane 图标探索稿 · 纸飞机进化</title>
+  <desc id="desc">纸飞机：锐利机头向右上方爬升，双折面以透明缝隙分界（单色化后折面仍可见），机尾一主一辅两道渐隐航迹弧。透明底纯形状结构，可单色化作 macOS 模板图。</desc>
+  <defs>
+    <linearGradient id="planeTop" x1="872" y1="152" x2="128" y2="584" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8CBAFF"/>
+      <stop offset="1" stop-color="#3B6FE8"/>
+    </linearGradient>
+    <linearGradient id="planeBottom" x1="872" y1="152" x2="596" y2="888" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2C55D0"/>
+      <stop offset="1" stop-color="#16339B"/>
+    </linearGradient>
+    <linearGradient id="trailMain" x1="500" y1="810" x2="150" y2="980" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7DB0FF" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#7DB0FF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="trailEcho" x1="540" y1="880" x2="240" y2="1005" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7DB0FF" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#7DB0FF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0 -20)">
+    <path d="M 150 980 Q 330 910 500 810" fill="none" stroke="url(#trailMain)" stroke-width="34" stroke-linecap="round"/>
+    <path d="M 240 1005 Q 390 950 540 880" fill="none" stroke="url(#trailEcho)" stroke-width="20" stroke-linecap="round"/>
+    <path fill="url(#planeTop)" d="M 872 152 L 128 584 L 441 700 Z"/>
+    <path fill="url(#planeBottom)" d="M 872 152 L 463 716 L 596 888 Z"/>
+  </g>
+</svg>
