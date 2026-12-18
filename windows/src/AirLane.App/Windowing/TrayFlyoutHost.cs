@@ -14,12 +14,6 @@ static partial class TrayFlyoutHost
 {
     public static readonly WindowKey Key = WindowKey.Of("tray-flyout");
 
-    private const int WhMouseLl = 14;
-    private const int WmLButtonDown = 0x0201;
-    private const int WmRButtonDown = 0x0204;
-    private const int WmNclButtonDown = 0x00A1;
-    private const int GaRoot = 2;
-    private const int GaRootOwner = 3;
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
@@ -28,12 +22,8 @@ static partial class TrayFlyoutHost
     private static readonly TimeSpan ShowAnimationDuration = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan HideAnimationDuration = TimeSpan.FromMilliseconds(300);
 
-    private static readonly LowLevelMouseProc MouseProc = OnMouse;
     private static DateTime _hiddenUtc;
     private static DateTime _shownUtc;
-    private static bool _dismissQueued;
-    private static nint _mouseHook;
-    private static nint _flyoutHwnd;
     private static DispatcherQueueTimer? _pendingShowAnimation;
 
     public static bool IsOpen => TryFind() is { IsVisible: true };
@@ -74,7 +64,6 @@ static partial class TrayFlyoutHost
     public static void Close()
     {
         StopPendingShowAnimation();
-        StopClickAwayWatch();
         IsPinned = false;
         TryFind()?.Close();
     }
@@ -87,7 +76,7 @@ static partial class TrayFlyoutHost
             return;
         }
 
-        var (x, y) = BottomRight();
+        var (x, y) = InitialPosition();
         var animate = AnimationsEnabled();
         var window = ReactorApp.OpenWindow(
             new WindowSpec
@@ -116,23 +105,30 @@ static partial class TrayFlyoutHost
             },
             static () => new TrayFlyoutRoot());
         window.Deactivated += OnDeactivated;
+
         window.Closed += (_, _) =>
         {
             StopPendingShowAnimation();
-            StopClickAwayWatch();
             IsPinned = false;
             _hiddenUtc = DateTime.UtcNow;
+            // UAC-off 时窗口级 WM_DROPFILES 兜底随窗口销毁摘除（Dismiss
+            // 只是 Hide，subclass 保留供下次 Show 继续用）。
+            WmDropFilesTarget.TryDetach(window.NativeWindow);
         };
+        // UAC-off（XAML 拖拽面失效）时挂窗口级 WM_DROPFILES 兜底：drop
+        // 路由到主壳 sink 入发送列表（主窗隐藏则拉起）。TryAttach 自带
+        // 窗口线程调度，托盘线程开 flyout 亦安全。
+        if (UacPolicy.NativeDropFallbackActive)
+            WmDropFilesTarget.TryAttach(window.NativeWindow);
         Show(window, animate);
     }
 
     private static void Show(ReactorWindow window, bool? animate = null)
     {
         StopPendingShowAnimation();
-        var (x, y) = BottomRight();
         var shouldAnimate = animate ?? AnimationsEnabled();
         window.Hide();
-        window.SetPosition(x, y);
+        PositionAtAnchor(window);
         if (!shouldAnimate || !TryStartShowAnimation(window))
         {
             SetPanelOpacity(window, 1);
@@ -141,13 +137,46 @@ static partial class TrayFlyoutHost
 
         FocusFlyout(window);
         _shownUtc = DateTime.UtcNow;
-        StartClickAwayWatch(window);
+    }
+
+    // 锚托盘图标矩形上方：物理像素直接落位（免 SetPosition 按窗口当前 DPI
+    // 换算的漂移）；图标矩形不可得（收进溢出区等）退化为工作区右下角。
+    private static void PositionAtAnchor(ReactorWindow window)
+    {
+        if (TrayIconLocator.TryGetIconAnchor(out var icon, out var work, out var dpi))
+        {
+            var (x, y) = TrayFlyoutPlacement.AnchorAboveIcon(
+                icon, work, dpi,
+                AppLayout.TrayFlyoutWidth, AppLayout.TrayFlyoutHeight, AppLayout.TrayFlyoutGap);
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window.NativeWindow);
+            if (hwnd != 0 && MoveWindow(hwnd, x, y))
+                return;
+
+            var (dipX, dipY) = TrayFlyoutPlacement.PhysicalToDip(x, y, dpi);
+            window.SetPosition(dipX, dipY);
+            return;
+        }
+
+        var (fallbackX, fallbackY) = BottomRight();
+        window.SetPosition(fallbackX, fallbackY);
+    }
+
+    private static (double X, double Y) InitialPosition()
+    {
+        if (TrayIconLocator.TryGetIconAnchor(out var icon, out var work, out var dpi))
+        {
+            var (x, y) = TrayFlyoutPlacement.AnchorAboveIcon(
+                icon, work, dpi,
+                AppLayout.TrayFlyoutWidth, AppLayout.TrayFlyoutHeight, AppLayout.TrayFlyoutGap);
+            return TrayFlyoutPlacement.PhysicalToDip(x, y, dpi);
+        }
+
+        return BottomRight();
     }
 
     private static void Dismiss(ReactorWindow window)
     {
         StopPendingShowAnimation();
-        StopClickAwayWatch();
         _hiddenUtc = DateTime.UtcNow;
         if (window.IsVisible && (!AnimationsEnabled() || !TryStartHideAnimation(window)))
             window.Hide();
@@ -349,28 +378,6 @@ static partial class TrayFlyoutHost
         Dismiss(window);
     }
 
-    private static void QueueDismiss(ReactorWindow window)
-    {
-        if (_dismissQueued)
-            return;
-
-        var queue = DispatcherQueue.GetForCurrentThread()
-                    ?? window.NativeWindow.DispatcherQueue;
-        if (queue is null)
-        {
-            Dismiss(window);
-            return;
-        }
-
-        _dismissQueued = true;
-        queue.TryEnqueue(() =>
-        {
-            _dismissQueued = false;
-            if (!IsPinned && window.IsVisible)
-                Dismiss(window);
-        });
-    }
-
     private static void FocusFlyout(ReactorWindow window)
     {
         var native = window.NativeWindow;
@@ -404,48 +411,6 @@ static partial class TrayFlyoutHost
         }
     }
 
-    private static void StartClickAwayWatch(ReactorWindow window)
-    {
-        StopClickAwayWatch();
-        var native = window.NativeWindow;
-
-        _flyoutHwnd = WinRT.Interop.WindowNative.GetWindowHandle(native);
-        _mouseHook = SetWindowsHookExW(WhMouseLl, MouseProc, GetModuleHandleW(null), 0);
-    }
-
-    private static void StopClickAwayWatch()
-    {
-        if (_mouseHook != 0)
-        {
-            UnhookWindowsHookEx(_mouseHook);
-            _mouseHook = 0;
-        }
-
-        _flyoutHwnd = 0;
-    }
-
-    private static nint OnMouse(int nCode, nint wParam, nint lParam)
-    {
-        if (nCode < 0
-            || _flyoutHwnd == 0
-            || IsPinned
-            || DateTime.UtcNow - _shownUtc < TimeSpan.FromMilliseconds(250)
-            || wParam is not (WmLButtonDown or WmRButtonDown or WmNclButtonDown))
-            return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
-        var info = Marshal.PtrToStructure<MsllHookStruct>(lParam);
-        var target = WindowFromPoint(info.Point);
-        if (!IsUnderFlyout(target) && TryFind() is { IsVisible: true } window)
-            QueueDismiss(window);
-
-        return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
-    }
-
-    private static bool IsUnderFlyout(nint hwnd) =>
-        hwnd != 0
-        && (hwnd == _flyoutHwnd
-            || GetAncestor(hwnd, GaRoot) == _flyoutHwnd
-            || GetAncestor(hwnd, GaRootOwner) == _flyoutHwnd);
-
     private static ReactorWindow? TryFind()
     {
         foreach (var window in ReactorApp.Windows)
@@ -460,50 +425,10 @@ static partial class TrayFlyoutHost
     private static (double X, double Y) BottomRight()
     {
         var work = ReactorDisplay.Primary.WorkAreaDip;
-        return (
-            work.X + work.Width - AppLayout.TrayFlyoutWidth - AppLayout.TrayFlyoutGap,
-            work.Y + work.Height - AppLayout.TrayFlyoutHeight - AppLayout.TrayFlyoutGap);
+        return TrayFlyoutPlacement.BottomRightOfWorkArea(
+            work.X, work.Y, work.Width, work.Height,
+            AppLayout.TrayFlyoutWidth, AppLayout.TrayFlyoutHeight, AppLayout.TrayFlyoutGap);
     }
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate nint LowLevelMouseProc(int nCode, nint wParam, nint lParam);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MsllHookStruct
-    {
-        public NativePoint Point;
-        public int MouseData;
-        public int Flags;
-        public int Time;
-        public nint ExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativePoint
-    {
-        public int X;
-        public int Y;
-    }
-
-    [LibraryImport("user32.dll")]
-    private static partial nint SetWindowsHookExW(
-        int idHook, [MarshalAs(UnmanagedType.FunctionPtr)] LowLevelMouseProc lpfn, nint hMod, uint dwThreadId);
-
-    [LibraryImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool UnhookWindowsHookEx(nint hhk);
-
-    [LibraryImport("user32.dll")]
-    private static partial nint CallNextHookEx(nint hhk, int nCode, nint wParam, nint lParam);
-
-    [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial nint GetModuleHandleW(string? lpModuleName);
-
-    [LibraryImport("user32.dll")]
-    private static partial nint WindowFromPoint(NativePoint point);
-
-    [LibraryImport("user32.dll")]
-    private static partial nint GetAncestor(nint hWnd, int gaFlags);
 
     [LibraryImport("user32.dll")]
     private static partial nint GetForegroundWindow();

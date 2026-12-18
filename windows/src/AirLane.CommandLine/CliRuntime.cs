@@ -24,6 +24,9 @@ interface ICliRuntime
     Task<CliHistory[]> HistoryAsync(CancellationToken token);
     Task RemoveHistoryAsync(Guid? id, CancellationToken token);
     Task RecordReceiveAsync(IncomingTransferRequest request, ReceiveOutcome.Completed result, CancellationToken token);
+    Task<string?> DevicePinAsync(string fingerprint, CancellationToken token);
+    /// <summary>作废设备级 PIN 记忆（CLI send 携带记忆值被 401 否定时的写面，与 GUI 链同规）。</summary>
+    Task InvalidateDevicePinAsync(string fingerprint, CancellationToken token);
     Task DismissIncomingAsync(Guid id, CancellationToken token);
     IDisposable BeginReceiveWatch();
     Task OpenAppAsync(string? favorite, Guid? history, CancellationToken token);

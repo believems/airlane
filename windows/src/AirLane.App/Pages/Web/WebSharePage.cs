@@ -19,8 +19,6 @@ sealed class WebSharePage : Component<WebSharePageProps>
         var (autoAccept, setAutoAccept) = UseState(false);
         var (pin, setPin) = UseState<string?>(null);
         var (pinDialogOpen, setPinDialogOpen) = UseState(false);
-        var (encrypted, setEncrypted) = UseState(
-            Props is { Mode: WebShareMode.Send, Runtime.Identity.Protocol: LocalSendProtocol.Https });
         var (qrUrl, setQrUrl) = UseState<string?>(null);
         var (zoomUrl, setZoomUrl) = UseState<string?>(null);
         var (copyFeedbackVersions, updateCopyFeedbackVersions) =
@@ -48,17 +46,11 @@ sealed class WebSharePage : Component<WebSharePageProps>
         });
 
         UseNavigationLifecycle(
-            onNavigatedTo: _ =>
-            {
-                if (Props.Mode == WebShareMode.Receive)
-                    Props.SetHttpsOverride(encrypted);
-            },
             onNavigatedFrom: _ =>
             {
                 shareSource.Current?.Dispose();
                 shareSource.Current = null;
                 node?.StopWebShare();
-                Props.SetHttpsOverride(null);
             });
 
         UseEffect(() =>
@@ -104,13 +96,13 @@ sealed class WebSharePage : Component<WebSharePageProps>
             }
         }, node, Props.Runtime.NodeState, Props.Mode);
 
-        var https = encrypted;
-        var port = Props.Runtime.Identity?.Port ?? Props.Settings.Port;
+        // Web 分享走独立明文 HTTP 服务（协议约定 53319）：与主服务端口/加密档无关，
+        // 浏览器访问免自签证书警告。多个私有 IPv4 全列出，无地址时退回环地址。
         var urls = AppNetworkAddresses.ListWebShareIpv4(Props.Settings)
-            .Select(address => $"{(https ? "https" : "http")}://{address}:{port}")
+            .Select(static address => $"http://{address}:{LocalSendOptions.DefaultWebSharePort}/")
             .ToArray();
         if (urls.Length == 0)
-            urls = [$"{(https ? "https" : "http")}://127.0.0.1:{port}"];
+            urls = [$"http://127.0.0.1:{LocalSendOptions.DefaultWebSharePort}/"];
 
         Element requestBody = share.Requests switch
         {
@@ -128,7 +120,7 @@ sealed class WebSharePage : Component<WebSharePageProps>
                             .SemiBold(),
                         VStack(8, [
                             .. urls.Select(url =>
-                                LinkBar(
+                                Components.Web.WebShareLinkBar.LinkBar(
                                     t,
                                     url,
                                     CollectionExtensions.GetValueOrDefault(copyFeedbackVersions, url, 0),
@@ -137,22 +129,17 @@ sealed class WebSharePage : Component<WebSharePageProps>
                                     setZoomUrl,
                                     () => ShareLink(url)).WithKey(url))
                         ]),
+                        share.ListenError is null
+                            ? null
+                            : TextBlock(t.Message(
+                                    new("App", "WebShareListenError"),
+                                    ("error", share.ListenError),
+                                    ("port", LocalSendOptions.DefaultWebSharePort)))
+                                .Foreground(Theme.SystemCritical)
+                                .TextWrapping(TextWrapping.WrapWholeWords),
                         VStack(8,
                             BodyStrong(t.Message(new("App", "WebShareRequests"))),
                             requestBody),
-                        CheckBox(
-                            (bool?)encrypted,
-                            value =>
-                            {
-                                setEncrypted(value);
-                                Props.SetHttpsOverride(value);
-                            },
-                            t.Message(new("App", "WebShareEncryption"))),
-                        encrypted
-                            ? TextBlock(t.Message(new("App", "WebShareEncryptionHint")))
-                                .Foreground(Theme.SystemCaution)
-                                .TextWrapping(TextWrapping.WrapWholeWords)
-                            : null,
                         CheckBox(
                             (bool?)autoAccept,
                             value =>
@@ -229,51 +216,6 @@ sealed class WebSharePage : Component<WebSharePageProps>
             updateCopyFeedbackVersions(current => current.SetItem(url, version));
         }
     }
-
-    private static Element LinkBar(
-        IntlAccessor t,
-        string url,
-        int copySuccessVersion,
-        Action copy,
-        Action<string> showQr,
-        Action<string?> setZoom,
-        Action share) =>
-        Border(
-                Grid(
-                        columns: [GridSize.Star(), GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Auto],
-                        rows: [GridSize.Auto],
-                        TextBlock(url)
-                            .TextTrimming(TextTrimming.CharacterEllipsis)
-                            .IsTextSelectionEnabled()
-                            .VAlign(VerticalAlignment.Center)
-                            .ToolTip(url)
-                            .Grid(column: 0),
-                        AnimatedButtons.CopyFeedback(
-                                copySuccessVersion,
-                                t.Message(new("App", "WebShareCopy")),
-                                copy,
-                                successAnnouncement: t.Message(new("App", "Copied")))
-                            .MinWidth(40)
-                            .MinHeight(40)
-                            .Grid(column: 1),
-                        AnimatedButtons.QrCode(
-                                t.Message(new("App", "WebShareQr")),
-                                () => showQr(url))
-                            .Grid(column: 2),
-                        AnimatedButtons.DisplayZoom(
-                                t.Message(new("App", "WebShareZoom")),
-                                () => setZoom(url))
-                            .Grid(column: 3),
-                        AnimatedButtons.Share(
-                                t.Message(new("App", "WebShareSystemShare")),
-                                share)
-                            .Grid(column: 4)) with
-                    {
-                        ColumnSpacing = 4,
-                    })
-            .Padding(horizontal: 16, vertical: 8)
-            .CornerRadius(8)
-            .Background(Theme.SubtleFill);
 
     private static Element RequestCard(IntlAccessor t, WebShareRequest request, LocalSendNode? node) =>
         Border(

@@ -11,6 +11,7 @@
 | 传输（TCP HTTP） | `53317`（TCP/UDP 同端口，均可配置） |
 | 备用发现（Legacy） | 向所有本地 IP 逐个 `POST /register` |
 | 传输加密 | HTTPS 自签证书（每设备即时生成） |
+| Web 分享（浏览器） | 独立明文 HTTP 服务，端口 `53319`（双端一致，不与 53317 主服务混挂） |
 
 注意：发现走 UDP 组播，**不是 mDNS/DNS-SD**，无服务名与 TXT 记录。
 
@@ -68,11 +69,14 @@ announce（仅组播 announce 携带，true 才触发对端回应）
 6. POST /cancel 可中止
 
 **Download 流**（接收方无 LocalSend 时）：
-发送方开 HTTP 服务器 → 浏览器访问 `http://<ip>:<port>` → POST
-/prepare-download 获取列表（可带 sessionId 刷新恢复）→ GET /download 并行取文件。
+发送方开独立明文 HTTP 服务器（端口 53319）→ 浏览器访问
+`http://<ip>:53319` → POST /prepare-download 获取列表（可带 sessionId
+刷新恢复）→ GET /download 并行取文件。
 
 **关键约束**：Download API（浏览器下载）必须走**未加密 HTTP**——浏览器拒绝
-自签证书。
+自签证书。Web 分享监听生命周期为**分享开启期间**（双端一致）：分享开→
+监听 53319，分享关→停止监听且端口释放，随下次开启重绑；53319 固定
+不做配置。
 
 ## 兼容性
 

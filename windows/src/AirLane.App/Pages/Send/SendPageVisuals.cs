@@ -35,16 +35,24 @@ static class SendPageVisuals
                 ? "DropFilesOrFoldersAnywhere"
                 : "DropFilesOrFolders"));
 
+        // 空态正文 alignSelf 取 Stretch＝左对齐到内容左缘（与卡标题同左内
+        // 边距），字阶降为正文档＋次要灰——不得压过卡标题（BodyStrong）；
+        // 插图 alignSelf 居中保持视觉锚。
         return (FlexColumn(
                     Image("ms-appx:///Assets/FileDrop.svg")
                         .Size(192, 112)
+                        .Flex(alignSelf: FlexAlign.Center)
                         .AccessibilityHidden(),
-                    Subtitle(dropText),
+                    Body(dropText)
+                        .Foreground(Theme.SecondaryText)
+                        .TextWrapping(TextWrapping.WrapWholeWords)
+                        .Flex(alignSelf: FlexAlign.Stretch),
                     pickerMessage == nothingSelected
                         ? null
                         : Caption(pickerMessage)
                             .Foreground(Theme.SecondaryText)
-                            .TextWrapping(TextWrapping.WrapWholeWords)) with
+                            .TextWrapping(TextWrapping.WrapWholeWords)
+                            .Flex(alignSelf: FlexAlign.Stretch)) with
         {
             RowGap = 12,
             AlignItems = FlexAlign.Center,
@@ -63,7 +71,9 @@ static class SendPageVisuals
         Action onDetails,
         Action onFavorite,
         Action onVerify,
-        IntlAccessor t)
+        IntlAccessor t,
+        bool? selectionState = null,
+        Action<bool>? onToggleSelection = null)
     {
         var displayName = favorite?.Name ?? device.Alias;
         var favoriteCommand = new Command
@@ -91,14 +101,16 @@ static class SendPageVisuals
                 OnClick: onClick,
                 AutomationName: t.Message(new("App", "SendToDevice"), ("device", displayName)),
                 IsEnabled: isEnabled,
-                TrailingReserve: 64,
                 SecondaryGlyph: AppIcons.Details,
                 SecondaryAutomationName: t.Message(
                     new("App", "OpenDeviceDetails"),
                     ("device", displayName)),
                 OnSecondaryClick: _ => onDetails(),
                 IsFavorite: favorite is not null,
-                NavigationAnimationKey: DeviceDetailsAnimationKey(device.Fingerprint)))
+                NavigationAnimationKey: DeviceDetailsAnimationKey(device.Fingerprint),
+                SelectionState: selectionState,
+                OnToggleSelection: onToggleSelection,
+                SelectionLabel: t.Message(new("App", "SendToDevice"), ("device", displayName))))
             .WithContextFlyout(MenuItems(
                 MenuItem(favoriteCommand),
                 MenuItem(verifyCommand)));
@@ -119,24 +131,23 @@ static class SendPageVisuals
         IntlAccessor t,
         LocalSendNodeState state,
         string? discoveryWarning,
-        bool isWideLayout,
         Element? searchingAnimation = null)
     {
         var description = state switch
         {
             LocalSendNodeState.Running =>
                 t.Message(new("App", discoveryWarning is not null ? "DiscoveryScanHint" : "SameNetworkHint")),
-            LocalSendNodeState.Faulted => t.Message(new("App", "PortInUseHint")),
+            LocalSendNodeState.Faulted => t.Message(new("App", "PortInUseHint"), ("port", LocalSendOptions.DefaultPort)),
             LocalSendNodeState.Created or LocalSendNodeState.Stopped or LocalSendNodeState.Disposed =>
                 t.Message(new("App", "StartServerToDiscover")),
             LocalSendNodeState.Starting or LocalSendNodeState.Stopping => null,
         };
 
-        // Keep text independent of the illustration's anchor. Wide cards place
-        // that anchor lower; compact cards retain their existing proportions.
+        // 插图占剩余高度（Star），文本行随内容自适应（Auto）——底缘永不
+        // 被容器裁切；运行态追加刷新重试引导行。
         return Grid(
                 columns: [GridSize.Star()],
-                rows: [GridSize.Star(isWideLayout ? 3 : 1), GridSize.Star(isWideLayout ? 2 : 1)],
+                rows: [GridSize.Star(), GridSize.Auto],
                 (searchingAnimation ?? Component<SendDiscoveryVisual, SendDiscoveryVisualProps>(new(state)))
                     .HAlign(HorizontalAlignment.Center)
                     .VAlign(VerticalAlignment.Bottom)
@@ -156,7 +167,13 @@ static class SendPageVisuals
                         description is null ? null : TextBlock(description)
                             .Foreground(Theme.SecondaryText)
                             .TextAlignment(TextAlignment.Center)
-                            .TextWrapping(TextWrapping.WrapWholeWords))
+                            .TextWrapping(TextWrapping.WrapWholeWords),
+                        state == LocalSendNodeState.Running
+                            ? Caption(t.Message(new("App", "DevicesEmptyHint")))
+                                .Foreground(Theme.SecondaryText)
+                                .TextAlignment(TextAlignment.Center)
+                                .TextWrapping(TextWrapping.WrapWholeWords)
+                            : null)
                     .Margin(top: 12)
                     .VAlign(VerticalAlignment.Top)
                     .Grid(row: 1));

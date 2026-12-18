@@ -25,5 +25,8 @@ static class AppWindows
         // Keep the custom ShellTitleBar active when tray actions update the window spec.
         ExtendsContentIntoTitleBar = true,
         ShowInTaskbar = !startHidden,
+        // 托盘启动跳过内容挂载后的自动激活：OpenWindow→Hide 的间隙里
+        // 窗口会闪现一帧未合成的空白透明窗口，不激活即不经过该可见帧。
+        ActivateOnOpen = !startHidden,
     };
 }

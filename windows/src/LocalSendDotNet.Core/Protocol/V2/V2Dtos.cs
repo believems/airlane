@@ -6,6 +6,9 @@ internal static class V2Constants
 {
     public const string Version = "2.2";
     public const string BasePath = "/api/localsend/v2";
+
+    /// <summary>LocalSend v2 固定组播发现端口（组播收/发绑定与目标单源，协议常量）。</summary>
+    public const int DiscoveryPort = 53317;
 }
 
 internal sealed class DeviceInfoDto

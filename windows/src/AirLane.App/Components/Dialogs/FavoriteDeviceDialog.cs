@@ -1,4 +1,5 @@
 using System.Net;
+using LocalSendDotNet;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
@@ -53,7 +54,7 @@ sealed class FavoriteDeviceDialog : Component<FavoriteDeviceDialogProps>
                                 ? null
                                 : t.Message(new("App", "InvalidIpAddress"))),
                         FormField(
-                            TextBox(port, setPort, placeholderText: "53317")
+                            TextBox(port, setPort, placeholderText: LocalSendOptions.DefaultPort.ToString())
                                 .NumericInput()
                                 .AutomationName(t.Message(new("App", "FavoritePort"))),
                             label: t.Message(new("App", "Port")),

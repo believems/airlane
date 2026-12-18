@@ -13,9 +13,10 @@ sealed record AppRuntimeState(
     string? DiscoveryWarning,
     string? AppliedReceivePin,
     IReadOnlyList<string>? AppliedNetworkWhitelist,
-    IReadOnlyList<string>? AppliedNetworkBlacklist)
+    IReadOnlyList<string>? AppliedNetworkBlacklist,
+    int? AppliedPort)
 {
-    public System.Collections.Immutable.ImmutableHashSet<Guid> AcceptedTextRequests { get; init; } = [];
+    public System.Collections.Immutable.ImmutableHashSet<Guid> AcceptedOverlayRequests { get; init; } = [];
 
     public static readonly AppRuntimeState Initial = new(
         LocalSendNodeState.Created,
@@ -28,7 +29,8 @@ sealed record AppRuntimeState(
         DiscoveryWarning: null,
         AppliedReceivePin: null,
         AppliedNetworkWhitelist: null,
-        AppliedNetworkBlacklist: null);
+        AppliedNetworkBlacklist: null,
+        AppliedPort: null);
 }
 
 union AppRuntimeAction(
@@ -39,7 +41,7 @@ union AppRuntimeAction(
     AppRuntimeAction.DevicesChanged,
     AppRuntimeAction.Refreshed,
     AppRuntimeAction.IncomingAdded,
-    AppRuntimeAction.IncomingTextAccepted,
+    AppRuntimeAction.IncomingOverlayAccepted,
     AppRuntimeAction.IncomingDismissed,
     AppRuntimeAction.ErrorReported,
     AppRuntimeAction.Failed)
@@ -58,7 +60,8 @@ union AppRuntimeAction(
         string? AppliedReceivePin,
         string? DiscoveryWarning,
         IReadOnlyList<string>? AppliedNetworkWhitelist,
-        IReadOnlyList<string>? AppliedNetworkBlacklist);
+        IReadOnlyList<string>? AppliedNetworkBlacklist,
+        int AppliedPort);
 
     public sealed record DevicesChanged(
         IReadOnlyList<LocalSendDevice> Devices,
@@ -70,7 +73,7 @@ union AppRuntimeAction(
 
     public sealed record IncomingAdded(IncomingTransferRequest Request);
 
-    public sealed record IncomingTextAccepted(Guid RequestId);
+    public sealed record IncomingOverlayAccepted(Guid RequestId);
 
     public sealed record IncomingDismissed(Guid RequestId);
 
@@ -90,7 +93,7 @@ static class LocalSendNodeRuntimeReducer
     {
         AppRuntimeAction.Starting => state with
         {
-            AcceptedTextRequests = [],
+            AcceptedOverlayRequests = [],
             NodeState = LocalSendNodeState.Starting,
             Devices = [],
             IncomingTransfers = [],
@@ -99,7 +102,7 @@ static class LocalSendNodeRuntimeReducer
         },
         AppRuntimeAction.Stopping => state with
         {
-            AcceptedTextRequests = [],
+            AcceptedOverlayRequests = [],
             NodeState = LocalSendNodeState.Stopping,
             Devices = [],
             IncomingTransfers = [],
@@ -108,7 +111,7 @@ static class LocalSendNodeRuntimeReducer
         },
         AppRuntimeAction.Stopped => state with
         {
-            AcceptedTextRequests = [],
+            AcceptedOverlayRequests = [],
             NodeState = LocalSendNodeState.Stopped,
             Devices = [],
             IncomingTransfers = [],
@@ -126,6 +129,7 @@ static class LocalSendNodeRuntimeReducer
             DiscoveryWarning = started.DiscoveryWarning,
             AppliedNetworkWhitelist = started.AppliedNetworkWhitelist,
             AppliedNetworkBlacklist = started.AppliedNetworkBlacklist,
+            AppliedPort = started.AppliedPort,
         },
         AppRuntimeAction.DevicesChanged changed => state with
         {
@@ -144,15 +148,15 @@ static class LocalSendNodeRuntimeReducer
         },
         AppRuntimeAction.IncomingDismissed dismissed => state with
         {
-            AcceptedTextRequests = state.AcceptedTextRequests.Remove(dismissed.RequestId),
+            AcceptedOverlayRequests = state.AcceptedOverlayRequests.Remove(dismissed.RequestId),
             IncomingTransfers = (IncomingTransferRequest[])
             [
                 .. state.IncomingTransfers.Where(request => request.RequestId != dismissed.RequestId)
             ],
         },
-        AppRuntimeAction.IncomingTextAccepted accepted => state with
+        AppRuntimeAction.IncomingOverlayAccepted accepted => state with
         {
-            AcceptedTextRequests = state.AcceptedTextRequests.Add(accepted.RequestId),
+            AcceptedOverlayRequests = state.AcceptedOverlayRequests.Add(accepted.RequestId),
         },
         AppRuntimeAction.ErrorReported reported => state with { Error = reported.Message },
         AppRuntimeAction.Failed failed => state with

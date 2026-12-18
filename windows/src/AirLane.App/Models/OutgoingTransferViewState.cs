@@ -55,5 +55,6 @@ union OutgoingTransferViewState(
 
 sealed record OutgoingPinPrompt(
     string? Error,
-    Action<string> Submit,
+    /// <summary>提交输入：第二参＝「记住此设备」勾选位（勾 ⇒ 重试成功终态才 SetPin 落库）。</summary>
+    Action<string, bool> Submit,
     Action Cancel);

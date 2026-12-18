@@ -76,7 +76,10 @@ public sealed class PinSecurityTests
             Assert.AreEqual(LocalSendNodeState.Running, receiver.State);
             Assert.AreEqual(LocalSendNodeState.Running, sender.State);
             Assert.IsEmpty(receiver.GetPendingIncomingTransfers());
-            Assert.IsEmpty(Directory.EnumerateFiles(receiverOptions.DownloadDirectory, "*", SearchOption.AllDirectories).ToArray());
+            // 接受成功的普通文本经上传落盘（message.txt 同名去重递增），被拒
+            // 的尝试零落盘。
+            foreach (var file in Directory.EnumerateFiles(receiverOptions.DownloadDirectory, "*", SearchOption.AllDirectories))
+                Assert.AreEqual(Content, await File.ReadAllTextAsync(file, deadline.Token));
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -93,7 +96,7 @@ public sealed class PinSecurityTests
             await using var node = new LocalSendNode(options);
             await node.StartAsync();
             await node.StartWebShareAsync([new SendTextItem(Content, "secret.txt")], new() { Pin = Pin, AutoAccept = true });
-            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{options.Port}"), Timeout = TimeSpan.FromSeconds(5) };
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{options.WebSharePort}"), Timeout = TimeSpan.FromSeconds(5) };
             for (var index = 0; index < 4; index++)
                 await AssertPrepareStatusAsync(client, null, HttpStatusCode.Unauthorized);
             for (var index = 0; index < 2; index++)
@@ -143,7 +146,7 @@ public sealed class PinSecurityTests
             await using var node = new LocalSendNode(options);
             await node.StartAsync();
             await node.StartWebReceiveAsync(new() { Pin = Pin, AutoAccept = true });
-            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{options.Port}"), Timeout = TimeSpan.FromSeconds(5) };
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{options.WebSharePort}"), Timeout = TimeSpan.FromSeconds(5) };
             for (var index = 0; index < 4; index++)
                 await AssertWebUploadDeniedAsync(client, node, null, HttpStatusCode.Unauthorized);
             for (var index = 0; index < 2; index++)
@@ -152,10 +155,10 @@ public sealed class PinSecurityTests
 
             if (successfulReset)
             {
-                Assert.IsTrue(await UploadWithPinAsync(client, "receive-1.txt"));
+                Assert.IsTrue(await UploadWithPinAsync(client, MainBase(options), "receive-1.txt"));
                 for (var index = 0; index < 2; index++)
                     await AssertWebUploadDeniedAsync(client, node, "0000", HttpStatusCode.Unauthorized);
-                Assert.IsTrue(await UploadWithPinAsync(client, "receive-2.txt"));
+                Assert.IsTrue(await UploadWithPinAsync(client, MainBase(options), "receive-2.txt"));
             }
             else
             {
@@ -164,7 +167,7 @@ public sealed class PinSecurityTests
                     await AssertWebUploadDeniedAsync(client, node, supplied, HttpStatusCode.TooManyRequests);
                 Assert.IsEmpty(Directory.EnumerateFiles(options.DownloadDirectory, "*", SearchOption.AllDirectories).ToArray());
                 var recovery = Stopwatch.StartNew();
-                while (!await UploadWithPinAsync(client, "receive-1.txt"))
+                while (!await UploadWithPinAsync(client, MainBase(options), "receive-1.txt"))
                 {
                     Assert.IsLessThan(TimeSpan.FromSeconds(5), recovery.Elapsed, "Web receive PIN lock did not expire on the same node.");
                     await Task.Delay(50);
@@ -198,7 +201,7 @@ public sealed class PinSecurityTests
             await using var node = new LocalSendNode(options);
             await node.StartAsync();
             await node.StartWebShareAsync([new SendTextItem(Content, "secret.txt")], new() { Pin = Pin, AutoAccept = true });
-            var target = new Uri($"http://127.0.0.1:{options.Port}");
+            var target = new Uri($"http://127.0.0.1:{options.WebSharePort}");
             using var lockedClient = CreateBoundClient(target, IPAddress.Loopback);
             using var independentClient = CreateBoundClient(target, IPAddress.Parse("127.0.0.2"));
             for (var index = 0; index < 3; index++)
@@ -229,7 +232,7 @@ public sealed class PinSecurityTests
             await using var node = new LocalSendNode(options);
             await node.StartAsync();
             await node.StartWebReceiveAsync(new() { Pin = Pin, AutoAccept = true });
-            var target = new Uri($"http://127.0.0.1:{options.Port}");
+            var target = new Uri($"http://127.0.0.1:{options.WebSharePort}");
             using var lockedClient = CreateBoundClient(target, IPAddress.Loopback);
             using var independentClient = CreateBoundClient(target, IPAddress.Parse("127.0.0.2"));
             for (var index = 0; index < 3; index++)
@@ -237,7 +240,7 @@ public sealed class PinSecurityTests
             await AssertWebUploadDeniedAsync(lockedClient, node, Pin, HttpStatusCode.TooManyRequests);
             Assert.IsEmpty(Directory.EnumerateFiles(options.DownloadDirectory, "*", SearchOption.AllDirectories).ToArray());
 
-            Assert.IsTrue(await UploadWithPinAsync(independentClient, "independent.txt"));
+            Assert.IsTrue(await UploadWithPinAsync(independentClient, MainBase(options), "independent.txt"));
             await AssertWebUploadDeniedAsync(lockedClient, node, Pin, HttpStatusCode.TooManyRequests);
             await AssertWebUploadDeniedAsync(lockedClient, node, null, HttpStatusCode.TooManyRequests);
             var file = Assert.ContainsSingle(Directory.EnumerateFiles(options.DownloadDirectory, "*", SearchOption.AllDirectories));
@@ -378,7 +381,7 @@ public sealed class PinSecurityTests
                 await node.StartWebReceiveAsync(new() { Pin = Pin, AutoAccept = true }, deadline.Token);
             else
                 await node.StartWebShareAsync([new SendTextItem(Content, "secret.txt")], new() { Pin = Pin, AutoAccept = true }, deadline.Token);
-            var target = new Uri($"http://127.0.0.1:{options.Port}");
+            var target = new Uri($"http://127.0.0.1:{options.WebSharePort}");
             var endpoint = upload ? "/api/localsend/v2/prepare-web-upload" : "/api/localsend/v2/prepare-download";
             for (var round = 0; round < 16; round++)
             {
@@ -408,7 +411,7 @@ public sealed class PinSecurityTests
             // The same share stays usable for a different source address; no
             // restart, lock expiry or replacement service hides the result.
             using var independentClient = CreateBoundClient(target, IPAddress.Parse("127.0.0.100"));
-            Assert.IsTrue(upload ? await UploadWithPinAsync(independentClient, "independent.txt") : await DownloadWithPinAsync(independentClient));
+            Assert.IsTrue(upload ? await UploadWithPinAsync(independentClient, MainBase(options), "independent.txt") : await DownloadWithPinAsync(independentClient));
             if (upload)
                 Assert.IsEmpty(node.GetWebShare().Requests, "Completed uploads must leave no pending browser request.");
             else
@@ -494,7 +497,7 @@ public sealed class PinSecurityTests
         Assert.IsEmpty(node.GetPendingIncomingTransfers());
     }
 
-    private static async Task<bool> UploadWithPinAsync(HttpClient client, string name)
+    private static async Task<bool> UploadWithPinAsync(HttpClient client, Uri mainBase, string name)
     {
         using var metadata = WebUploadMetadata(name);
         using var response = await client.PostAsync("/api/localsend/v2/prepare-web-upload?pin=" + Pin, metadata);
@@ -504,10 +507,14 @@ public sealed class PinSecurityTests
         var session = prepared.RootElement.GetProperty("sessionId").GetString();
         var token = prepared.RootElement.GetProperty("files").GetProperty("browser-file").GetString();
         using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(Content));
-        using var upload = await client.PostAsync($"/api/localsend/v2/upload?sessionId={session}&fileId=browser-file&token={token}", content);
+        // upload 属主服务端点，不在明文 Web 分享端口上。
+        using var upload = await client.PostAsync(
+            new Uri(mainBase, $"/api/localsend/v2/upload?sessionId={session}&fileId=browser-file&token={token}"), content);
         Assert.AreEqual(HttpStatusCode.OK, upload.StatusCode);
         return true;
     }
+
+    private static Uri MainBase(LocalSendOptions options) => new($"http://127.0.0.1:{options.Port}");
 
     private static StringContent WebUploadMetadata(string name) => new(JsonSerializer.Serialize(new
     {
@@ -548,7 +555,9 @@ public sealed class PinSecurityTests
             Assert.AreEqual(Content, Assert.ContainsSingle(request.Items).Preview);
             var received = (await receiver.AcceptAsync(request.RequestId, cancellationToken: lifetime.Token)).RequireCompleted();
             var item = Assert.ContainsSingle(received.Items);
-            Assert.IsNull(item.SavedPath);
+            // 普通文本带 preview 经上传落盘（prepare 短路判据收敛剪贴板三元组）。
+            Assert.IsNotNull(item.SavedPath);
+            Assert.AreEqual(Content, await File.ReadAllTextAsync(item.SavedPath, lifetime.Token));
             Assert.AreEqual((long)Encoding.UTF8.GetByteCount(Content), item.BytesTransferred);
             return await sending;
         }
@@ -599,12 +608,17 @@ public sealed class PinSecurityTests
         probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;
         probe.Stop();
+        using var webProbe = new TcpListener(IPAddress.Loopback, 0);
+        webProbe.Start();
+        var webPort = ((IPEndPoint)webProbe.LocalEndpoint).Port;
+        webProbe.Stop();
         return new LocalSendOptions
         {
             Alias = name,
             DataDirectory = Path.Combine(root, name, "identity"),
             DownloadDirectory = Path.Combine(root, name, "downloads"),
             Port = port,
+            WebSharePort = webPort,
             EnableHttps = https,
             ReceivePin = pin,
             PinLockoutDuration = pinLockout ?? TimeSpan.FromSeconds(2),

@@ -13,7 +13,6 @@ sealed record LocalSendNodeSession(
     Action StartOrRestart,
     Action<AppSettings> StartOrRestartWithSettings,
     Action Stop,
-    Action<bool?> SetHttpsOverride,
     Action<Guid> DismissIncoming,
     Func<string, Guid, Task<bool>> HandleIncomingActivationAsync);
 
@@ -34,7 +33,6 @@ static class LocalSendNodeHooks
         var (serverDesired, setServerDesired) = context.UseState(true);
         var (serverEpoch, updateServerEpoch) = context.UseReducer(0);
         var restartSettingsRef = context.UseRef<AppSettings?>();
-        var (httpsOverride, setHttpsOverride) = context.UseState<bool?>(null);
         var lifecycleRef = context.UseRef<LocalSendNodeLifecycle?>();
         var lifecycle = lifecycleRef.Current ??= new LocalSendNodeLifecycle();
         var incomingRef = context.UseRef<IncomingTransferCoordinator?>();
@@ -43,6 +41,12 @@ static class LocalSendNodeHooks
             () => lifecycle.CurrentNode,
             () => runtimeRef.Current,
             dispatchRuntime);
+        var autoSyncRef = context.UseRef<Services.Automation.AutoClipboardSync?>();
+        var autoSync = autoSyncRef.Current ??= new Services.Automation.AutoClipboardSync(
+            getIntl: () => intlRef.Current);
+        var screenshotSyncRef = context.UseRef<Services.Automation.AutoScreenshotSync?>();
+        var screenshotSync = screenshotSyncRef.Current ??= new Services.Automation.AutoScreenshotSync(
+            getIntl: () => intlRef.Current);
 
         context.UseEffect(() =>
         {
@@ -68,7 +72,7 @@ static class LocalSendNodeHooks
                     }
                 }
             };
-        }, serverDesired, serverEpoch, httpsOverride);
+        }, serverDesired, serverEpoch);
 
         return new(
             runtime,
@@ -78,7 +82,6 @@ static class LocalSendNodeHooks
             StartOrRestart,
             StartOrRestartWithSettings,
             Stop,
-            SetHttpsOverride,
             incoming.Dismiss,
             incoming.HandleActivationAsync);
 
@@ -91,16 +94,6 @@ static class LocalSendNodeHooks
             dispatchRuntime(new AppRuntimeAction.Starting());
             setServerDesired(true);
             updateServerEpoch(epoch => epoch + 1);
-        }
-
-        void SetHttpsOverride(bool? value)
-        {
-            if (httpsOverride == value)
-                return;
-
-            setHttpsOverride(value);
-            if (serverDesired)
-                StartOrRestart();
         }
 
         void Stop()
@@ -126,7 +119,6 @@ static class LocalSendNodeHooks
                     session,
                     desired,
                     sessionSettings,
-                    httpsOverride,
                     cancellationToken).ConfigureAwait(false);
                 if (node is null)
                 {
@@ -142,7 +134,8 @@ static class LocalSendNodeHooks
                     sessionSettings.ResolvedReceivePin,
                     node.DiscoveryError,
                     sessionSettings.NetworkWhitelist,
-                    sessionSettings.NetworkBlacklist));
+                    sessionSettings.NetworkBlacklist,
+                    sessionSettings.Port));
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -164,7 +157,9 @@ static class LocalSendNodeHooks
             {
                 await Task.WhenAll(
                     WatchDevicesAsync(node, cancellationToken),
-                    incoming.WatchAsync(node, cancellationToken)).ConfigureAwait(false);
+                    incoming.WatchAsync(node, cancellationToken),
+                    autoSync.WatchAsync(node, cancellationToken),
+                    screenshotSync.WatchAsync(node, cancellationToken)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

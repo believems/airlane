@@ -1,5 +1,6 @@
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Xaml;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace AirLane.Components.Animations;
@@ -17,32 +18,29 @@ sealed class AnimatedCopyButton : Component<AnimatedCopyButtonProps>
     public override Element Render()
     {
         var reduceMotion = UseReducedMotion();
-        var playing = Props.SuccessVersion > 0 && !reduceMotion;
         var announce = this.UseAnnounce();
         var previousVersion = UseRef(Props.SuccessVersion);
+        var outgoing = UseRef<FrameworkElement?>(null);
+        var incoming = UseRef<FrameworkElement?>(null);
         UseEffect(() =>
         {
-            if (Props.SuccessVersion > previousVersion.Current
-                && !string.IsNullOrWhiteSpace(Props.SuccessAnnouncement))
-            {
-                announce.Announce(Props.SuccessAnnouncement);
-            }
-
+            var incremented = Props.SuccessVersion > previousVersion.Current;
             previousVersion.Current = Props.SuccessVersion;
+            if (incremented && outgoing.Current is { } outElement && incoming.Current is { } inElement)
+                AnimatedFeedback.PlayCrossfade(outElement, inElement, !reduceMotion);
+            if (incremented && !string.IsNullOrWhiteSpace(Props.SuccessAnnouncement))
+                announce.Announce(Props.SuccessAnnouncement);
         }, Props.SuccessVersion, Props.SuccessAnnouncement);
-        var copyIcon = AnimatedFeedback.Outgoing(Border(Icon(AppIcons.Copy).AccessibilityHidden())
-                .OnMount(AnimatedFeedback.BindCompositionCenterPoint),
-            "copy-feedback-out", Props.SuccessVersion, playing);
-        var successIcon = AnimatedFeedback.Incoming(Border(Icon(AppIcons.Success).AccessibilityHidden())
-                .OnMount(AnimatedFeedback.BindCompositionCenterPoint),
-            "copy-feedback-in", Props.SuccessVersion, playing);
 
         return Button(
                 Grid(
                     columns: [GridSize.Auto],
                     rows: [GridSize.Auto],
-                    copyIcon,
-                    successIcon,
+                    Border(Icon(AppIcons.Copy).AccessibilityHidden())
+                        .OnMount(element => outgoing.Current = element),
+                    Border(Icon(AppIcons.Success).AccessibilityHidden())
+                        .Opacity(0)
+                        .OnMount(element => incoming.Current = element),
                     announce.Region),
                 Props.OnClick)
             .SubtleButton()

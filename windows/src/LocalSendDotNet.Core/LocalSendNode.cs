@@ -28,12 +28,18 @@ public sealed class LocalSendNode : IAsyncDisposable
     private readonly SemaphoreSlim _uploadSlots;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DeviceStore _devices;
+    private readonly AnnouncementRegisterCooldown _registerCooldown = new(TimeSpan.FromSeconds(60));
     private DeviceIdentity? _identity;
     private V2HttpClient? _client;
     private V2Server? _server;
     private WebShareService? _webShare;
     private readonly BroadcastHub<WebShareState> _webShareChanges = new(32);
     private V2MulticastDiscovery? _discovery;
+    private WebShareServer? _webShareServer;
+    // Web 分享监听与分享会话同生命周期（对齐 macOS 惰性形态）：开关开才绑端口，
+    // 关即释放；启动失败如实进 ListenError，端口释放后重开可恢复。
+    private readonly SemaphoreSlim _webShareServerGate = new(1, 1);
+    private string? _webShareListenError;
     private Task? _maintenance;
     private LocalSendNodeState _state = LocalSendNodeState.Created;
     private string? _discoveryError;
@@ -60,10 +66,33 @@ public sealed class LocalSendNode : IAsyncDisposable
     /// <summary>Gets why multicast discovery is unavailable after a successful HTTP start, or <see langword="null"/> when it is running.</summary>
     public string? DiscoveryError { get { lock (_stateGate) return _discoveryError; } }
 
+    /// <summary>
+    /// Gets the effective TCP listening port, or <see langword="null"/> before a listener is running.
+    /// 备选链生效后的实际口（announce/register/prepare 端口字段的单源）；
+    /// 意图口见 <see cref="LocalSendOptions.Port"/>。
+    /// </summary>
+    public int? EffectivePort => _server?.EffectivePort;
+
     /// <summary>Gets the persistent local identity after startup, or <see langword="null"/> before identity loading.</summary>
     public LocalSendIdentity? Identity => _identity is null ? null : new(
         _options.Alias, V2Constants.Version, _options.DeviceModel, _options.DeviceType, _identity.Fingerprint,
-        _options.Port, _options.EnableHttps ? LocalSendProtocol.Https : LocalSendProtocol.Http);
+        _server?.EffectivePort ?? _options.Port, _options.EnableHttps ? LocalSendProtocol.Https : LocalSendProtocol.Http);
+
+    /// <summary>
+    /// 网关直收（auto-accept，当前唯一来源是 Web 上传）的终态通知：请求未经
+    /// <see cref="WatchIncomingTransfersAsync"/> 发布、宿主无裁决参与，终态由本事件
+    /// 交给宿主补完成面（Web 专属完成通知）。仅 Completed/Cancelled/Failed 终态触发
+    /// 一次；prepare 剪贴板文本短路终态（无上传体）同样触发——直发于短路处。
+    /// </summary>
+    public event Action<IncomingTransferRequest, ReceiveOutcome>? AutoAcceptedTransferCompleted;
+
+    /// <summary>
+    /// 网关直收（Web 上传 auto-accept）剪贴板负载交付：命中剪贴板判据的会话
+    /// 不落盘，内存负载与形态经此事件交宿主写回系统剪贴板。先于
+    /// <see cref="AutoAcceptedTransferCompleted"/> 触发一次；剪贴板形态会话的
+    /// 完成面由宿主在负载面呈现，不再走文件完成通知。
+    /// </summary>
+    public event Action<IncomingTransferRequest, ClipboardDelivery>? AutoAcceptedClipboardDelivered;
 
     /// <summary>Loads identity, starts the HTTP server, and starts multicast discovery when the UDP port is available.</summary>
     /// <param name="cancellationToken">Cancels startup. A cancelled startup may be retried.</param>
@@ -86,7 +115,7 @@ public sealed class LocalSendNode : IAsyncDisposable
                 _client = new V2HttpClient(_identity, _options);
                 _webShare = new WebShareService(_options, _logger);
                 _webShare.Changed += PublishWebShare;
-                _server = new V2Server(_options, _identity, () => CreateLocalInfo(), OnRegisterAsync, OnPrepareAsync, OnUploadAsync, OnCancelAsync, _logger, _webShare);
+                _server = new V2Server(_options, _identity, () => CreateLocalInfo(), OnRegisterAsync, OnPrepareAsync, OnUploadAsync, OnCancelAsync, _logger);
                 await _server.StartAsync(cancellationToken).ConfigureAwait(false);
                 await StartDiscoveryAsync(cancellationToken).ConfigureAwait(false);
                 _started = true;
@@ -108,6 +137,7 @@ public sealed class LocalSendNode : IAsyncDisposable
                     catch (Exception cleanupException) { _logger.LogDebug(cleanupException, "Could not clean up server after startup failure"); }
                 }
                 _discovery = null;
+                await StopWebShareServerAsync().ConfigureAwait(false);
                 if (_webShare is not null)
                 {
                     _webShare.Changed -= PublishWebShare;
@@ -170,6 +200,7 @@ public sealed class LocalSendNode : IAsyncDisposable
                 await _discovery.DisposeAsync().ConfigureAwait(false);
             if (_server is not null)
                 await _server.DisposeAsync().ConfigureAwait(false);
+            await StopWebShareServerAsync().ConfigureAwait(false);
             if (_webShare is not null)
             {
                 _webShare.Changed -= PublishWebShare;
@@ -235,8 +266,9 @@ public sealed class LocalSendNode : IAsyncDisposable
         .Select(static session => session.PublicRequest)
         .ToArray();
 
-    /// <summary>Gets a snapshot of the current browser share session, or an inactive state.</summary>
-    public WebShareState GetWebShare() => _webShare?.Snapshot() ?? WebShareState.Inactive;
+    /// <summary>Gets the web share snapshot, including why the plain-HTTP listener is unavailable (端口占用等如实可见).</summary>
+    public WebShareState GetWebShare() =>
+        (_webShare?.Snapshot() ?? WebShareState.Inactive) with { ListenError = _webShareListenError };
 
     /// <summary>Watches browser share session changes occurring after subscription.</summary>
     /// <param name="cancellationToken">Stops enumeration.</param>
@@ -246,27 +278,92 @@ public sealed class LocalSendNode : IAsyncDisposable
     /// <param name="items">Files and text offered for download.</param>
     /// <param name="options">PIN and auto-accept behavior.</param>
     /// <param name="cancellationToken">Cancels the start wait.</param>
-    public Task StartWebShareAsync(IReadOnlyList<SendItem> items, WebShareOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task StartWebShareAsync(IReadOnlyList<SendItem> items, WebShareOptions? options = null, CancellationToken cancellationToken = default)
     {
         EnsureStarted();
         cancellationToken.ThrowIfCancellationRequested();
         _webShare!.Start(items, options);
-        return Task.CompletedTask;
+        await EnsureWebShareServerAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Serves a browser page that uploads files to this node.</summary>
     /// <param name="options">PIN and auto-accept behavior.</param>
     /// <param name="cancellationToken">Cancels the start wait.</param>
-    public Task StartWebReceiveAsync(WebShareOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task StartWebReceiveAsync(WebShareOptions? options = null, CancellationToken cancellationToken = default)
     {
         EnsureStarted();
         cancellationToken.ThrowIfCancellationRequested();
         _webShare!.StartReceive(options);
-        return Task.CompletedTask;
+        await EnsureWebShareServerAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Stops serving browser downloads.</summary>
-    public void StopWebShare() => _webShare?.Stop();
+    /// <summary>
+    /// Stops serving browser downloads and releases the plain-HTTP listener.
+    /// In-flight auto-accepted receive sessions are cancelled with the share:
+    /// a stopped share no longer accepts their uploads.
+    /// </summary>
+    public void StopWebShare()
+    {
+        _webShare?.Stop();
+        _ = StopWebShareServerAsync();
+        foreach (var session in _incomingSessions.Values)
+        {
+            if (!session.AutoAccepted)
+                continue;
+            session.RequestCancellation();
+            session.Cancellation.Cancel();
+            session.Cancel();
+        }
+    }
+
+    private async Task EnsureWebShareServerAsync(CancellationToken cancellationToken)
+    {
+        await _webShareServerGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_webShareServer is not null || _webShare is null)
+                return;
+
+            var server = new WebShareServer(_options, () => CreateLocalInfo(), OnPrepareAsync, OnUploadAsync, _webShare, _logger);
+            try
+            {
+                await server.StartAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (PortUnavailableException exception)
+            {
+                // 附属明文监听失败不拖垮分享状态机：如实标记不可用，
+                // 端口释放后重新开关分享即可恢复。
+                _webShareListenError = exception.Message;
+                _logger.LogWarning(exception,
+                    "The plain-HTTP web share port {Port} is unavailable; browser sharing stays unavailable",
+                    _options.WebSharePort);
+                await server.DisposeAsync().ConfigureAwait(false);
+                PublishWebShare();
+                return;
+            }
+            _webShareServer = server;
+            _webShareListenError = null;
+            PublishWebShare();
+        }
+        finally { _webShareServerGate.Release(); }
+    }
+
+    private async Task StopWebShareServerAsync()
+    {
+        await _webShareServerGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var server = _webShareServer;
+            if (server is null)
+                return;
+            _webShareServer = null;
+            _webShareListenError = null;
+            try { await server.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception exception) { _logger.LogWarning(exception, "Could not stop the plain-HTTP web share listener"); }
+            PublishWebShare();
+        }
+        finally { _webShareServerGate.Release(); }
+    }
 
     /// <summary>Sets whether new browser requests are accepted without confirmation.</summary>
     public void SetWebShareAutoAccept(bool autoAccept) => _webShare?.SetAutoAccept(autoAccept);
@@ -460,14 +557,22 @@ public sealed class LocalSendNode : IAsyncDisposable
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested)
         {
+            // 全部内容已被对端逐项确认（每项 upload 成功返回）后的收尾阶段取消
+            // 不回退为取消：结果判定以协议响应为准。
+            if (results.Count == items.Count)
+                return new SendOutcome.Completed(transferId, results);
             await callerCancellation.ConfigureAwait(false);
             // The peer can close the body while acknowledging /cancel. Preserve
             // the caller's cancellation even if HTTP reports that as an error.
             throw new OperationCanceledException(cancellationToken);
         }
-        catch (Exception exception) when (exception is OperationCanceledException || linked.IsCancellationRequested
-            || outgoingSession?.PeerCancelled == true || State == LocalSendNodeState.Stopping)
+        // caller 已取消的异常已被上一个 catch 分档并 rethrow，走不到这里；本档
+        // 只收 lifetime 取消、对端主动取消与停机。
+        catch (Exception) when (linked.IsCancellationRequested || outgoingSession?.PeerCancelled == true
+            || State == LocalSendNodeState.Stopping)
         {
+            if (results.Count == items.Count)
+                return new SendOutcome.Completed(transferId, results);
             if (prepared is not null && outgoingSession?.PeerCancelled != true)
                 await TryCancelRemoteAsync(endpoint, device.Fingerprint, prepared.SessionId).ConfigureAwait(false);
             return new SendOutcome.Cancelled(transferId, results);
@@ -477,12 +582,17 @@ public sealed class LocalSendNode : IAsyncDisposable
             if (prepared is not null)
                 await TryCancelRemoteAsync(endpoint, device.Fingerprint, prepared.SessionId).ConfigureAwait(false);
             _logger.LogWarning(exception, "Outgoing transfer {TransferId} failed", transferId);
+            // 无取消源的 OperationCanceledException 即请求超时（带取消源的已在上
+            // 面分档为取消）；超时给出稳定失败码与本地化消息。
+            var timedOut = exception is TimeoutException or OperationCanceledException;
             return new SendOutcome.Failed(
                 transferId,
                 results,
                 new TransferFailure(
-                    ClassifyFailure(exception, prepared is null ? TransferFailureCodes.PrepareFailed : TransferFailureCodes.UploadFailed),
-                    exception.GetBaseException().Message));
+                    timedOut
+                        ? TransferFailureCodes.TimedOut
+                        : ClassifyFailure(exception, prepared is null ? TransferFailureCodes.PrepareFailed : TransferFailureCodes.UploadFailed),
+                    timedOut ? CoreText.OutboundTimedOut : exception.GetBaseException().Message));
         }
         finally
         {
@@ -504,7 +614,7 @@ public sealed class LocalSendNode : IAsyncDisposable
     {
         EnsureStarted();
         if (!_pending.TryGetValue(requestId, out var session))
-            throw new LocalSendException(CoreText.RequestMissing);
+            throw new IncomingRequestMissingException(CoreText.RequestMissing);
         options ??= new AcceptTransferOptions();
         var knownIds = session.PublicRequest.Items.Select(static item => item.Id).ToHashSet(StringComparer.Ordinal);
         if (options.AcceptedItemIds?.Any(id => !knownIds.Contains(id)) == true)
@@ -533,12 +643,16 @@ public sealed class LocalSendNode : IAsyncDisposable
         EnsureStarted();
         cancellationToken.ThrowIfCancellationRequested();
         if (!_pending.TryGetValue(requestId, out var session))
-            throw new LocalSendException(CoreText.RequestMissing);
+            throw new IncomingRequestMissingException(CoreText.RequestMissing);
         session.Decision.TrySetResult(new(false, null));
         return Task.CompletedTask;
     }
 
-    private DeviceInfoDto CreateLocalInfo(bool announce = false) => _protocol.CreateDeviceInfo(_identity ?? throw new InvalidOperationException(CoreText.IdentityNotLoaded), _options, announce);
+    private DeviceInfoDto CreateLocalInfo(bool announce = false) => _protocol.CreateDeviceInfo(
+        _identity ?? throw new InvalidOperationException(CoreText.IdentityNotLoaded),
+        _options,
+        _server?.EffectivePort ?? _options.Port,
+        announce);
 
     private async Task StartDiscoveryAsync(CancellationToken cancellationToken)
     {
@@ -617,22 +731,48 @@ public sealed class LocalSendNode : IAsyncDisposable
         }
     }
 
-    private async Task ProbeScannedHostAsync(IPAddress address, SemaphoreSlim gate, CancellationToken cancellationToken)
+    /// <summary>
+    /// 对端子网探测候选口序（Mac candidateProbePorts 对偶）：https 模式
+    /// [53318, 53319, 53317]（备选链序对齐）、http 模式 [53319, 53318, 53317]；
+    /// 序尾追加意图口去重兜底（企业统一自选口的两台 AirLane 互扫场景保持可用）。
+    /// </summary>
+    internal static IReadOnlyList<int> CandidateProbePorts(LocalSendOptions options)
+    {
+        int[] ordered = options.EnableHttps
+            ? [LocalSendOptions.DefaultPort, LocalSendOptions.DefaultWebSharePort, V2Constants.DiscoveryPort]
+            : [LocalSendOptions.DefaultWebSharePort, LocalSendOptions.DefaultPort, V2Constants.DiscoveryPort];
+        return ordered.Append(options.Port).Distinct().ToArray();
+    }
+
+    internal async Task ProbeScannedHostAsync(IPAddress address, SemaphoreSlim gate, CancellationToken cancellationToken)
     {
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(_options.DiscoveryTimeout);
-            var endpoint = new DeviceEndpoint(address, _options.Port, _options.EnableHttps ? LocalSendProtocol.Https : LocalSendProtocol.Http);
-            var result = await _client!.ProbeAsync(endpoint, timeout.Token, _options.DiscoveryTimeout).ConfigureAwait(false);
-            if (StringComparer.OrdinalIgnoreCase.Equals(result.Fingerprint, _identity!.Fingerprint))
+            foreach (var port in CandidateProbePorts(_options))
+            {
+                // 每口独立预算：防火墙静默 drop 的口吃满整窗也不侵蚀后续
+                // 候选口预算；命中口的 register 沿用该口预算。
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(_options.DiscoveryTimeout);
+                var endpoint = new DeviceEndpoint(address, port, _options.EnableHttps ? LocalSendProtocol.Https : LocalSendProtocol.Http);
+                (RegisterResponseDto Info, string Fingerprint, bool Verified) result;
+                try { result = await _client!.ProbeAsync(endpoint, timeout.Token, _options.DiscoveryTimeout).ConfigureAwait(false); }
+                catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    // 口内失败续探：单口超时/拒绝记日志后继续下一候选口，全口耗尽才弃该 host。
+                    _logger.LogDebug(exception, "Could not probe LocalSend host {Address} on port {Port}", address, port);
+                    continue;
+                }
+                if (StringComparer.OrdinalIgnoreCase.Equals(result.Fingerprint, _identity!.Fingerprint))
+                    return;
+                try { await _client.RegisterAsync(endpoint, result.Fingerprint, CreateLocalInfo(), timeout.Token, _options.DiscoveryTimeout).ConfigureAwait(false); }
+                catch (Exception exception) { _logger.LogDebug(exception, "Could not register with scanned peer {Address}", address); }
+                _devices.Upsert(new LocalSendDevice(result.Info.Alias, result.Info.Version, result.Info.DeviceModel,
+                    V2ProtocolAdapter.ParseDeviceType(result.Info.DeviceType), result.Fingerprint, result.Info.Download,
+                    [endpoint], DateTimeOffset.UtcNow));
                 return;
-            try { await _client.RegisterAsync(endpoint, result.Fingerprint, CreateLocalInfo(), timeout.Token, _options.DiscoveryTimeout).ConfigureAwait(false); }
-            catch (Exception exception) { _logger.LogDebug(exception, "Could not register with scanned peer {Address}", address); }
-            _devices.Upsert(new LocalSendDevice(result.Info.Alias, result.Info.Version, result.Info.DeviceModel,
-                V2ProtocolAdapter.ParseDeviceType(result.Info.DeviceType), result.Fingerprint, result.Info.Download,
-                [endpoint], DateTimeOffset.UtcNow));
+            }
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -646,10 +786,37 @@ public sealed class LocalSendNode : IAsyncDisposable
         if (StringComparer.OrdinalIgnoreCase.Equals(announcement.Fingerprint, _identity!.Fingerprint) || announcement.Port is < 1 or > 65535)
             return;
         var endpoint = new DeviceEndpoint(source, announcement.Port, StringComparer.OrdinalIgnoreCase.Equals(announcement.Protocol, "https") ? LocalSendProtocol.Https : LocalSendProtocol.Http);
-        var response = await _client!.RegisterAsync(endpoint, announcement.Fingerprint, CreateLocalInfo(), cancellationToken).ConfigureAwait(false);
-        var candidate = new LocalSendDevice(response.Alias, response.Version, response.DeviceModel,
-            V2ProtocolAdapter.ParseDeviceType(response.DeviceType), announcement.Fingerprint, response.Download, [endpoint], DateTimeOffset.UtcNow);
-        _devices.Upsert(candidate);
+        var now = DateTimeOffset.UtcNow;
+        if (!_registerCooldown.ShouldRegister(announcement.Fingerprint, now))
+        {
+            // 冷却窗内的重复 announce 不回发：announce 信息与在场刷新照常
+            // （lastSeen＝本条时刻，设备表信息直接以 announce 自述为准）。
+            _devices.Upsert(new LocalSendDevice(announcement.Alias, announcement.Version, announcement.DeviceModel,
+                V2ProtocolAdapter.ParseDeviceType(announcement.DeviceType), announcement.Fingerprint, announcement.Download, [endpoint], now));
+            return;
+        }
+
+        try
+        {
+            var response = await _client!.RegisterAsync(endpoint, announcement.Fingerprint, CreateLocalInfo(), cancellationToken).ConfigureAwait(false);
+            // 观察日志在回发成功后打印：RegisterAsync 返回＝请求已送达并取得
+            // 应答，「sent」断言与事实一致。
+            _logger.LogInformation("LocalSend register sent to {Fingerprint} at {Address}", announcement.Fingerprint, source);
+            _registerCooldown.Record(announcement.Fingerprint, now);
+            var candidate = new LocalSendDevice(response.Alias, response.Version, response.DeviceModel,
+                V2ProtocolAdapter.ParseDeviceType(response.DeviceType), announcement.Fingerprint, response.Download, [endpoint], DateTimeOffset.UtcNow);
+            _devices.Upsert(candidate);
+        }
+        catch (PeerIdentityException exception)
+        {
+            // 证书指纹异于 announce 指纹（HTTPS 证书校验或 register 应答指纹
+            // 比对失败）是永久身份形态而非瞬时故障：逐条 announce 重试永不成。
+            // 按 announce 指纹记窗（冷却键自洽，见冷却类注）把重试收敛到
+            // 冷却窗节奏；瞬时网络故障仍不记窗（下条 announce 即重试）。
+            _registerCooldown.Record(announcement.Fingerprint, now);
+            _logger.LogDebug(exception, "Register to announced peer {Fingerprint} at {Address} failed identity validation",
+                announcement.Fingerprint, source);
+        }
     }
 
     private Task OnRegisterAsync(DeviceInfoDto info, IPAddress source, string? certificateFingerprint)
@@ -695,6 +862,7 @@ public sealed class LocalSendNode : IAsyncDisposable
         IncomingDecision decision;
         if (autoAccept)
         {
+            session.AutoAccepted = true;
             decision = new(true, new AcceptTransferOptions());
         }
         else
@@ -732,14 +900,54 @@ public sealed class LocalSendNode : IAsyncDisposable
         if (request.Files.Count == 1 && selected.Count == 1)
         {
             var message = request.Files.Values.Single();
-            if (message.Preview is not null && message.FileType.StartsWith("text/", StringComparison.OrdinalIgnoreCase))
+            // 剪贴板文本短路判据（名+MIME+大小三元组，对齐 Mac isClipboardPayload
+            // 纯负载形态）：preview 为内容载体（AirLane 双端剪贴板同步发送方带
+            // preview），命中项完成于 prepare 不上传——双端内部优化，零官方兼容
+            // 面（官方语义 preview 仅是确认弹窗摘要、内容必经 upload）；无
+            // preview 的命中项无内容载体不短路（上传照常落盘），宿主完成面以
+            // 同一三元组分派剪贴板路径（写回+删源+不入史+剪贴板专用单发）。
+            // 普通文本（text/* 非剪贴板名）带 preview 不短路：上传落盘，官方
+            // 语义对齐＋与 Mac 双端统一（Mac admitUpload 无 prepare 短路）。
+            if (message.Preview is not null
+                && ClipboardPayloadRules.IsClipboardTextPayload(message.FileName, message.FileType, message.Size))
             {
                 _transferSlots.Release();
-                session.Completion.TrySetResult(new ReceiveOutcome.Completed(
+                var completed = new ReceiveOutcome.Completed(
                     transferId,
-                    [new(message.Id, message.FileName, message.Size, null)]));
+                    [new(message.Id, message.FileName, message.Size, null)]);
+                session.Completion.TrySetResult(completed);
+                // 网关直收（Web 上传 auto-accept）的短路终态无上传体：会话不入
+                // 会话表、完成监听未挂（槽位已就地释放），终态事件在此直发交宿
+                // 主补完成面（剪贴板判据项旁路处补读 Preview 写回）；裁决管线
+                // 的短路终态由 AcceptAsync 返回值承载（AutoAccepted=false，
+                // 零事件）。
+                if (session.AutoAccepted)
+                    RaiseAutoAcceptedTransferCompleted(session, completed);
                 return new(HttpStatusCode.NoContent);
             }
+        }
+
+        // Web 上传 auto-accept 的剪贴板形态（macOS 同形短路）：命中判据的单
+        // 文件会话不落盘——上传体进内存，完成经剪贴板负载事件交宿主写回
+        // 系统剪贴板。判据经公共规则与宿主完成面同源。
+        if (session.AutoAccepted
+            && request.Files.Count == 1
+            && selected.Count == 1
+            && ClipboardPayloadRules.TryMatch(
+                request.Files.Values.Single().FileName,
+                request.Files.Values.Single().FileType,
+                request.Files.Values.Single().Size,
+                out var isImage))
+        {
+            var clipboardFile = request.Files.Values.Single();
+            session.ClipboardCapture = true;
+            session.ClipboardPayloadIsImage = isImage;
+            session.Tokens[clipboardFile.Id] = Guid.NewGuid().ToString("N");
+            session.InitializeAccepted(selected);
+            _incomingSessions[sessionId] = session;
+            _ = ExpireIncomingSessionAsync(session);
+            _ = ReleaseIncomingSlotWhenDoneAsync(session);
+            return new(HttpStatusCode.OK, new PrepareUploadResponseDto { SessionId = sessionId, Files = session.TokenSnapshot() });
         }
 
         try
@@ -782,6 +990,31 @@ public sealed class LocalSendNode : IAsyncDisposable
             {
                 session.Fail(TransferFailureCodes.LengthMismatch, CoreText.LengthMismatch(file.Size, contentLength), fileId);
                 return HttpStatusCode.BadRequest;
+            }
+
+            // 剪贴板形态直收：上传体进内存（大小经判据封顶），不落盘。
+            if (session.ClipboardCapture)
+            {
+                using var linkedClipboard = CancellationTokenSource.CreateLinkedTokenSource(requestCancellation, session.Cancellation.Token, _lifetime.Token);
+                var buffer = new byte[file.Size];
+                var received = 0;
+                while (received < buffer.Length)
+                {
+                    var read = await body.ReadAsync(buffer.AsMemory(received), linkedClipboard.Token).ConfigureAwait(false);
+                    if (read == 0)
+                        break;
+                    received += read;
+                }
+
+                if (received != file.Size)
+                {
+                    session.Fail(TransferFailureCodes.LengthMismatch, CoreText.LengthMismatch(file.Size, received), fileId);
+                    return HttpStatusCode.BadRequest;
+                }
+
+                session.ClipboardPayload = buffer;
+                session.FileCompleted(fileId, file.FileName, received, null);
+                return HttpStatusCode.OK;
             }
 
             var destination = session.Destinations[fileId];
@@ -855,10 +1088,42 @@ public sealed class LocalSendNode : IAsyncDisposable
 
     private async Task ReleaseIncomingSlotWhenDoneAsync(IncomingSession session)
     {
-        await session.Completion.Task.ConfigureAwait(false);
+        var outcome = await session.Completion.Task.ConfigureAwait(false);
         _incomingSessions.TryRemove(session.SessionId, out _);
+        if (session.AutoAccepted)
+        {
+            if (session.ClipboardCapture && session.ClipboardPayload is { } payload)
+                RaiseAutoAcceptedClipboardDelivered(session, payload);
+            RaiseAutoAcceptedTransferCompleted(session, outcome);
+        }
         session.Cancellation.Dispose();
         _transferSlots.Release();
+    }
+
+    private void RaiseAutoAcceptedClipboardDelivered(IncomingSession session, byte[] payload)
+    {
+        var handler = AutoAcceptedClipboardDelivered;
+        if (handler is null)
+            return;
+        try { handler(session.PublicRequest, new ClipboardDelivery(session.ClipboardPayloadIsImage, payload)); }
+        catch (Exception exception)
+        {
+            // 宿主侧处理失败不拖垮会话清理收尾：留痕即可。
+            _logger.LogWarning(exception, "An auto-accepted clipboard delivery handler failed");
+        }
+    }
+
+    private void RaiseAutoAcceptedTransferCompleted(IncomingSession session, ReceiveOutcome outcome)
+    {
+        var handler = AutoAcceptedTransferCompleted;
+        if (handler is null)
+            return;
+        try { handler(session.PublicRequest, outcome); }
+        catch (Exception exception)
+        {
+            // 宿主侧处理失败不拖垮会话清理收尾：留痕即可。
+            _logger.LogWarning(exception, "An auto-accepted transfer completion handler failed");
+        }
     }
 
     private async Task ExpireIncomingSessionAsync(IncomingSession session)
@@ -972,6 +1237,9 @@ public sealed class LocalSendNode : IAsyncDisposable
                         await _discovery.AnnounceAsync(cancellationToken).ConfigureAwait(false);
                     }
                     _devices.RemoveExpired(DateTimeOffset.UtcNow - _options.DeviceExpiration);
+                    // 冷却记录随设备表过期清理一并收缩（同 cutoff：在场设备
+                    // 界外的冷却记录无消费方，且过期再现身按无记录口径立即回发）。
+                    _registerCooldown.RemoveExpired(DateTimeOffset.UtcNow - _options.DeviceExpiration);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception exception) { _logger.LogWarning(exception, "LocalSend maintenance iteration failed"); }
@@ -1039,5 +1307,6 @@ public sealed class LocalSendNode : IAsyncDisposable
         _transferSlots.Dispose();
         _uploadSlots.Dispose();
         _lifecycle.Dispose();
+        _webShareServerGate.Dispose();
     }
 }

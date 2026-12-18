@@ -7,6 +7,7 @@ if (CliClient.ShouldRun(args))
 
 AppDiagnostics.Initialize();
 var startupSettings = AppSettingsStore.Load();
+AppDiagnostics.SetOperationLogEnabled(startupSettings.OperationLogEnabled);
 try
 {
     if (await ShareTargetActivationBroker.RedirectToPrimaryInstanceAsync(
@@ -30,6 +31,8 @@ try
             {
                 Application.Current.HighContrastAdjustment = ApplicationHighContrastAdjustment.None;
                 ReactorApp.ShutdownPolicy = ShutdownPolicy.OnLastSurfaceClosed;
+                Application.Current.UnhandledException += (_, exception) =>
+                    AppDiagnostics.Report($"Unhandled XAML exception: {exception.Message}", exception.Exception);
             });
         }
         else
@@ -54,6 +57,7 @@ try
 finally
 {
     ShareTargetActivationBroker.StopExplorerShareWatch();
+    ShareTargetActivationBroker.StopActivationForwardWatch();
     AppNotificationService.Shutdown();
 }
 return 0;

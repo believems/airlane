@@ -61,6 +61,79 @@ static class SelectedSendItemReader
         return selected;
     }
 
+    /// <summary>
+    /// WM_DROPFILES 原生兜底的路径入口：拖拽 shell 直接给的本地路径列表
+    /// （不可信输入——按 IsSafeLocalPath 同规消毒后导入），与 XAML 拖拽面
+    /// 的 ReadDroppedAsync 汇入同一种 SelectedSendItem 列表。
+    /// </summary>
+    public static async Task<IReadOnlyList<SelectedSendItem>> FromDroppedPathsAsync(
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        var selected = new List<SelectedSendItem>();
+        foreach (var path in paths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsSafeLocalPath(path))
+                continue;
+
+            if (Directory.Exists(path))
+            {
+                selected.AddRange(await FromFolderPathAsync(path, cancellationToken));
+            }
+            else
+            {
+                var file = ImportFile(path);
+                if (file is not null)
+                    selected.Add(file);
+            }
+        }
+
+        return selected;
+    }
+
+    /// <summary>
+    /// 路径消毒（不可信输入防线）：非空、非 UNC、全限定、非重解析点；
+    /// 与 XAML 面的 IsSafeLocalStorageItem 同规（那条走 IStorageItem.Path）。
+    /// </summary>
+    internal static bool IsSafeLocalPath(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)
+                || path.StartsWith(@"\\", StringComparison.Ordinal)
+                || !Path.IsPathFullyQualified(path))
+            {
+                return false;
+            }
+
+            return (File.GetAttributes(path) & System.IO.FileAttributes.ReparsePoint) == 0;
+        }
+        catch (Exception exception) when (exception is ArgumentException
+                                          or IOException
+                                          or UnauthorizedAccessException
+                                          or NotSupportedException)
+        {
+            AppDiagnostics.Report("Could not inspect a dropped path", exception);
+            return false;
+        }
+    }
+
+    private static SelectedSendItem? ImportFile(string path)
+    {
+        var fileInfo = new FileInfo(path);
+        if (!fileInfo.Exists)
+            return null;
+
+        return new(
+            Guid.NewGuid(),
+            new SendFileItem(fileInfo.FullName, fileInfo.Name),
+            fileInfo.Name,
+            fileInfo.Length,
+            SelectedSendItemKind.File,
+            fileInfo.FullName);
+    }
+
     public static async Task<SelectedSendItem> FromStorageFileAsync(
         StorageFile file,
         string protocolName,
@@ -118,20 +191,12 @@ static class SelectedSendItemReader
     {
         try
         {
-            var path = storageItem.Path;
-            if (string.IsNullOrWhiteSpace(path)
-                || path.StartsWith(@"\\", StringComparison.Ordinal)
-                || !Path.IsPathFullyQualified(path))
-            {
-                return false;
-            }
-
-            return (File.GetAttributes(path) & System.IO.FileAttributes.ReparsePoint) == 0;
+            return IsSafeLocalPath(storageItem.Path);
         }
         catch (Exception exception) when (exception is ArgumentException
-                                              or IOException
-                                              or UnauthorizedAccessException
-                                              or NotSupportedException)
+                                          or IOException
+                                          or UnauthorizedAccessException
+                                          or NotSupportedException)
         {
             AppDiagnostics.Report("Could not inspect a dropped storage item", exception);
             return false;

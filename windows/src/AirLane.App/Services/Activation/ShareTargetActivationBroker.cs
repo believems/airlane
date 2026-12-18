@@ -13,6 +13,10 @@ namespace AirLane.Services.Activation;
 static class ShareTargetActivationBroker
 {
     private const string InstanceKey = AppIntegrationIds.PrimaryInstanceKey;
+    private const string PrimaryGateName = AppIntegrationIds.PrimaryInstanceMutex;
+    private const string ActivationSignalName = AppIntegrationIds.ActivationCommandEvent;
+    private const string ActivationCommandFilePattern = "activation-command-*.txt";
+    private const string LegacyActivationCommandFileName = "activation-command.txt";
     private const string IngestedEventName = AppIntegrationIds.ShareIngestedEvent;
     private const string ShareEventName = AppIntegrationIds.ExplorerShareEvent;
     private static readonly ConcurrentQueue<ShareTargetPayload> PendingPayloads = new();
@@ -27,6 +31,11 @@ static class ShareTargetActivationBroker
     private static EventWaitHandle? _explorerShareEvent;
     private static RegisteredWaitHandle? _explorerShareWait;
 
+    private static readonly Lock ActivationGate = new();
+    private static Mutex? _primaryGate;
+    private static EventWaitHandle? _activationSignal;
+    private static RegisteredWaitHandle? _activationWait;
+
     public static event EventHandler? ActivationReceived;
 
     public static bool HasPendingActivations => !PendingPayloads.IsEmpty;
@@ -35,6 +44,17 @@ static class ShareTargetActivationBroker
     {
         if (!AppPlatform.HasPackageIdentity())
         {
+            // Unpackaged builds cannot rely on AppInstance redirection, so a
+            // named mutex elects the primary instance: every later launch
+            // forwards its arguments to the primary and exits instead of
+            // starting a second instance.
+            if (!TryBecomePrimaryInstance())
+            {
+                ForwardActivationToPrimary();
+                return true;
+            }
+
+            StartActivationForwardWatch();
             beforePrimaryActivationRead?.Invoke();
             // Unpackaged builds do not register the protocol with Windows, but
             // can still accept a URI explicitly supplied as a launch argument.
@@ -73,6 +93,162 @@ static class ShareTargetActivationBroker
         _explorerShareWatcher = null;
         _explorerShareEvent?.Dispose();
         _explorerShareEvent = null;
+    }
+
+    public static void StopActivationForwardWatch()
+    {
+        _activationWait?.Unregister(null);
+        _activationWait = null;
+        _activationSignal?.Dispose();
+        _activationSignal = null;
+        _primaryGate?.Dispose();
+        _primaryGate = null;
+    }
+
+    private static bool TryBecomePrimaryInstance()
+    {
+        _primaryGate = new Mutex(initiallyOwned: false, PrimaryGateName, out var createdNew);
+        try
+        {
+            if (createdNew)
+            {
+                // A freshly created mutex is unowned; take it before any other
+                // launch can observe the gate as free.
+                _primaryGate.WaitOne();
+                return true;
+            }
+
+            return _primaryGate.WaitOne(TimeSpan.Zero);
+        }
+        catch (AbandonedMutexException)
+        {
+            // The previous primary is gone; this launch inherits the gate.
+            return true;
+        }
+    }
+
+    private static void ForwardActivationToPrimary()
+    {
+        try
+        {
+            var arguments = Environment.GetCommandLineArgs().Skip(1).ToList();
+            if (arguments.Count > 0)
+            {
+                Directory.CreateDirectory(AppPlatform.DataDirectory);
+                // One argument per line keeps each entry verbatim for the
+                // primary to replay through the deep-link parser. The name is
+                // unique per forwarding instance (pid plus a random suffix),
+                // so concurrent forwards cannot overwrite each other. The
+                // payload first lands in a .tmp sibling that the primary's
+                // pattern scan never matches, so a half-written file is never
+                // observed; the rename makes the command visible atomically,
+                // and overwrite absorbs the vanishingly unlikely name clash.
+                var commandBase =
+                    $"activation-command-{Environment.ProcessId}-{Guid.NewGuid().ToString("N")[..8]}";
+                var stagingPath = Path.Combine(AppPlatform.DataDirectory, $"{commandBase}.tmp");
+                var commandPath = Path.Combine(AppPlatform.DataDirectory, $"{commandBase}.txt");
+                File.WriteAllLines(stagingPath, arguments);
+                File.Move(stagingPath, commandPath, overwrite: true);
+            }
+
+            using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationSignalName))
+                signal.Set();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            WriteDiagnostic("Could not forward the launch arguments to the primary instance.", exception);
+        }
+        finally
+        {
+            _primaryGate?.Dispose();
+            _primaryGate = null;
+        }
+    }
+
+    private static void StartActivationForwardWatch()
+    {
+        if (_activationSignal is not null)
+            return;
+
+        _activationSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationSignalName);
+        _activationWait = ThreadPool.RegisterWaitForSingleObject(
+            _activationSignal,
+            static (_, _) => DrainActivationCommands(),
+            null,
+            -1,
+            executeOnlyOnce: false);
+        // Draining only after the wait is armed closes the startup race: a
+        // command file written from here on is either already on disk when
+        // this drain enumerates the directory, or its signal finds the event
+        // alive and the wait armed, so the callback's drain consumes it.
+        DrainActivationCommands();
+    }
+
+    private static void DrainActivationCommands()
+    {
+        lock (ActivationGate)
+        {
+            try
+            {
+                if (!Directory.Exists(AppPlatform.DataDirectory))
+                    return;
+
+                // Every forwarding instance writes its own uniquely named
+                // command file; draining all matches in file-system order
+                // consumes each forwarded activation exactly once.
+                foreach (var path in Directory.GetFiles(AppPlatform.DataDirectory, ActivationCommandFilePattern))
+                    ConsumeActivationCommandFile(path);
+
+                // The pre-migration forwarding design wrote a single
+                // fixed-name command file; the per-instance pattern above
+                // never matches it, and no deployment still relies on that
+                // old format, so any leftover is removed rather than
+                // replayed.
+                try
+                {
+                    File.Delete(Path.Combine(AppPlatform.DataDirectory, LegacyActivationCommandFileName));
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    WriteDiagnostic("Could not remove the legacy activation command file.", exception);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                WriteDiagnostic("Could not enumerate the forwarded launch argument files.", exception);
+            }
+        }
+    }
+
+    private static void ConsumeActivationCommandFile(string path)
+    {
+        var arguments = Array.Empty<string>();
+        try
+        {
+            arguments = File.ReadAllLines(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                              or ArgumentException)
+        {
+            WriteDiagnostic($"Could not read the forwarded launch arguments in '{path}'.", exception);
+        }
+        finally
+        {
+            // Remove the file even when its content is unreadable so a
+            // crashed forwarding instance cannot leave orphans behind.
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                WriteDiagnostic($"Could not remove the consumed launch argument file '{path}'.", exception);
+            }
+        }
+
+        foreach (var argument in arguments)
+            if (argument.Length > 0)
+                AppDeepLinks.TryHandle(argument);
     }
 
     private static void OnActivated(object? sender, AppActivationArguments activation) =>

@@ -31,6 +31,7 @@
   <data name="TransferDeclined" xml:space="preserve"><value>Le destinataire a refusé le transfert</value></data>
   <data name="DecisionTimedOut" xml:space="preserve"><value>Le délai d’attente de la décision de réception est dépassé</value></data>
   <data name="TransferExpired" xml:space="preserve"><value>L’expéditeur n’a pas terminé le transfert accepté dans le délai imparti</value></data>
+  <data name="OutboundTimedOut" xml:space="preserve"><value>Le pair n’a pas répondu avant l’expiration du délai</value></data>
   <data name="TransferCancelled" xml:space="preserve"><value>Le transfert a été annulé</value></data>
   <data name="BodyTooLong" xml:space="preserve"><value>Le contenu envoyé dépasse la taille annoncée</value></data>
   <data name="BodyTooShort" xml:space="preserve"><value>Le contenu envoyé est plus court que la taille annoncée</value></data>
@@ -52,6 +53,7 @@
   <data name="IdentityAccessDenied" xml:space="preserve"><value>Impossible d’accéder à l’identité locale</value></data>
   <data name="IdentityPrivateKeyMissing" xml:space="preserve"><value>Le certificat n’a pas de clé privée correspondante</value></data>
   <data name="PortUnavailable" xml:space="preserve"><value>Le port TCP {0} est indisponible. Choisissez un autre port ou arrêtez le processus qui l’utilise</value></data>
+  <data name="PortUnavailableCandidates" xml:space="preserve"><value>Tous les ports TCP candidats sont occupés : {0}. Fermez l’application qui utilise ces ports, redémarrez AirLane ou vérifiez les règles du pare-feu</value></data>
   <data name="DiscoveryStartFailed" xml:space="preserve"><value>Impossible de démarrer la découverte LocalSend sur le port UDP {0}</value></data>
   <data name="DiscoveryInterfaceMissing" xml:space="preserve"><value>Aucune interface IPv4 utilisable n’est disponible</value></data>
   <data name="DiscoveryMembershipFailed" xml:space="preserve"><value>Aucune interface IPv4 n’a pu rejoindre le groupe multicast</value></data>

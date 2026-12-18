@@ -18,6 +18,13 @@ sealed class SettingsPage : Component<SettingsPageProps>
         // CurrentChildControl/LastRenderedRoute are committed, mounting a second page.
         UseNavigationLifecycle(onNavigatedTo: _ =>
             refreshCachedPage(value => value + 1));
+        // 非导航性重挂载（语言切换经 LocaleProvider 重建子树）不会触发导航回调：
+        // 挂载后一帧补齐全节，任何重建形态自愈；首帧仍先渲染 General 节保住入场过渡。
+        UseEffect(() =>
+        {
+            if (navigationRevision == 0)
+                refreshCachedPage(value => value + 1);
+        }, navigationRevision);
 
         var (statusMessage, setStatusMessage) = UseState<string?>(null);
         var floatingInfo = UseContext(FloatingInfoBarHost.Slot);
@@ -44,6 +51,10 @@ sealed class SettingsPage : Component<SettingsPageProps>
                             {
                                 IsOpen = true,
                                 IsClosable = false,
+                                // 处置指引（端口终态排障）：关占用进程/重启/防火墙，含 Defender
+                                // 首次监听授权弹窗「属预期」指引——正文下方内容区承载。
+                                Content = TextBlock(t.Message(new("App", "NetworkStartFailedGuidance")))
+                                    .TextWrapping(TextWrapping.Wrap),
                             }).Severity(InfoBarSeverity.Error)))
                         .WithKey("settings-runtime-error"),
                 Props.Runtime.DiscoveryWarning is null
@@ -83,16 +94,18 @@ sealed class SettingsPage : Component<SettingsPageProps>
                         Component<GeneralSettingsSection, GeneralSettingsSectionProps>(new(
                             Props.Settings, Props.UpdateSettings, setStatusMessage)),
                         includeAllSections ? Component<ReceiveSettingsSection, ReceiveSettingsSectionProps>(new(
-                            Props.Settings, draft, Props.UpdateSettings, UpdateDraft, setStatusMessage)) : null,
+                            Props.Settings, Props.Runtime.Devices, draft, Props.UpdateSettings, UpdateDraft, setStatusMessage)) : null,
                         includeAllSections ? Component<SendSettingsSection, SendSettingsSectionProps>(new(
-                            Props.Settings, Props.UpdateSettings)) : null,
+                            Props.Settings, Props.Runtime.Devices, Props.UpdateSettings)) : null,
+                        includeAllSections ? Component<AutomationSettingsSection, AutomationSettingsSectionProps>(new(
+                            Props.Settings, Props.Runtime.Devices, Props.UpdateSettings)) : null,
                         includeAllSections ? Component<NetworkSettingsSection, NetworkSettingsSectionProps>(new(
                             Props.Settings, Props.Runtime, draft, Props.UpdateSettings, UpdateDraft,
-                            ApplyAndRestart, Props.StopServer)) : null,
+                            ApplyAndRestart, Props.StopServer, Props.Node)) : null,
                         includeAllSections ? Component<ExperimentalSettingsSection, ExperimentalSettingsSectionProps>(new(
                             Props.Settings, Props.UpdateSettings, setStatusMessage)) : null,
                         includeAllSections ? Component<AboutSettingsSection, AboutSettingsSectionProps>(new(
-                            Props.Runtime, Props.Settings, setStatusMessage)) : null)
+                            Props.Runtime, Props.Settings, Props.UpdateSettings, setStatusMessage)) : null)
                     .Padding(AppLayout.PagePadding))
             .HorizontalContentAlignment(HorizontalAlignment.Stretch)
             .AutomationName(t.Message(new("App", "SettingsTitle")))

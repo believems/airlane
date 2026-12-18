@@ -5,8 +5,14 @@ namespace LocalSendDotNet;
 /// <summary>Configures one LocalSend node.</summary>
 public sealed class LocalSendOptions
 {
-    /// <summary>The default LocalSend TCP and UDP port.</summary>
-    public const int DefaultPort = 53317;
+    /// <summary>
+    /// The default LocalSend-compatible TCP transfer port. AirLane deliberately
+    /// deviates from the official client default 53317 so both apps can coexist
+    /// on one machine; matches the macOS transfer port.
+    /// </summary>
+    public const int DefaultPort = 53318;
+    /// <summary>The fixed plain-HTTP port for the browser web share service (双端一致的明文约定，不可配置).</summary>
+    public const int DefaultWebSharePort = 53319;
     /// <summary>The default LocalSend IPv4 multicast group.</summary>
     public static readonly IPAddress DefaultMulticastAddress = IPAddress.Parse("224.0.0.167");
 
@@ -20,8 +26,27 @@ public sealed class LocalSendOptions
     public required string DataDirectory { get; init; }
     /// <summary>Gets the default root for accepted incoming files.</summary>
     public required string DownloadDirectory { get; init; }
-    /// <summary>Gets the TCP server and UDP discovery port.</summary>
+    /// <summary>
+    /// Gets the intended TCP listening port. The runtime listener falls back
+    /// through a candidate chain when the default port is busy; the announced
+    /// port always reflects the effective listener. UDP multicast stays on the
+    /// fixed protocol discovery port (53317, V2Constants.DiscoveryPort)。
+    /// 组播地址（<see cref="MulticastAddress"/>）可配而组播端口恒定，对齐
+    /// LocalSend 官方「组播组可配、端口默认 53317」面。
+    /// </summary>
     public int Port { get; init; } = DefaultPort;
+    /// <summary>
+    /// The plain-HTTP port that serves the browser web share pages and APIs.
+    /// 生产恒为 <see cref="DefaultWebSharePort"/>（链接、CLI、文案与该常量同源）；
+    /// internal 仅供测试注入非默认端口，避免与开发机实例冲突。
+    /// </summary>
+    internal int WebSharePort { get; init; } = DefaultWebSharePort;
+    /// <summary>
+    /// 备选链尾段高位口的取值。生产随机取值一次（49152-65535，避免扫描变
+    /// 端口风暴）；null 与 0 均视为未指定、退化随机高位，非零定值使全链
+    /// 耗尽终态可复现（internal 仅供测试注入）。
+    /// </summary>
+    internal int? RandomHighPort { get; init; }
     /// <summary>Gets the IPv4 multicast group used by protocol v2 discovery.</summary>
     public IPAddress MulticastAddress { get; init; } = DefaultMulticastAddress;
     /// <summary>
@@ -82,6 +107,8 @@ public sealed class LocalSendOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(DownloadDirectory);
         ArgumentOutOfRangeException.ThrowIfLessThan(Port, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(Port, ushort.MaxValue);
+        ArgumentOutOfRangeException.ThrowIfLessThan(WebSharePort, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(WebSharePort, ushort.MaxValue);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxConcurrentTransfers, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxConcurrentFileUploads, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxIncomingItemsPerTransfer, 1);

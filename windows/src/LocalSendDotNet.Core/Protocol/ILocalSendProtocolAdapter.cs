@@ -5,7 +5,7 @@ namespace LocalSendDotNet.Protocol;
 internal interface ILocalSendProtocolAdapter
 {
     string Version { get; }
-    DeviceInfoDto CreateDeviceInfo(DeviceIdentity identity, LocalSendOptions options, bool announce = false);
+    DeviceInfoDto CreateDeviceInfo(DeviceIdentity identity, LocalSendOptions options, int effectivePort, bool announce = false);
     LocalSendDevice ToPublicDevice(DeviceInfoDto dto, DeviceEndpoint endpoint, DateTimeOffset seenAt);
 }
 
@@ -13,14 +13,14 @@ internal sealed class V2ProtocolAdapter : ILocalSendProtocolAdapter
 {
     public string Version => V2Constants.Version;
 
-    public DeviceInfoDto CreateDeviceInfo(DeviceIdentity identity, LocalSendOptions options, bool announce = false) => new()
+    public DeviceInfoDto CreateDeviceInfo(DeviceIdentity identity, LocalSendOptions options, int effectivePort, bool announce = false) => new()
     {
         Alias = options.Alias,
         Version = Version,
         DeviceModel = options.DeviceModel,
         DeviceType = options.DeviceType.ToString().ToLowerInvariant(),
         Fingerprint = identity.Fingerprint,
-        Port = options.Port,
+        Port = effectivePort,
         Protocol = options.EnableHttps ? "https" : "http",
         Download = false,
         Announce = announce

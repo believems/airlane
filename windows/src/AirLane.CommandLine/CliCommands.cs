@@ -103,19 +103,20 @@ sealed partial class CliCommands(ICliRuntime runtime)
     private static CliResponse WebStatus(LocalSendNode node)
     {
         var share = node.GetWebShare();
-        var links = share.Active ? NetworkLinks(node.Identity!).ToArray() : [];
+        var links = share.Active ? NetworkLinks().ToArray() : [];
         var result = new CliWebShare(share.Active, share.Mode.ToString(), share.AutoAccept, share.Pin is not null,
             share.Files.Select(f => f.FileName).ToArray(), share.Requests.Where(r => r.Pending).Select(r => r.SessionId).ToArray(), links);
         return CliProtocol.Result(CliText.Get("Browser share: {0}", CliText.Get(share.Active ? share.Mode.ToString() : "Stopped")) + "\n" + string.Join('\n', links), result, CliJsonContext.Default.CliWebShare);
     }
-    private static IEnumerable<string> NetworkLinks(LocalSendIdentity identity)
+    private static IEnumerable<string> NetworkLinks()
     {
+        // Web 分享链接固定走独立明文端口 53319（与 GUI 展示同源），不随主服务端口/协议变化。
         foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
         {
             if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
             foreach (var address in nic.GetIPProperties().UnicastAddresses)
                 if (address.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !System.Net.IPAddress.IsLoopback(address.Address))
-                    yield return EndpointUrl(new(address.Address, identity.Port, identity.Protocol)) + "/";
+                    yield return $"http://{address.Address}:{LocalSendOptions.DefaultWebSharePort}/";
         }
     }
     private static CliDevice Device(LocalSendDevice device) => new(device.Alias, device.Fingerprint,

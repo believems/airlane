@@ -11,10 +11,10 @@ public sealed class SendDeviceResolverTests
 {
     [TestMethod]
     [TestCategory("Unit")]
-    [DataRow(" 192.168.1.2 ", "192.168.1.2", 53317, "192.168.1.2")]
+    [DataRow(" 192.168.1.2 ", "192.168.1.2", 53318, "192.168.1.2")]
     [DataRow("192.168.1.2:1", "192.168.1.2", 1, "192.168.1.2:1")]
-    [DataRow("192.168.1.2:53317", "192.168.1.2", 53317, "192.168.1.2")]
-    [DataRow("::1", "::1", 53317, "[::1]")]
+    [DataRow("192.168.1.2:53317", "192.168.1.2", 53317, "192.168.1.2:53317")]
+    [DataRow("::1", "::1", 53318, "[::1]")]
     [DataRow("[::1]:65535", "::1", 65535, "[::1]:65535")]
     [DataRow("[fe80::1%7]:1234", "fe80::1%7", 1234, "[fe80::1%7]:1234")]
     public void LiteralAddressesPreservePortScopeAndRoundTripWithoutDns(string input, string expectedAddress, int expectedPort, string formatted)

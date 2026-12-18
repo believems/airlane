@@ -15,6 +15,7 @@ namespace AirLane.Pages.Settings;
 sealed record AboutSettingsSectionProps(
     AppRuntimeState Runtime,
     AppSettings Settings,
+    Action<Func<AppSettings, AppSettings>> UpdateSettings,
     Action<string?> ReportStatus);
 
 sealed class AboutSettingsSection : Component<AboutSettingsSectionProps>
@@ -50,6 +51,17 @@ sealed class AboutSettingsSection : Component<AboutSettingsSectionProps>
             Subtitle(t.Message(new("App", "SettingsAbout")))
                 .HeadingLevel(AutomationHeadingLevel.Level2)
                 .Margin(bottom: 8),
+            SettingsCard(
+                header: t.Message(new("App", "SettingsOperationLog")),
+                description: t.Message(new("App", "SettingsOperationLogDescription")),
+                isClickEnabled: false,
+                isActionIconVisible: false,
+                content:
+                ToggleSwitch(Props.Settings.OperationLogEnabled, value =>
+                        Props.UpdateSettings(settings => settings with { OperationLogEnabled = value }))
+                    .AutomationName(t.Message(new("App", "SettingsOperationLog")))
+                    .AutomationId("Settings.OperationLog.Enabled")
+                    .HelpText(t.Message(new("App", "SettingsOperationLogDescription")))),
             SettingsExpander(
                     header: AppPlatform.DisplayName,
                     description: t.Message(
@@ -96,6 +108,7 @@ sealed class AboutSettingsSection : Component<AboutSettingsSectionProps>
                 () =>
                 {
                     AppDiagnostics.ClearLogs();
+                    AppDiagnostics.LogOperation("Diagnostic logs cleared.");
                     setShowClearLogs(false);
                     Props.ReportStatus(null);
                 },
@@ -103,18 +116,15 @@ sealed class AboutSettingsSection : Component<AboutSettingsSectionProps>
 
         void RunDiagnostics()
         {
-            var checks = DiagnosticsService.RunChecks(Props.Runtime, Props.Settings);
+            var checks = DiagnosticsService.RunChecks(Props.Runtime, Props.Settings, t);
             setDiagnostics(checks);
             setShowDiagnostics(true);
-            AppDiagnostics.Write(
-                Microsoft.Extensions.Logging.LogLevel.Information,
-                AppIdentity.Name,
-                "Diagnostics run from settings.");
+            AppDiagnostics.LogOperation("Diagnostics run from settings.");
         }
 
         async Task ExportLogsAsync()
         {
-            var checks = DiagnosticsService.RunChecks(Props.Runtime, Props.Settings);
+            var checks = DiagnosticsService.RunChecks(Props.Runtime, Props.Settings, t);
             try
             {
                 var file = await PickSaveFileAsync(new(
@@ -126,6 +136,7 @@ sealed class AboutSettingsSection : Component<AboutSettingsSectionProps>
                 var report = BuildReport(t, checks);
                 File.WriteAllText(file.Path, report);
                 ShellLauncher.Reveal(file.Path);
+                AppDiagnostics.LogOperation("Diagnostics exported.");
                 Props.ReportStatus(null);
             }
             catch (Exception exception)

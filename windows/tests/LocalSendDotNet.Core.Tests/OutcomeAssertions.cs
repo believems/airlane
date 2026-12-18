@@ -22,6 +22,12 @@ internal static class OutcomeAssertions
         _ => throw new AssertFailedException($"Expected PIN-required send outcome, got {outcome.GetType().Name}."),
     };
 
+    public static SendOutcome.Failed RequireFailed(this SendOutcome outcome) => outcome switch
+    {
+        SendOutcome.Failed failed => failed,
+        _ => throw new AssertFailedException($"Expected failed send outcome, got {outcome.GetType().Name}."),
+    };
+
     public static ReceiveOutcome.Completed RequireCompleted(this ReceiveOutcome outcome) => outcome switch
     {
         ReceiveOutcome.Completed completed => completed,

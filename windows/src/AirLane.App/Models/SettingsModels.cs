@@ -4,14 +4,7 @@ using LocalSendDotNet;
 
 namespace AirLane.Models;
 
-enum AutoSaveMode
-{
-    Off,
-    Favorites,
-    On,
-}
-
-/// <summary>入站传输的门卫档位，与 AutoSave（放行后的存盘行为）是并存的两维度。</summary>
+/// <summary>入站传输的门卫档位，接收行为的唯一维度（对齐 macOS ReceivePolicy）。</summary>
 enum ReceiveAccessMode
 {
     Off,
@@ -50,7 +43,6 @@ enum NotificationDefaultAction
 
 sealed record AppSettings(
     string Alias,
-    AutoSaveMode AutoSave,
     ReceiveAccessMode ReceiveAccess,
     int ThemeIndex,
     int LanguageIndex,
@@ -71,7 +63,6 @@ sealed record AppSettings(
     bool VerifyChecksumsOnReceive,
     bool ReceivePinEnabled,
     string ReceivePin,
-    bool FavoritesOnly,
     string DownloadDirectory,
     LocalSendDeviceType DeviceType,
     string DeviceModel,
@@ -93,10 +84,23 @@ sealed record AppSettings(
     public bool ShowReceiveBadge { get; init; } = true;
     public bool UseTopNavigationWhenNarrow { get; init; }
     public bool ReceiveInBackground { get; init; } = true;
+    // 通知四分类子开关（母闸 NotificationsEnabled 关=全关，子值保留待恢复）：
+    // 接收请求/传输结果（完成+失败）/剪贴板同步（设备间）/Web 分享（Web 上传
+    // 完成+Web 剪贴板形态）。默认全开与单闸时代行为一致（存量用户零变化）。
+    public bool NotificationsIncomingEnabled { get; init; } = true;
+    public bool NotificationsTransfersEnabled { get; init; } = true;
+    public bool NotificationsClipboardSyncEnabled { get; init; } = true;
+    public bool NotificationsWebShareEnabled { get; init; } = true;
+    public bool ClipboardSyncEnabled { get; init; }
+    public IReadOnlyList<string> ClipboardSyncTargetFingerprints { get; init; } = [];
+    public bool ClipboardImageSyncEnabled { get; init; }
+    public bool ScreenshotSyncEnabled { get; init; }
+    public string? ScreenshotSyncTargetFingerprint { get; init; }
+    /// <summary>操作日志开关（默认开）：关闭仅停用户动作面日志，诊断日志照常。</summary>
+    public bool OperationLogEnabled { get; init; } = true;
 
     public static readonly AppSettings Default = new(
         Alias: string.IsNullOrWhiteSpace(Environment.UserName) ? Environment.MachineName : Environment.UserName,
-        AutoSave: AutoSaveMode.Off,
         // 对齐 macOS ReceivePolicy 默认 full_access；老存档的显式档位由解析层保留。
         ReceiveAccess: ReceiveAccessMode.FullAccess,
         ThemeIndex: 0,
@@ -118,7 +122,6 @@ sealed record AppSettings(
         VerifyChecksumsOnReceive: true,
         ReceivePinEnabled: false,
         ReceivePin: "1234",
-        FavoritesOnly: false,
         DownloadDirectory: AppPlatform.DefaultDownloadDirectory,
         DeviceType: LocalSendDeviceType.Desktop,
         DeviceModel: "",

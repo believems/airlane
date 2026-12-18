@@ -25,12 +25,25 @@ sealed class OutgoingTransferOverlay : Component<OutgoingTransferOverlayProps>
     {
         var t = UseIntl();
         var window = UseWindow();
+        // 全动画挂点统一判据：suppress 不挂 enter/exit 合成过渡。
+        var suppressMotion = SystemAnimationPolicy.ShouldSuppressMotion(UseReducedMotion());
         var transfer = Props.Transfer;
         var (showVerification, setShowVerification) = UseState(false);
         var (connectedAnimationReady, setConnectedAnimationReady) = UseState(false);
         var (isActive, setActive) = UseState(true);
         var isPresented = isActive && Props.IsPresented;
         var (pin, setPin) = UseState(string.Empty);
+        // 记住此设备勾选（默认勾）：提交携带 remember 位——勾选时重试 2xx 成功
+        // 终态才落库（D1），不勾仅当次会话使用。
+        var (rememberPin, setRememberPin) = UseState(true);
+        // PinRequired 重弹复位默认勾：上一弹窗的取消勾不跨重弹残留（重弹＝
+        // 当场重输场景，记忆意图重新表达）；跨设备首次弹窗不触发本效果，
+        // 维持 UseState(true) 默认勾现状。
+        UseEffect(() =>
+        {
+            if (transfer.PinPrompt is not null)
+                setRememberPin(true);
+        }, transfer.PinPrompt);
         var focusTrap = this.UseFocusTrap(
             isPresented && !showVerification && !(connectedAnimationReady && transfer.PinPrompt is not null));
         var (cancelRef, requestCancelFocus) = this.UseElementFocus();
@@ -75,13 +88,15 @@ sealed class OutgoingTransferOverlay : Component<OutgoingTransferOverlayProps>
             : Math.Clamp(transfer.BytesTransferred * 100d / transfer.TotalBytes, 0, 100);
         var progressText = $"{FormatBytes(transfer.BytesTransferred)} / {FormatBytes(transfer.TotalBytes)}";
 
+        var senderCard = Component<DeviceIdentityCard, DeviceIdentityCardProps>(new(
+                transfer.Sender?.Alias ?? t.Message(new("App", "ThisDevice")),
+                transfer.Sender?.DeviceModel,
+                transfer.Sender?.DeviceType ?? LocalSendDeviceType.Desktop,
+                LocalDeviceNumber(transfer.Sender)));
         var devices = VStack(20,
-                Component<DeviceIdentityCard, DeviceIdentityCardProps>(new(
-                        transfer.Sender?.Alias ?? t.Message(new("App", "ThisDevice")),
-                        transfer.Sender?.DeviceModel,
-                        transfer.Sender?.DeviceType ?? LocalSendDeviceType.Desktop,
-                        LocalDeviceNumber(transfer.Sender)))
-                    .Transition(Transition.Enter(Transition.Slide(Edge.Top))),
+                suppressMotion
+                    ? senderCard
+                    : senderCard.Transition(Transition.Enter(Transition.Slide(Edge.Top))),
                 Icon(FontIcon(AppIcons.SendFile, fontSize: 28)).AccessibilityHidden()
                     .HAlign(HorizontalAlignment.Center),
                 Component<DeviceIdentityCard, DeviceIdentityCardProps>(new(
@@ -126,6 +141,7 @@ sealed class OutgoingTransferOverlay : Component<OutgoingTransferOverlayProps>
                                 TextBlock(t.Message(new("App", "Cancel")))),
                             transfer.Cancel)
                         .AutomationName(t.Message(new("App", "CancelCurrentSend")))
+                        .IsEnabled(transfer.State != TransferState.Completed)
                         .Ref(cancelRef)
                         .OnMountAdd(_ => requestCancelFocus())
                         .MinWidth(120)
@@ -171,6 +187,8 @@ sealed class OutgoingTransferOverlay : Component<OutgoingTransferOverlayProps>
                     pin,
                     setPin,
                     transfer.PinPrompt?.Error,
+                    rememberPin,
+                    setRememberPin,
                     ClosePinDialog)))
             .FocusTrap(focusTrap)
             .AutomationName(t.Message(new("App", "SendingTitle")))
@@ -185,7 +203,7 @@ sealed class OutgoingTransferOverlay : Component<OutgoingTransferOverlayProps>
                 return;
 
             if (result == ContentDialogResult.Primary && submittedPin.Length > 0)
-                prompt.Submit(submittedPin);
+                prompt.Submit(submittedPin, rememberPin);
             else
             {
                 prompt.Cancel();

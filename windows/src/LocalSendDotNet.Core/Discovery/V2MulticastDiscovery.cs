@@ -35,7 +35,7 @@ internal sealed class V2MulticastDiscovery(
         try { await RefreshInterfacesAsync(force: true, requireInterface: true, cancellationToken).ConfigureAwait(false); }
         catch (Exception exception) when (exception is SocketException or NetworkInformationException)
         {
-            throw new DiscoveryUnavailableException(CoreText.DiscoveryStartFailed(options.Port), exception);
+            throw new DiscoveryUnavailableException(CoreText.DiscoveryStartFailed(V2Constants.DiscoveryPort), exception);
         }
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         _started = true;
@@ -68,6 +68,7 @@ internal sealed class V2MulticastDiscovery(
             var oldReceiver = _receiver;
             var oldStop = _receiverStop;
             var oldLoop = _receiveLoop;
+            var previousAddresses = _joinedAddresses;
             _receiver = receiver;
             _receiverStop = receiverStop;
             _receiveLoop = receiveLoop;
@@ -85,7 +86,33 @@ internal sealed class V2MulticastDiscovery(
                 }
             }
             oldStop?.Dispose();
-            logger.LogInformation("LocalSend discovery is listening on {Count} IPv4 interface(s)", joinedAddresses.Count);
+            // NetworkAddressChanged 在 Windows 上噪声频繁（启动期成簇、多网卡
+            // 环境持续抖动），force 恢复会重建 socket 但接口集往往未变：接口集
+            // 相同＝socket 重建（恢复路径）记 Debug；Information 只留给真实的
+            // 接口集变化——否则每次噪声都刷一条「listening」，与 nodeSession
+            // 启动日志同文案，易误读为会话重启/整树重挂（重挂会重启
+            // nodeSession，而本重绑路径不触碰会话生命周期）。重绑 Debug 日志
+            // 是诊断模式：默认 Debug 级（生产日志级别 Information 起报下
+            // 不可见），恢复路径异常（重复重绑/抖动风暴）的排查入口。
+            var reboundToSameSet = joinedAddresses.SequenceEqual(previousAddresses);
+            if (reboundToSameSet)
+                logger.LogDebug("LocalSend discovery rebound to the same {Count} IPv4 interface(s)", joinedAddresses.Count);
+            else
+                logger.LogInformation("LocalSend discovery is listening on {Count} IPv4 interface(s)", joinedAddresses.Count);
+            // mTLS 协查诊断（纯日志、零行为影响）：joined 地址集全量记录，判级与
+            // listening 同判据（上方口径）——接口集未变（socket 重建恢复路径）
+            // 落 Debug，接口集真变化才 Information。多网卡环境疑「joined=1 选错
+            // 网卡」（组播接口选择问题）时逐地址可读，本诊断默认 Debug 级（生产
+            // 日志级别 Information 起报下不可见）；失败原因的
+            // 异常详情仍留在 CreateReceiver 的 Debug 日志。
+            var joinedSet = joinedAddresses.ToHashSet();
+            var failedAddresses = addresses.Where(address => !joinedSet.Contains(address)).ToArray();
+            logger.Log(
+                reboundToSameSet ? LogLevel.Debug : LogLevel.Information,
+                "LocalSend discovery multicast membership: joined [{Joined}], failed [{Failed}], candidates {CandidateCount}",
+                string.Join(", ", joinedAddresses.Select(static address => address.ToString())),
+                string.Join(", ", failedAddresses.Select(static address => address.ToString())),
+                addresses.Length);
             return true;
         }
         finally { _receiverGate.Release(); }
@@ -100,7 +127,8 @@ internal sealed class V2MulticastDiscovery(
         {
             receiver.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             receiver.ExclusiveAddressUse = false;
-            receiver.Bind(new IPEndPoint(IPAddress.Any, options.Port));
+            // 组播接收恒绑协议发现端口，不随 TCP 监听口漂移（与官方端组播互通的常量口）。
+            receiver.Bind(new IPEndPoint(IPAddress.Any, V2Constants.DiscoveryPort));
             var joined = new List<IPAddress>();
             foreach (var address in addresses)
             {
@@ -193,7 +221,7 @@ internal sealed class V2MulticastDiscovery(
                 sender.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, address.GetAddressBytes());
                 sender.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 1);
                 sender.Bind(new IPEndPoint(address, 0));
-                await sender.SendToAsync(payload, SocketFlags.None, new IPEndPoint(options.MulticastAddress, options.Port), cancellationToken).ConfigureAwait(false);
+                await sender.SendToAsync(payload, SocketFlags.None, new IPEndPoint(options.MulticastAddress, V2Constants.DiscoveryPort), cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is SocketException or NetworkInformationException)
             {

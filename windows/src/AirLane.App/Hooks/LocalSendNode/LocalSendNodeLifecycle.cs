@@ -17,7 +17,6 @@ sealed class LocalSendNodeLifecycle
         int session,
         bool desired,
         AppSettings settings,
-        bool? httpsOverride,
         CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -27,7 +26,7 @@ sealed class LocalSendNodeLifecycle
             if (!desired || cancellationToken.IsCancellationRequested)
                 return null;
 
-            var node = new CoreLocalSendNode(CreateOptions(settings, httpsOverride), AppDiagnostics.LoggerFactory);
+            var node = new CoreLocalSendNode(CreateOptions(settings), AppDiagnostics.LoggerFactory);
             CurrentNode = node;
             _ownerSession = session;
             await node.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -53,7 +52,7 @@ sealed class LocalSendNodeLifecycle
         }
     }
 
-    private static LocalSendOptions CreateOptions(AppSettings settings, bool? httpsOverride) => new()
+    private static LocalSendOptions CreateOptions(AppSettings settings) => new()
     {
         Alias = settings.ResolvedAlias,
         DeviceModel = settings.ResolvedDeviceModel,
@@ -61,7 +60,7 @@ sealed class LocalSendNodeLifecycle
         DataDirectory = AppPlatform.DataDirectory,
         DownloadDirectory = settings.DownloadDirectory,
         Port = settings.Port,
-        EnableHttps = httpsOverride ?? settings.EnableHttps,
+        EnableHttps = settings.EnableHttps,
         ReceivePin = settings.ResolvedReceivePin,
         MulticastAddress = settings.ResolvedMulticastAddress,
         DiscoveryTimeout = TimeSpan.FromMilliseconds(Math.Max(1, settings.DiscoveryTimeoutMs)),

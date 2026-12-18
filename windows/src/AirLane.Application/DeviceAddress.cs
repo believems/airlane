@@ -4,7 +4,11 @@ namespace AirLane.Application;
 
 public static class DeviceAddress
 {
-    public const int DefaultPort = 53317;
+    // 与 Core 层 LocalSendOptions.DefaultPort 同值的第二口位表述：本库不依赖
+    // Core（分层基座），无法直接引用常量；值一致性由 WinUI.Tests 断言
+    // （DeviceAddressDefaultPortMatchesCoreDefault）守护。AirLaneSettings/
+    // AirLaneAppState 对它的取值为休眠面（无活跃消费方），激活时自动跟随本值。
+    public const int DefaultPort = 53318;
 
     public static bool TryParse(string? value, out IPAddress address, out int port)
     {

@@ -6,11 +6,55 @@ namespace AirLane.Services.Transfers;
 
 static class TransferPresentation
 {
+    /// <summary>剪贴板图片大小上限（64MB）：接收判定与发送侧预检共用，双端同值（macOS clipboardImageByteLimit；单源于 <see cref="ClipboardPayloadRules"/>）。</summary>
+    public const long ClipboardImageByteLimit = ClipboardPayloadRules.ClipboardImageByteLimit;
+
     public static bool IsText(IncomingItem item) =>
         item.ContentType.StartsWith("text/", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsTextTransfer(IReadOnlyList<IncomingItem> items) =>
         items is [var item] && IsText(item);
+
+    /// <summary>
+    /// 剪贴板图片负载判定（整会话单文件 + 负载级三元组，判据单源于
+    /// <see cref="ClipboardPayloadRules"/>——Web 上传短路与完成面分派同规则）：
+    /// MIME ∈ png/jpeg/gif/bmp + 文件名四形态 + 大小 ≤64MB；文件名与 MIME
+    /// 大小写不敏感。不命中走普通文件接收，现有路径零改动。
+    /// </summary>
+    public static bool IsClipboardImageTransfer(IReadOnlyList<IncomingItem> items) =>
+        items is [var item]
+        && ClipboardPayloadRules.IsClipboardImagePayload(item.FileName, item.ContentType, item.Size);
+
+    /// <summary>
+    /// 剪贴板文本负载判定（整会话单文件 + 负载级三元组，判据单源于
+    /// <see cref="ClipboardPayloadRules"/>）：text/plain + clipboard.txt 或
+    /// 10-13 位纯数字名 .txt + 大小 ≤1MB。
+    /// </summary>
+    public static bool IsClipboardTextTransfer(IReadOnlyList<IncomingItem> items) =>
+        items is [var item]
+        && ClipboardPayloadRules.IsClipboardTextPayload(item.FileName, item.ContentType, item.Size);
+
+    /// <summary>剪贴板形态判定（文本或图片；负载形状判据，不含来源维度）：完成通知路由与历史排除共用。</summary>
+    public static bool IsClipboardForm(IReadOnlyList<IncomingItem> items) =>
+        IsClipboardImageTransfer(items)
+        || IsClipboardTextTransfer(items);
+
+    /// <summary>
+    /// 单文件剪贴板形态按改名意图复核（与多文件会话 MatchForms 改名复核同族
+    /// 判据）：改名项（targetFileNames 命中）不属剪贴板形态——改名=按文件
+    /// 落盘保留＋通用完成面＋入史，交付门与取空条件共用。文本卡片无改名面
+    /// （rename 框仅文件卡），文本形态恒不受影响。
+    /// </summary>
+    public static bool IsClipboardFormAfterRename(
+        IReadOnlyList<IncomingItem> items,
+        IReadOnlyDictionary<string, string> targetFileNames) =>
+        items is [var item]
+        && IsClipboardForm(items)
+        && !targetFileNames.ContainsKey(item.Id);
+
+    /// <summary>文本接收的正文预览（协议 preview 字段）；无预览返回 null。</summary>
+    public static string? TextPreview(IReadOnlyList<IncomingItem> items) =>
+        items.FirstOrDefault(static item => !string.IsNullOrEmpty(item.Preview))?.Preview;
 
     public static string IncomingSummary(IntlAccessor t, IReadOnlyList<IncomingItem> items) =>
         items switch
@@ -69,6 +113,23 @@ static class TransferPresentation
                 t.Message(new("App", "TransferFailed")),
                 IsError: true),
         };
+
+    /// <summary>
+    /// 批次失败首因呈现：OutgoingBatchOutcome.FirstError 的短码（pin /
+    /// pin-rejected / rate-limited / failed）本地化，消息正文（执行异常、gate
+    /// 超时等组装时已本地化的文本）原样返回。pin-rejected 区别于 pin 用被拒
+    /// 文案（携带的 PIN 被对端否定，非「要求 PIN」），保存的 PIN 被拒的引导
+    /// 文案由调用方按短码另行追加。
+    /// </summary>
+    public static string? BatchFirstFailureText(IntlAccessor t, string? firstError) => firstError switch
+    {
+        null => null,
+        "pin" => t.Message(new("App", "BroadcastFailurePin")),
+        "pin-rejected" => t.Message(new("App", "BatchPinRejected")),
+        "rate-limited" => t.Message(new("App", "RateLimited")),
+        "failed" => t.Message(new("App", "TransferFailed")),
+        _ => firstError,
+    };
 
     public static string ProgressMessage(
         IntlAccessor t,

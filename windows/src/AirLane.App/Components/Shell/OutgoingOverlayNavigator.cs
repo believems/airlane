@@ -22,6 +22,9 @@ sealed class OutgoingOverlayNavigator : Component<OutgoingOverlayNavigatorProps>
         var lastTransfer = UseRef<OutgoingTransferViewState?>();
         if (Props.Transfer is { } transfer)
             lastTransfer.Current = transfer;
+        // 全动画挂点统一判据：suppress（reduce-motion 或系统
+        // ClientAreaAnimation 关）＝导航瞬时切换（None，不挂合成过渡）。
+        var suppressMotion = SystemAnimationPolicy.ShouldSuppressMotion(UseReducedMotion());
 
         UseEffect(() =>
         {
@@ -29,7 +32,7 @@ sealed class OutgoingOverlayNavigator : Component<OutgoingOverlayNavigatorProps>
             {
                 navigation.Navigate(Scene.Transfer, new NavigateOptions
                 {
-                    Transition = NavigationTransition.Fade(),
+                    Transition = suppressMotion ? NavigationTransition.None : NavigationTransition.Fade(),
                     ConnectedAnimationKey = DeviceDetailsAnimationKey(current.Receiver.Fingerprint),
                 });
             }

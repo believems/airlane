@@ -22,13 +22,18 @@ sealed class FloatingInfoBarHost : Component<FloatingInfoBarHostProps>
 
     public override Element Render()
     {
-        return Border(Props.Content)
+        // 全动画挂点统一判据：suppress（reduce-motion 或系统
+        // ClientAreaAnimation 关）不挂 enter/exit 合成过渡。
+        var suppressMotion = SystemAnimationPolicy.ShouldSuppressMotion(UseReducedMotion());
+        var host = Border(Props.Content)
             .Margin(left: 24, top: 72, right: AppLayout.PageHeaderPaddingHorizontal)
             .MaxWidth(560)
             .HAlign(HorizontalAlignment.Right)
             .VAlign(VerticalAlignment.Top)
-            .IsHitTestVisible()
-            .Transition(Transition.Exit(new FadeTransition()));
+            .IsHitTestVisible();
+        return suppressMotion
+            ? host
+            : host.Transition(Transition.Exit(new FadeTransition()));
     }
 }
 
@@ -39,6 +44,11 @@ sealed class FloatingInfoBarItem : Component<FloatingInfoBarItemProps>
     public override Element Render()
     {
         var reduceMotion = UseReducedMotion();
+        var suppressMotion = SystemAnimationPolicy.ShouldSuppressMotion(reduceMotion);
+        Element content = Border(Props.Content);
+        if (suppressMotion)
+            return content;
+
         var transition = Transition.Enter(new FadeTransition())
                          | Transition.Exit(new FadeTransition());
 
@@ -46,6 +56,6 @@ sealed class FloatingInfoBarItem : Component<FloatingInfoBarItemProps>
             transition = Transition.Enter(Transition.Slide(Edge.Right))
                          | Transition.Exit(new FadeTransition());
 
-        return Border(Props.Content).Transition(transition);
+        return content.Transition(transition);
     }
 }

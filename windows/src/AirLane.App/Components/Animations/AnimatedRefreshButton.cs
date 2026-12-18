@@ -22,12 +22,19 @@ sealed class AnimatedRefreshButton : Component<AnimatedRefreshButtonProps>
 
         return Button(
                 Icon(FontIcon(AppIcons.Sync)).AccessibilityHidden()
-                    .RotationTransition(TimeSpan.FromMilliseconds(Props.DurationMilliseconds))
+                    // 全动画挂点统一判据：suppress（reduce-motion 或系统
+                    // ClientAreaAnimation 关）不挂隐式 transition（null＝
+                    // 不挂，时长语义见 AnimationDuration）。
+                    .RotationTransition(SystemAnimationPolicy.ShouldSuppressMotion(reduceMotion)
+                        ? null
+                        : AnimationDuration.ClampMinimum(TimeSpan.FromMilliseconds(Props.DurationMilliseconds)))
                     .Rotation(turns * 360f)
                     .OnSizeChanged(CenterRotation),
                 () =>
                 {
-                    if (!reduceMotion)
+                    // 点击自增判据与 transition 挂载并轨（suppress＝不
+                    // 累计旋转状态，瞬时 360 整数倍无视觉语义）。
+                    if (!SystemAnimationPolicy.ShouldSuppressMotion(reduceMotion))
                         setTurns(turns + 1);
                     Props.OnClick();
                 })

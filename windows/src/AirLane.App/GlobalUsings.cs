@@ -22,6 +22,7 @@ global using AirLane.Pages.Settings;
 global using AirLane.Pages.Web;
 global using AirLane.Services;
 global using AirLane.Services.Activation;
+global using AirLane.Services.Automation;
 global using AirLane.Services.Devices;
 global using AirLane.Services.History;
 global using AirLane.Services.Localization;

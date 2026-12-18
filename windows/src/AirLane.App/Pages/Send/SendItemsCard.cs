@@ -128,7 +128,9 @@ sealed class SendItemsCard : Component<SendItemsCardProps>
                     })
             .HAlign(HorizontalAlignment.Stretch)
             .VAlign(VerticalAlignment.Stretch);
-        if (!Props.ExpandDragDropToEntireApp)
+        // UAC-off 与 XAML 拖拽面互斥：UacPolicy 关闭态整窗走 WM_DROPFILES
+        // 原生兜底（AppShell 挂接），卡片 XAML 面不挂。
+        if (!Props.ExpandDragDropToEntireApp && UacPolicy.XamlDropSurfacesActive)
         {
             card = card
                 .OnDragEnter(args =>

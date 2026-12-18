@@ -13,6 +13,8 @@ sealed record TransferPinDialogProps(
     string Pin,
     Action<string> UpdatePin,
     string? Error,
+    bool Remember,
+    Action<bool> UpdateRemember,
     Action<ContentDialogResult> Closed);
 
 /// <summary>Shared PIN prompt; the transfer owner handles retry and cancellation.</summary>
@@ -35,7 +37,12 @@ sealed class TransferPinDialog : Component<TransferPinDialogProps>
                         ? null
                         : TextBlock(Props.Error)
                             .Foreground(Theme.SystemCritical)
-                            .LiveRegion(AutomationLiveSetting.Assertive)),
+                            .LiveRegion(AutomationLiveSetting.Assertive),
+                    CheckBox(
+                            (bool?)Props.Remember,
+                            value => Props.UpdateRemember(value),
+                            t.Message(new("App", "PinRememberDevice")))
+                        .AutomationName(t.Message(new("App", "PinRememberDevice")))),
                 primaryButtonText: t.Message(new("App", "PinConfirm"))) with
         {
             IsOpen = Props.IsOpen,

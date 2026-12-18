@@ -313,6 +313,9 @@ public sealed record TransferProgress(
 /// <param name="SavedPath">The receiver path, when applicable.</param>
 public sealed record TransferredItemResult(string ItemId, string FileName, long BytesTransferred, string? SavedPath);
 
+/// <summary>网关直收（Web 上传 auto-accept）的剪贴板负载交付：<see cref="IsImage"/> 区分图片/文本字节负载（命中剪贴板判据的会话不落盘）。</summary>
+public sealed record ClipboardDelivery(bool IsImage, byte[] Payload);
+
 /// <summary>Describes a transfer failure without exposing protocol DTOs.</summary>
 /// <param name="Code">A stable code from <see cref="TransferFailureCodes"/> when known.</param>
 /// <param name="Message">A diagnostic message.</param>
@@ -326,6 +329,8 @@ public static class TransferFailureCodes
     public const string PrepareFailed = "prepare_failed";
     /// <summary>Uploading item content failed.</summary>
     public const string UploadFailed = "upload_failed";
+    /// <summary>The peer did not answer an outgoing request before its timeout.</summary>
+    public const string TimedOut = "timed_out";
     /// <summary>The peer TLS identity failed validation.</summary>
     public const string PeerIdentity = "peer_identity";
     /// <summary>The peer has no free transfer capacity.</summary>

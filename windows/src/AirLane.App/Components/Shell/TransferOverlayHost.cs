@@ -11,7 +11,7 @@ sealed record TransferOverlayHostProps(
     IncomingTransferRequest? Incoming,
     AppSettings Settings,
     Action<Guid> DismissIncoming,
-    bool AcceptIncomingText = false);
+    bool AcceptIncomingThroughOverlay = false);
 
 sealed class TransferOverlayHost : Component<TransferOverlayHostProps>
 {
@@ -29,7 +29,7 @@ sealed class TransferOverlayHost : Component<TransferOverlayHostProps>
                         Props.Settings.VerifyChecksumsOnReceive,
                         Props.Settings.AutoReturnAfterReceive,
                         Props.DismissIncoming,
-                        Props.AcceptIncomingText))
+                        Props.AcceptIncomingThroughOverlay))
                     .WithKey(incoming.RequestId.ToString("N")),
 
             _ => null,
@@ -37,7 +37,9 @@ sealed class TransferOverlayHost : Component<TransferOverlayHostProps>
 
         // Exit belongs on the direct child of the panel: a decorator's content
         // replacement would otherwise remove the component immediately.
-        if (Props.Incoming is not null && overlay is not null && !reduceMotion)
+        // 全动画挂点统一判据：suppress 不挂 enter/exit 合成过渡。
+        if (Props.Incoming is not null && overlay is not null
+            && !SystemAnimationPolicy.ShouldSuppressMotion(reduceMotion))
             overlay = overlay.Transition(Transition.Exit(new FadeTransition()));
 
         return Grid(

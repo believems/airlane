@@ -14,7 +14,6 @@
         <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
         <IsAotCompatible>true</IsAotCompatible>
         <Platforms>x64;ARM64</Platforms>
-        <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' And ('$(Platform)' == 'ARM64' Or '$(Platform)' == 'arm64')">win-arm64</RuntimeIdentifier>
         <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
         <OptimizationPreference>Size</OptimizationPreference>
         <StackTraceSupport>false</StackTraceSupport>

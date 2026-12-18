@@ -1,5 +1,5 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using AirLane.Pages.Send;
+using AirLane.Services.Transfers;
 
 namespace AirLane.App.WinUI.Tests;
 

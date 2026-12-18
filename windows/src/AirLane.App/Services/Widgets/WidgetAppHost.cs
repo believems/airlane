@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using LocalSendDotNet;
@@ -15,10 +16,46 @@ static class WidgetAppHost
     public const string CommandFileName = "widget-command.json";
 
     private static readonly Lock Gate = new();
+    // 快照写盘专用锁：串行化落盘与节流窗状态（与状态锁 Gate 分离——进度
+    // tick 来自 UI 线程与线程池两路，锁外并发 Move 互撞）。
+    private static readonly Lock WriteGate = new();
+    // 快照写盘节流：进度 tick 高频到达，合并为「首帧立即+窗口内合并+窗口
+    // 到期尾随 flush 落最新帧」（闹钟锚定上次写盘+窗长，持续 tick 流下每窗
+    // 至多一帧；tick 停止后最后帧于窗尾落盘）。Stop/出站终态强制 flush 不丢末帧。
+    private static long _lastSnapshotWriteTimestamp;
+    private static bool _snapshotFlushPending;
+    private static Timer? _snapshotFlush;
     private static Mutex? _runningMutex;
     private static EventWaitHandle? _commandEvent;
     private static RegisteredWaitHandle? _commandWait;
     private static bool _started;
+
+    /// <summary>快照节流窗（测试收紧）；磁盘写盘计数（测试断言合并次数，仅计实际写盘）。</summary>
+    internal static TimeSpan SnapshotFlushWindow { get; set; } = TimeSpan.FromMilliseconds(400);
+    internal static int SnapshotDiskWrites { get; private set; }
+
+    /// <summary>测试用快照目录重定向（AppDiagnostics.LogDirectoryOverride 同式）：快照不落真实用户数据。</summary>
+    internal static string? SnapshotDirectoryOverride { get; set; }
+
+    /// <summary>测试缝：复位写盘计数与挂起的尾随 flush（挂 WriteGate）。</summary>
+    internal static void ResetSnapshotWriteTracking()
+    {
+        Timer? pending;
+        lock (WriteGate)
+        {
+            // 锁内只摘引用与状态，Dispose 出锁（统一模式：Timer.Dispose 在锁内
+            // 可能阻塞等待正在执行的回调，而回调要拿本锁——自锁死）。
+            pending = _snapshotFlush;
+            _snapshotFlush = null;
+            _snapshotFlushPending = false;
+            SnapshotDiskWrites = 0;
+            // 哨兵 0＝「从未写盘」：首帧经节流判据（0 距上次写盘 > 窗长）立即
+            // 落盘，不空等第一个窗。
+            _lastSnapshotWriteTimestamp = 0;
+        }
+
+        pending?.Dispose();
+    }
 
     private static AppRuntimeState _runtime = AppRuntimeState.Initial;
     private static AppSettings _settings = AppSettings.Default;
@@ -46,7 +83,8 @@ static class WidgetAppHost
                 executeOnlyOnce: false);
         }
 
-        WriteSnapshot();
+        // 首帧是冷启动关键帧：强制立即落盘。
+        WriteSnapshot(forceFlush: true);
         DrainCommand();
     }
 
@@ -64,7 +102,8 @@ static class WidgetAppHost
             _runtime = AppRuntimeState.Initial with { NodeState = LocalSendNodeState.Stopped };
         }
 
-        WriteSnapshot();
+        // 终态帧强制落盘：节流窗内的挂起 tick 随本次写盘收敛，不丢终帧。
+        WriteSnapshot(forceFlush: true);
 
         lock (Gate)
         {
@@ -91,7 +130,9 @@ static class WidgetAppHost
             _serverDesired = serverDesired;
         }
 
-        WriteSnapshot();
+        // 出站终态帧强制立即落盘（终态即清快照传输行，等节流窗会让宿主停留在
+        // 进行中画面）；进度 tick 走节流合并。
+        WriteSnapshot(outgoing is OutgoingTransferViewState.Finished);
     }
 
     private static void DrainCommand()
@@ -139,7 +180,71 @@ static class WidgetAppHost
         dispatcher.TryEnqueue(DispatcherQueuePriority.Normal, () => action());
     }
 
-    private static void WriteSnapshot()
+    private static void WriteSnapshot() => WriteSnapshot(forceFlush: false);
+
+    private static void WriteSnapshot(bool forceFlush)
+    {
+        if (!forceFlush)
+        {
+            lock (WriteGate)
+            {
+                var sinceLastWrite = Stopwatch.GetElapsedTime(_lastSnapshotWriteTimestamp);
+                if (sinceLastWrite < SnapshotFlushWindow)
+                {
+                    // 窗内 tick 合并：挂起尾随 flush，写盘时才取状态（合并天然落最新帧）。
+                    _snapshotFlushPending = true;
+                    _snapshotFlush ??= new Timer(
+                        static _ => FlushPendingSnapshot(),
+                        null,
+                        SnapshotFlushWindow - sinceLastWrite,
+                        Timeout.InfiniteTimeSpan);
+                    return;
+                }
+            }
+        }
+        else
+        {
+            // 强制帧自带最新状态：收敛挂起的尾随 flush，避免计时器随后补写同一状态。
+            CancelPendingSnapshotFlush();
+        }
+
+        WriteSnapshotToDisk();
+    }
+
+    private static void FlushPendingSnapshot()
+    {
+        Timer? pending;
+        bool flush;
+        lock (WriteGate)
+        {
+            // 锁内摘引用（该 Timer 即本次回调自身）与挂起判定，Dispose 出锁
+            // （统一模式，理由见 ResetSnapshotWriteTracking）。
+            pending = _snapshotFlush;
+            _snapshotFlush = null;
+            flush = _snapshotFlushPending;
+            _snapshotFlushPending = false;
+        }
+
+        pending?.Dispose();
+        if (flush)
+            WriteSnapshotToDisk();
+    }
+
+    private static void CancelPendingSnapshotFlush()
+    {
+        Timer? pending;
+        lock (WriteGate)
+        {
+            // 锁内摘引用与状态，Dispose 出锁（统一模式）。
+            pending = _snapshotFlush;
+            _snapshotFlush = null;
+            _snapshotFlushPending = false;
+        }
+
+        pending?.Dispose();
+    }
+
+    private static void WriteSnapshotToDisk()
     {
         AppRuntimeState runtime;
         AppSettings settings;
@@ -181,14 +286,27 @@ static class WidgetAppHost
             Transfer = transfer,
         };
 
-        try
+        // 读端共享契约（外部 Widget 宿主进程，不在本仓）：读快照须以
+        // FileShare.ReadWrite|FileShare.Delete 打开，否则与 MoveFileEx 的原子
+        // 替换互撞；本侧短退避重试只是兜底，不承诺对独占读安全。
+        lock (WriteGate)
         {
-            AtomicFile.WriteAllText(Path.Combine(AppPlatform.DataDirectory, SnapshotFileName),
-                JsonSerializer.Serialize(snapshot, WidgetHostJsonContext.Default.WidgetSnapshotFile));
-        }
-        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
-        {
-            AppDiagnostics.Report("Could not write the widget snapshot", exception);
+            try
+            {
+                AtomicFile.WriteAllText(
+                    Path.Combine(SnapshotDirectoryOverride ?? AppPlatform.DataDirectory, SnapshotFileName),
+                    JsonSerializer.Serialize(snapshot, WidgetHostJsonContext.Default.WidgetSnapshotFile));
+                SnapshotDiskWrites++;
+            }
+            catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+            {
+                AppDiagnostics.Report("Could not write the widget snapshot", exception);
+            }
+            finally
+            {
+                // 写盘成败都推进节流基准：失败风暴不放大为逐 tick 重试落盘。
+                _lastSnapshotWriteTimestamp = Stopwatch.GetTimestamp();
+            }
         }
     }
 

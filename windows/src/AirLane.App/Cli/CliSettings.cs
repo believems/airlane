@@ -10,7 +10,6 @@ static class CliSettings
         new("alias", s.Alias), new("download-directory", s.DownloadDirectory),
         new("theme", new[] { "system", "light", "dark" }[s.ThemeIndex]),
         new("language", s.LanguageIndex == 0 ? "system" : AppLanguages.ToStoredCulture(s.LanguageIndex)!),
-        new("auto-save", s.AutoSave.ToString().ToLowerInvariant()),
         new("receive-access", ReceiveAccessStorage.ToValue(s.ReceiveAccess)),
         Flag("minimize-to-tray", s.MinimizeToTray), new("tray-click", s.TrayClickOpensFlyout ? "panel" : "window"),
         Flag("start-with-windows", s.StartWithWindows), Flag("windows-share-favorites", s.ShowFavoriteDevicesInWindowsShare),
@@ -46,7 +45,6 @@ static class CliSettings
                 LanguageIndex = Choice(value,
                 [.. AppLanguages.Choices.Select(choice => choice.Culture ?? "system")])
             },
-            "auto-save" => s with { AutoSave = EnumValue<AutoSaveMode>(value), FavoritesOnly = EnumValue<AutoSaveMode>(value) == AutoSaveMode.Favorites },
             "receive-access" => s with
             {
                 ReceiveAccess = ReceiveAccessStorage.Parse(value)

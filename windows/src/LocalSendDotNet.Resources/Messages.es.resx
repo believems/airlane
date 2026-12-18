@@ -31,6 +31,7 @@
   <data name="TransferDeclined" xml:space="preserve"><value>El destinatario rechazó la transferencia</value></data>
   <data name="DecisionTimedOut" xml:space="preserve"><value>Se agotó el tiempo de espera de la decisión de recepción</value></data>
   <data name="TransferExpired" xml:space="preserve"><value>El remitente no terminó la transferencia aceptada dentro del plazo</value></data>
+  <data name="OutboundTimedOut" xml:space="preserve"><value>El par no respondió antes del plazo</value></data>
   <data name="TransferCancelled" xml:space="preserve"><value>La transferencia se canceló</value></data>
   <data name="BodyTooLong" xml:space="preserve"><value>El contenido subido supera el tamaño declarado</value></data>
   <data name="BodyTooShort" xml:space="preserve"><value>El contenido subido es menor que el tamaño declarado</value></data>
@@ -52,6 +53,7 @@
   <data name="IdentityAccessDenied" xml:space="preserve"><value>No se pudo acceder a la identidad local</value></data>
   <data name="IdentityPrivateKeyMissing" xml:space="preserve"><value>El certificado no tiene su clave privada correspondiente</value></data>
   <data name="PortUnavailable" xml:space="preserve"><value>El puerto TCP {0} no está disponible. Elige otro puerto o detén el proceso que lo utiliza</value></data>
+  <data name="PortUnavailableCandidates" xml:space="preserve"><value>Todos los puertos TCP candidatos están en uso: {0}. Cierra la aplicación que usa estos puertos, reinicia AirLane o revisa las reglas del firewall</value></data>
   <data name="DiscoveryStartFailed" xml:space="preserve"><value>No se pudo iniciar la detección de LocalSend en el puerto UDP {0}</value></data>
   <data name="DiscoveryInterfaceMissing" xml:space="preserve"><value>No hay ninguna interfaz IPv4 disponible</value></data>
   <data name="DiscoveryMembershipFailed" xml:space="preserve"><value>Ninguna interfaz IPv4 pudo unirse al grupo de multidifusión</value></data>

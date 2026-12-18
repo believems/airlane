@@ -31,6 +31,7 @@
   <data name="TransferDeclined" xml:space="preserve"><value>The receiver declined the transfer.</value></data>
   <data name="DecisionTimedOut" xml:space="preserve"><value>The incoming transfer decision timed out.</value></data>
   <data name="TransferExpired" xml:space="preserve"><value>The sender did not finish the accepted transfer before its timeout.</value></data>
+  <data name="OutboundTimedOut" xml:space="preserve"><value>The peer did not answer before its timeout.</value></data>
   <data name="TransferCancelled" xml:space="preserve"><value>The transfer was cancelled.</value></data>
   <data name="BodyTooLong" xml:space="preserve"><value>Uploaded content exceeds the declared size.</value></data>
   <data name="BodyTooShort" xml:space="preserve"><value>Uploaded content is shorter than the declared size.</value></data>
@@ -52,6 +53,7 @@
   <data name="IdentityAccessDenied" xml:space="preserve"><value>The local identity could not be accessed.</value></data>
   <data name="IdentityPrivateKeyMissing" xml:space="preserve"><value>The certificate does not have its matching private key.</value></data>
   <data name="PortUnavailable" xml:space="preserve"><value>TCP port {0} is unavailable. Choose another port or stop the process using it.</value></data>
+  <data name="PortUnavailableCandidates" xml:space="preserve"><value>All candidate TCP ports are in use: {0}. Close one of the apps using these ports, restart AirLane, or check firewall rules.</value></data>
   <data name="DiscoveryStartFailed" xml:space="preserve"><value>UDP port {0} could not start LocalSend discovery.</value></data>
   <data name="DiscoveryInterfaceMissing" xml:space="preserve"><value>No usable IPv4 interface is currently available.</value></data>
   <data name="DiscoveryMembershipFailed" xml:space="preserve"><value>No IPv4 interface could join the multicast group.</value></data>

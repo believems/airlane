@@ -20,6 +20,32 @@ namespace AirLane.App.WinUI.Tests;
 public sealed class HistoryPageTests
 {
     [UITestMethod]
+    public async Task TextEntriesShowTheirPreviewAndSkipPathActions()
+    {
+        await using var directory = new TemporaryDirectory();
+        var text = TextEntry("hello from macOS 🌏");
+        var store = new MemoryHistoryStore(text);
+        await using var page = new PageFixture(directory.Path, store);
+        await UntilAsync(() => page.RowButtons.Count == 1);
+        Assert.Contains("hello from macOS 🌏", page.Texts);
+        Assert.IsFalse(page.Texts.Contains("message.txt"),
+            "Text rows show the received preview, not the protocol filename.");
+        await WithMenuAsync(page.RowButton(text), items =>
+        {
+            Assert.IsFalse(items.Single(item => item.Text == "Open file").IsEnabled,
+                "Text entries have no saved file to open.");
+            Assert.IsFalse(items.Single(item => item.Text == "Show in folder").IsEnabled);
+            Assert.IsTrue(items.Single(item => item.Text == "Info").IsEnabled);
+            Invoke(items.Single(item => item.Text == "Info"));
+        });
+        await UntilAsync(() => page.OpenDialog is not null
+            && Descendants<TextBlock>(page.OpenDialog).Any(block => block.Text == "hello from macOS 🌏"));
+        var texts = Descendants<TextBlock>(page.OpenDialog!).Select(block => block.Text).ToList();
+        Assert.Contains("hello from macOS 🌏", texts);
+        Assert.IsFalse(texts.Contains("Path"), "The info dialog omits the path row for text entries.");
+    }
+
+    [UITestMethod]
     public async Task StoreUpdatesEmptyRowsAdditionRemovalAndClearingWithoutLeakingSubscriptions()
     {
         await using var directory = new TemporaryDirectory();
@@ -96,7 +122,8 @@ public sealed class HistoryPageTests
         await using var page = new PageFixture(directory.Path, store);
         await UntilAsync(() => page.RowButtons.Count == 1);
         Invoke(page.ClearButton);
-        await UntilAsync(() => page.OpenDialog is not null);
+        // 存在≠已布局：对话框在场且标题已渲染才可断言文案（防全量负载下偶败）。
+        await UntilAsync(() => page.OpenDialog is { } dialog && dialog.Title is string { Length: > 0 });
         var dialog = page.OpenDialog!;
         Assert.AreEqual("Delete receive history?", dialog.Title);
         Assert.AreEqual(0, store.ClearCount);
@@ -117,7 +144,8 @@ public sealed class HistoryPageTests
         var entry = Entry(directory.Path, "报告 🌏.txt");
         var store = new MemoryHistoryStore(entry);
         await using var page = new PageFixture(directory.Path, store, entry.Id);
-        await UntilAsync(() => page.OpenDialog is not null);
+        await UntilAsync(() => page.OpenDialog is not null
+            && Descendants<TextBlock>(page.OpenDialog).Any(block => block.Text == entry.FileName));
         var dialog = page.OpenDialog!;
         Assert.AreEqual("File info", dialog.Title);
         var texts = Descendants<TextBlock>(dialog).Select(block => block.Text).ToList();
@@ -194,7 +222,7 @@ public sealed class HistoryPageTests
         public ContentDialog? OpenDialog => Host.XamlRoot is not { } root ? null
             : VisualTreeHelper.GetOpenPopupsForXamlRoot(root)
                 .SelectMany(popup => Descendants<ContentDialog>(popup.Child)).SingleOrDefault();
-        public Button RowButton(ReceiveHistoryEntry entry) => RowButtons.Single(button => AutomationProperties.GetName(button) == "Actions for " + entry.FileName);
+        public Button RowButton(ReceiveHistoryEntry entry) => RowButtons.Single(button => AutomationProperties.GetName(button) == "Actions for " + entry.DisplayTitle);
 
         public PageFixture(string directory, IReceiveHistoryStore store, Guid? navigationId = null)
         {
@@ -253,6 +281,12 @@ public sealed class HistoryPageTests
 
     private static ReceiveHistoryEntry Entry(string directory, string name) =>
         new(Guid.NewGuid(), name, Path.Combine(directory, name), 123, "Owned sender", new DateTimeOffset(2026, 10, 11, 10, 30, 0, TimeSpan.Zero));
+
+    private static ReceiveHistoryEntry TextEntry(string preview) =>
+        new(Guid.NewGuid(), string.Empty, string.Empty, 123, "Owned sender", new DateTimeOffset(2026, 10, 11, 10, 30, 0, TimeSpan.Zero))
+        {
+            PreviewText = preview,
+        };
 
     private static async Task WithMenuAsync(Button owner, Action<MenuFlyoutItem[]> action)
     {

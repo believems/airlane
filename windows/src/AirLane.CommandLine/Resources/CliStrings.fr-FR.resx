@@ -96,7 +96,8 @@
   <data name="Browser request not found." xml:space="preserve"><value>Demande du navigateur introuvable</value></data>
   <data name="Browser share: {0}" xml:space="preserve"><value>Partage par navigateur : {0}</value></data>
   <data name="The PIN is incorrect" xml:space="preserve"><value>Le PIN est incorrect</value></data>
-  <data name="The receiving device requires --pin PIN" xml:space="preserve"><value>L’appareil destinataire exige --pin PIN</value></data>
+  <data name="Target requires a PIN; supply it with --pin" xml:space="preserve"><value>La cible exige un PIN ; fournissez-le avec --pin</value></data>
+  <data name="The remembered PIN was rejected and discarded; supply a new one with --pin" xml:space="preserve"><value>Le PIN mémorisé a été rejeté et supprimé ; fournissez-en un nouveau avec --pin</value></data>
   <data name="The receiving device is busy" xml:space="preserve"><value>L’appareil destinataire est occupé</value></data>
   <data name="The receiving device declined the transfer" xml:space="preserve"><value>L’appareil destinataire a refusé le transfert</value></data>
   <data name="Ambiguous device name; use a fingerprint or address." xml:space="preserve"><value>Nom d’appareil ambigu ; utiliser une empreinte ou une adresse</value></data>

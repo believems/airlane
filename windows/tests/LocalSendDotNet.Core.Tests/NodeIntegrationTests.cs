@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using LocalSendDotNet.Resources;
 using Microsoft.Extensions.Logging;
 
 namespace LocalSendDotNet.Core.Tests;
@@ -13,6 +15,9 @@ public sealed class NodeIntegrationTests
     [Timeout(30_000)]
     public async Task TwoNodesTransferTextOverMutualTls()
     {
+        // 普通文本（非剪贴板三元组名）带 preview 不短路：内容必经 upload 落盘
+        // （官方语义对齐——preview 仅是确认弹窗摘要；Mac admitUpload 无 prepare
+        // 短路同形态），preview 随行不影响落盘。
         var root = TestDirectory.Create();
         var senderData = Path.Combine(root, "sender");
         var receiverData = Path.Combine(root, "receiver");
@@ -40,10 +45,104 @@ public sealed class NodeIntegrationTests
 
             _ = sent.RequireCompleted();
             var receivedCompleted = received.RequireCompleted();
-            Assert.IsNull(Assert.ContainsSingle(receivedCompleted.Items).SavedPath);
-            Assert.IsEmpty(Directory.EnumerateFiles(downloads));
+            var receivedItem = Assert.ContainsSingle(receivedCompleted.Items);
+            Assert.IsNotNull(receivedItem.SavedPath, "普通文本带 preview 经上传落盘（不短路）。");
+            Assert.AreEqual("hello from dotnet", await File.ReadAllTextAsync(receivedItem.SavedPath!));
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    [Timeout(30_000)]
+    public async Task NoPreviewClipboardTextUploadsAndLandsOnDisk()
+    {
+        // 无 preview 的剪贴板文本三元组不在 prepare 短路（preview 是内容载体，
+        // 对齐 Mac isClipboardPayload 判据无 preview 依赖——短路以三元组判据
+        // 显式表达）：上传照常落盘（SavedPath 有值），宿主完成面以同一三元组
+        // 分派剪贴板路径（写回+删源+不入史）。
+        var root = TestDirectory.Create();
+        var payload = Path.Combine(root, "payload");
+        Directory.CreateDirectory(payload);
+        var clipboardFile = Path.Combine(payload, "clipboard.txt");
+        await File.WriteAllTextAsync(clipboardFile, "clip without preview");
+        var senderData = Path.Combine(root, "sender");
+        var receiverData = Path.Combine(root, "receiver");
+        var downloads = Path.Combine(root, "downloads");
+        var senderPort = GetFreePort();
+        var receiverPort = GetFreePort();
+        await using var sender = CreateNode("Sender", senderData, Path.Combine(root, "sender-downloads"), senderPort);
+        await using var receiver = CreateNode("Receiver", receiverData, downloads, receiverPort);
+        try
+        {
+            await Task.WhenAll(receiver.StartAsync(), sender.StartAsync());
+            var requestTask = NextRequestAsync(receiver);
+            await Task.Delay(100);
+
+            var fingerprint = await ReadFingerprintAsync(receiverData);
+            var device = new LocalSendDevice("Receiver", "2.2", null, LocalSendDeviceType.Desktop, fingerprint, false,
+                [new DeviceEndpoint(IPAddress.Loopback, receiverPort, LocalSendProtocol.Https)], DateTimeOffset.UtcNow);
+            var sendTask = sender.SendAsync(device, [new SendFileItem(clipboardFile)]);
+            var request = await requestTask;
+            var item = Assert.ContainsSingle(request.Items);
+            Assert.AreEqual("clipboard.txt", item.FileName);
+            Assert.AreEqual("text/plain", item.ContentType);
+            Assert.IsNull(item.Preview, "前置：文件发送不带 preview。");
+            var received = await receiver.AcceptAsync(request.RequestId);
+            var sent = await sendTask;
+
+            _ = sent.RequireCompleted();
+            var receivedItem = Assert.ContainsSingle(received.RequireCompleted().Items);
+            Assert.IsNotNull(receivedItem.SavedPath, "无 preview 的剪贴板三元组上传照常落盘（不短路）。");
+            Assert.IsTrue(File.Exists(receivedItem.SavedPath));
+            Assert.AreEqual("clip without preview", await File.ReadAllTextAsync(receivedItem.SavedPath!));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    [Timeout(30_000)]
+    public async Task SlowAcceptorTimesOutAsFailureInsteadOfSilentCancellation()
+    {
+        // 对端接受决策慢过请求超时：结果必须是可见的失败（timed_out 码），
+        // 不得落入既无通知也无日志的「已取消」静默终态。默认语言（en）的
+        // 消息必须可解析——资源键缺失会让 sendTask 在结果组装点直接以
+        // MissingManifestResourceException fault，而非返回可断言的失败终态。
+        var previous = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");
+        try
+        {
+            var root = TestDirectory.Create();
+            var senderPort = GetFreePort();
+            var receiverPort = GetFreePort();
+            await using var sender = new LocalSendNode(new LocalSendOptions
+            {
+                Alias = "Sender",
+                DataDirectory = Path.Combine(root, "sender"),
+                DownloadDirectory = Path.Combine(root, "sender-downloads"),
+                Port = senderPort,
+                RequestTimeout = TimeSpan.FromSeconds(2),
+            });
+            await using var receiver = CreateNode("Receiver", Path.Combine(root, "receiver"), Path.Combine(root, "downloads"), receiverPort);
+            try
+            {
+                await Task.WhenAll(receiver.StartAsync(), sender.StartAsync());
+                var fingerprint = receiver.Identity!.Fingerprint;
+                var device = new LocalSendDevice("Receiver", "2.2", null, LocalSendDeviceType.Desktop, fingerprint, false,
+                    [new DeviceEndpoint(IPAddress.Loopback, receiverPort, LocalSendProtocol.Https)], DateTimeOffset.UtcNow);
+                var requestTask = NextRequestAsync(receiver);
+                var sendTask = sender.SendAsync(device, [new SendTextItem("slow acceptor")]);
+
+                _ = await requestTask;
+                await Task.Delay(TimeSpan.FromSeconds(3));
+                var result = await sendTask;
+
+                var failed = result.RequireFailed();
+                Assert.AreEqual(TransferFailureCodes.TimedOut, failed.Failure.Code);
+                Assert.AreEqual(CoreText.Get(CoreMessage.OutboundTimedOut, "en"), failed.Failure.Message);
+            }
+            finally { Directory.Delete(root, recursive: true); }
+        }
+        finally { CultureInfo.CurrentUICulture = previous; }
     }
 
     [TestMethod]

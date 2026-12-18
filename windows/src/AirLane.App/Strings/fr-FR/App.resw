@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
@@ -8,11 +8,6 @@
   <data name="Add" xml:space="preserve"><value>Ajouter</value></data>
   <data name="AddFavoriteTitle" xml:space="preserve"><value>Ajouter aux favoris</value></data>
   <data name="AddFolder" xml:space="preserve"><value>Ajouter un dossier</value></data>
-  <data name="AutoSaveDescription" xml:space="preserve"><value>Choisir si le contenu reçu est accepté et enregistré automatiquement</value></data>
-  <data name="AutoSaveFavorites" xml:space="preserve"><value>Favoris uniquement</value></data>
-  <data name="AutoSaveOff" xml:space="preserve"><value>Désactivé</value></data>
-  <data name="AutoSaveOn" xml:space="preserve"><value>Activé</value></data>
-  <data name="AutoSaveTitle" xml:space="preserve"><value>Enregistrement automatique</value></data>
   <data name="BroadcastConfirmMessage" xml:space="preserve"><value>Envoyer {items, plural, one {# élément} other {# éléments}} aux {devices, plural, one {# appareil proche} other {# appareils proches}} ? Chaque appareil est essayé et les résultats sont résumés.</value></data>
   <data name="Cancel" xml:space="preserve"><value>Annuler</value></data>
   <data name="CancelCurrentSend" xml:space="preserve"><value>Annuler l’envoi en cours</value></data>
@@ -34,6 +29,8 @@
   <data name="Clipboard" xml:space="preserve"><value>Presse-papiers</value></data>
   <data name="ClipboardEmpty" xml:space="preserve"><value>Le presse-papiers ne contient aucun texte, fichier ou dossier à envoyer</value></data>
   <data name="ClipboardImage" xml:space="preserve"><value>Image du presse-papiers</value></data>
+  <data name="ImageTooLargeToSync" xml:space="preserve"><value>Image trop volumineuse pour la synchronisation</value></data>
+  <data name="ClipboardImageWriteFailed" xml:space="preserve"><value>Impossible de copier l'image reçue dans le presse-papiers</value></data>
   <data name="ClipboardReadFailed" xml:space="preserve"><value>Impossible de lire le presse-papiers : {error}</value></data>
   <data name="ClipboardText" xml:space="preserve"><value>Texte du presse-papiers</value></data>
   <data name="Close" xml:space="preserve"><value>Fermer</value></data>
@@ -63,6 +60,7 @@
   <data name="LastSeen" xml:space="preserve"><value>Dernière détection</value></data>
   <data name="FingerprintLabel" xml:space="preserve"><value>Empreinte</value></data>
   <data name="FavoriteAction" xml:space="preserve"><value>Ajouter aux favoris</value></data>
+  <data name="FavoriteIndicator" xml:space="preserve"><value>Mis en favori</value></data>
   <data name="RemoveFavoriteAction" xml:space="preserve"><value>Retirer des favoris</value></data>
   <data name="VerifyAction" xml:space="preserve"><value>Vérifier</value></data>
   <data name="VerificationTitle" xml:space="preserve"><value>Vérifier l’appareil</value></data>
@@ -144,7 +142,13 @@
   <data name="NotificationIncomingTitle" xml:space="preserve"><value>Transfert entrant de {device}</value></data>
   <data name="NotificationReceiveProgressTitle" xml:space="preserve"><value>Réception depuis {device}</value></data>
   <data name="NotificationReceiveCompleteTitle" xml:space="preserve"><value>Réception terminée</value></data>
+  <data name="NotificationClipboardImageReceived" xml:space="preserve"><value>Image du presse-papiers reçue de {device}</value></data>
+  <data name="NotificationClipboardReceived" xml:space="preserve"><value>Presse-papiers reçu de {device}</value></data>
+  <data name="NotificationClipboardImageSent" xml:space="preserve"><value>Image du presse-papiers envoyée à {devices}</value></data>
   <data name="NotificationReceiveComplete" xml:space="preserve"><value>{count, plural, one {# élément reçu} other {# éléments reçus}} de {device}</value></data>
+  <data name="WrittenToClipboard" xml:space="preserve"><value>Écrit dans le presse-papiers</value></data>
+  <data name="WebReceiveCompleteTitle" xml:space="preserve"><value>Reçu du navigateur Web</value></data>
+  <data name="WebReceiveComplete" xml:space="preserve"><value>Téléversement depuis le navigateur Web · {count, plural, one {# élément} other {# éléments}} · {size}</value></data>
   <data name="NotificationSendCompleteTitle" xml:space="preserve"><value>Envoi terminé</value></data>
   <data name="NotificationSendProgressTitle" xml:space="preserve"><value>Envoi vers {device}</value></data>
   <data name="NotificationSendComplete" xml:space="preserve"><value>{count, plural, one {# élément envoyé} other {# éléments envoyés}} à {device}</value></data>
@@ -162,7 +166,13 @@
   <data name="SendToAddress" xml:space="preserve"><value>Envoyer à une adresse</value></data>
   <data name="UseRecentAddress" xml:space="preserve"><value>Utiliser l’adresse récente {address}</value></data>
   <data name="NetworkStartFailed" xml:space="preserve"><value>Impossible de démarrer le service réseau</value></data>
+  <data name="NetworkStartFailedGuidance" xml:space="preserve"><value>Fermez l’application qui utilise les ports indiqués et redémarrez AirLane, ou vérifiez les règles du pare-feu. À la première écoute sur un port, le pare-feu Windows peut demander l’autorisation — choisir Autoriser est normal.</value></data>
   <data name="DiagnosticCapabilitiesValue" xml:space="preserve"><value>{count, plural, =0 {Aucune disponible} one {# disponible} other {# disponibles}}</value></data>
+  <data name="DiagnosticCapabilityNotifications" xml:space="preserve"><value>Notifications</value></data>
+  <data name="DiagnosticCapabilityFilePreview" xml:space="preserve"><value>Aperçu des fichiers</value></data>
+  <data name="DiagnosticCapabilityExplorerMenu" xml:space="preserve"><value>Menu de l’Explorateur</value></data>
+  <data name="DiagnosticCapabilitySendToMenu" xml:space="preserve"><value>Menu Envoyer vers</value></data>
+  <data name="DiagnosticCapabilityJumpList" xml:space="preserve"><value>Liste de raccourcis</value></data>
   <data name="DiagnosticRuntimeValue" xml:space="preserve"><value>Protocole v{version}</value></data>
   <data name="DiagnosticStatusIdle" xml:space="preserve"><value>Inactif</value></data>
   <data name="DiagnosticStatusActive" xml:space="preserve"><value>Actif</value></data>
@@ -199,11 +209,16 @@
   <data name="Pin" xml:space="preserve"><value>PIN</value></data>
   <data name="PinConfirm" xml:space="preserve"><value>Confirmer</value></data>
   <data name="PinPlaceholder" xml:space="preserve"><value>Saisir le PIN</value></data>
+    <data name="SendPinRejectedGuide" xml:space="preserve"><value>Le PIN enregistré a été refusé par le pair et a été annulé automatiquement ; saisissez-le à nouveau au prochain envoi et cochez « Mémoriser cet appareil ».</value></data>
+  <data name="SettingsPinStorageUnavailable" xml:space="preserve"><value>Le PIN enregistré n’a pas pu être lu et est traité comme non défini ; saisissez-le à nouveau pour rétablir la protection.</value></data>
+  <data name="AutoSyncPinNoticeTitle" xml:space="preserve"><value>Synchronisation automatique</value></data>
+    <data name="AutoSyncPinNotConfigured" xml:space="preserve"><value>Aucun PIN n’est mémorisé pour cet appareil ; envoyez manuellement une fois pour le saisir et cocher Mémoriser cet appareil, puis la synchronisation automatique passera directement.</value></data>
+    <data name="AutoSyncPinRejected" xml:space="preserve"><value>Le PIN transporté par la synchronisation automatique a été refusé et a été annulé automatiquement ; envoyez manuellement une fois pour le ressaisir et cocher Mémoriser cet appareil, puis la synchronisation automatique passera directement.</value></data>
   <data name="RateLimited" xml:space="preserve"><value>Trop de demandes ; réessayez plus tard</value></data>
   <data name="PinRequiredMessage" xml:space="preserve"><value>{device} exige un PIN de réception</value></data>
   <data name="PinRequiredTitle" xml:space="preserve"><value>PIN requis</value></data>
   <data name="Port" xml:space="preserve"><value>Port</value></data>
-  <data name="PortInUseHint" xml:space="preserve"><value>Vérifiez si AirLane ou une autre application compatible LocalSend utilise le port 53317</value></data>
+  <data name="PortInUseHint" xml:space="preserve"><value>Vérifiez si le port {port} est utilisé par une autre application compatible LocalSend ; si le port est occupé, AirLane essaie automatiquement d’autres ports</value></data>
   <data name="PreparingForDevice" xml:space="preserve"><value>Préparation de l’envoi vers {device}…</value></data>
   <data name="Preview" xml:space="preserve"><value>Aperçu</value></data>
   <data name="SelectSendItem" xml:space="preserve"><value>Sélectionner {item}</value></data>
@@ -268,6 +283,7 @@
   <data name="SameNetworkHint" xml:space="preserve"><value>Vérifiez que les deux appareils sont connectés au même réseau local</value></data>
   <data name="Save" xml:space="preserve"><value>Enregistrer</value></data>
   <data name="SearchingDevices" xml:space="preserve"><value>Recherche d’appareils à proximité</value></data>
+  <data name="DevicesEmptyHint" xml:space="preserve"><value>Aucun appareil à proximité trouvé. Sélectionnez Actualiser pour réessayer.</value></data>
   <data name="StartServerToDiscover" xml:space="preserve"><value>Démarrez le service réseau pour découvrir les appareils à proximité</value></data>
   <data name="SelectContentFirst" xml:space="preserve"><value>Choisir d’abord le contenu à envoyer</value></data>
   <data name="SelectedItems" xml:space="preserve"><value>{count, plural, one {# élément sélectionné} other {# éléments sélectionnés}} · {size}</value></data>
@@ -282,6 +298,8 @@
   <data name="SendBroadcastAllLabel" xml:space="preserve"><value>tous les {count, plural, one {# appareil} other {# appareils}}</value></data>
   <data name="SendBroadcastFailed" xml:space="preserve"><value>Échec de l'envoi groupé</value></data>
   <data name="SendBroadcastPartial" xml:space="preserve"><value>{success}/{count} appareils réussis</value></data>
+  <data name="SendTargetSelection" xml:space="preserve"><value>Envoyer aux {count} appareils sélectionnés</value></data>
+  <data name="SendTargetSelectionEmpty" xml:space="preserve"><value>Sélectionnez des appareils à envoyer</value></data>
   <data name="SendBroadcastComplete" xml:space="preserve"><value>Envoyé à {count, plural, one {# appareil} other {# appareils}}</value></data>
   <data name="SendBroadcastProgress" xml:space="preserve"><value>Envoi vers {device} ({index}/{count})</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>Envoi annulé</value></data>
@@ -294,6 +312,7 @@
   <data name="SendingWaiting" xml:space="preserve"><value>En attente d’une réponse…</value></data>
   <data name="SendTextPlaceholder" xml:space="preserve"><value>Saisir le texte à envoyer…</value></data>
   <data name="SendTextTitle" xml:space="preserve"><value>Envoyer du texte</value></data>
+  <data name="Send" xml:space="preserve"><value>Envoyer</value></data>
   <data name="SendTitle" xml:space="preserve"><value>Envoyer</value></data>
   <data name="SendToAllDevices" xml:space="preserve"><value>Envoyer à tous les appareils</value></data>
   <data name="SendToDevice" xml:space="preserve"><value>Envoyer à {device}</value></data>
@@ -301,6 +320,8 @@
   <data name="SettingsAdvanced" xml:space="preserve"><value>Paramètres avancés</value></data>
   <data name="SettingsAdvancedDescription" xml:space="preserve"><value>Informations sur l’appareil, interfaces réseau et sécurité des transferts</value></data>
   <data name="SettingsAbout" xml:space="preserve"><value>À propos</value></data>
+  <data name="SettingsOperationLog" xml:space="preserve"><value>Journaliser les opérations</value></data>
+  <data name="SettingsOperationLogDescription" xml:space="preserve"><value>Consigne les actions utilisateur telles que l'envoi, la réception et les changements de réglages ; les journaux réseau et de transfert ne sont pas affectés</value></data>
   <data name="SettingsAboutCopyright" xml:space="preserve"><value>© {year} Tous droits réservés</value></data>
   <data name="SettingsAboutRelationship" xml:space="preserve"><value>AirLane est une implémentation indépendante et non officielle du protocole LocalSend. Elle n’est ni affiliée au projet LocalSend ni approuvée par celui-ci. Merci à Tien Do Nam et aux contributeurs de LocalSend pour la création et la documentation du protocole.</value></data>
   <data name="SettingsAboutFeedback" xml:space="preserve"><value>Envoyer un commentaire</value></data>
@@ -310,8 +331,21 @@
   <data name="SettingsAboutLocalSend" xml:space="preserve"><value>Site de LocalSend</value></data>
   <data name="SettingsAboutThirdPartyLicenses" xml:space="preserve"><value>Licences tierces</value></data>
   <data name="SettingsAboutVersion" xml:space="preserve"><value>Version {version}</value></data>
-  <data name="SettingsAutoSave" xml:space="preserve"><value>Enregistrement automatique</value></data>
-  <data name="SettingsAutoSaveDescription" xml:space="preserve"><value>Accepter et enregistrer le contenu reçu sans confirmation</value></data>
+  <data name="SettingsClipboardSync" xml:space="preserve"><value>Synchronisation continue du presse-papiers</value></data>
+  <data name="SettingsClipboardSyncDescription" xml:space="preserve"><value>Envoie automatiquement le texte copié aux appareils sélectionnés ; le texte reçu est recopié dans votre presse-papiers après acceptation</value></data>
+  <data name="SettingsClipboardSyncTargets" xml:space="preserve"><value>Appareils cibles</value></data>
+  <data name="SettingsClipboardSyncTargetsDescription" xml:space="preserve"><value>Choisissez les appareils en ligne qui reçoivent le texte copié ; les choix hors ligne sont conservés et reprennent au retour</value></data>
+  <data name="SettingsClipboardSyncTargetsEmpty" xml:space="preserve"><value>Aucun appareil en ligne pour le moment</value></data>
+  <data name="SettingsClipboardSyncTargetDevice" xml:space="preserve"><value>Synchroniser le texte du presse-papiers vers {device}</value></data>
+  <data name="SettingsClipboardImageSync" xml:space="preserve"><value>Synchronisation des images du presse-papiers</value></data>
+  <data name="SettingsClipboardImageSyncDescription" xml:space="preserve"><value>Envoie automatiquement les images copiées vers les appareils cibles de la synchronisation du presse-papiers ; les images reçues sont recopiées dans votre presse-papiers</value></data>
+  <data name="SettingsAutomation" xml:space="preserve"><value>Automatisation</value></data>
+  <data name="SettingsScreenshotSync" xml:space="preserve"><value>Envoi automatique des captures</value></data>
+  <data name="SettingsScreenshotSyncDescription" xml:space="preserve"><value>Envoie automatiquement les nouvelles captures du dossier Captures d'écran vers un appareil approuvé</value></data>
+  <data name="SettingsScreenshotSyncTarget" xml:space="preserve"><value>Appareil cible</value></data>
+  <data name="SettingsScreenshotSyncTargetDescription" xml:space="preserve"><value>Choisissez l'appareil approuvé unique qui reçoit les captures ; les choix hors ligne sont conservés et reprennent au retour</value></data>
+  <data name="SettingsScreenshotSyncTargetEmpty" xml:space="preserve"><value>Aucun appareil en ligne pour le moment</value></data>
+  <data name="SettingsScreenshotSyncTargetDevice" xml:space="preserve"><value>Envoyer les captures vers {device}</value></data>
   <data name="SettingsDeviceModel" xml:space="preserve"><value>Modèle de l’appareil</value></data>
   <data name="SettingsDeviceModelDescription" xml:space="preserve"><value>Modèle affiché sur les autres appareils ; laisser vide pour utiliser le nom de cet ordinateur</value></data>
   <data name="SettingsDeviceName" xml:space="preserve"><value>Nom de l’appareil</value></data>
@@ -330,8 +364,6 @@
   <data name="SettingsEncryptionDescription" xml:space="preserve"><value>Chiffrer les transferts avec HTTPS et identifier les appareils par leurs certificats</value></data>
   <data name="SettingsEncryptionDisabledNotice" xml:space="preserve"><value>Le chiffrement est désactivé. Les appareils se connecteront en HTTP et la vérification d’identité sera moins fiable. Redémarrez le serveur pour appliquer.</value></data>
   <data name="SettingsEncryptionDisabledTitle" xml:space="preserve"><value>Chiffrement désactivé</value></data>
-  <data name="SettingsFavoritesOnly" xml:space="preserve"><value>Réception automatique depuis les favoris uniquement</value></data>
-  <data name="SettingsFavoritesOnlyDescription" xml:space="preserve"><value>Lorsque l’enregistrement automatique est activé, n’accepter automatiquement que les favoris</value></data>
   <data name="SettingsGeneral" xml:space="preserve"><value>Général</value></data>
   <data name="SettingsLanguage" xml:space="preserve"><value>Langue</value></data>
   <data name="SettingsLanguageDescription" xml:space="preserve"><value>Choisir la langue de l’interface ou utiliser les paramètres système</value></data>
@@ -361,8 +393,8 @@
   <data name="SettingsNetworkInterfacesRemovePattern" xml:space="preserve"><value>Retirer le motif</value></data>
   <data name="SettingsNetworkInterfacesWhitelist" xml:space="preserve"><value>Liste d’autorisation</value></data>
   <data name="SettingsPort" xml:space="preserve"><value>Port</value></data>
-  <data name="SettingsPortDescription" xml:space="preserve"><value>Port UDP et TCP utilisé pour la détection et les transferts</value></data>
-  <data name="SettingsPortWarning" xml:space="preserve"><value>Les ports personnalisés doivent correspondre sur tous les appareils ; valeur par défaut : {port}</value></data>
+  <data name="SettingsPortDescription" xml:space="preserve"><value>Les transferts de fichiers écoutent sur ce port TCP ; la découverte multicast reste fixée sur 53317. Si le port est occupé, d’autres ports sont essayés automatiquement</value></data>
+  <data name="SettingsPortWarning" xml:space="preserve"><value>Les ports personnalisés doivent correspondre sur tous les appareils ; valeur par défaut : {port}. Un port personnalisé occupé n’essaie pas automatiquement d’autres ports : le démarrage échoue directement, changez-le pour un port libre</value></data>
   <data name="SettingsMulticast" xml:space="preserve"><value>Adresse multicast</value></data>
   <data name="SettingsMulticastDescription" xml:space="preserve"><value>Adresse du groupe multicast IPv4 pour la détection des appareils</value></data>
   <data name="SettingsMulticastWarning" xml:space="preserve"><value>Les adresses personnalisées doivent correspondre sur tous les appareils ; valeur par défaut : {group}</value></data>
@@ -397,6 +429,8 @@
   <data name="SettingsSaveLocation" xml:space="preserve"><value>Emplacement d’enregistrement</value></data>
   <data name="SettingsServerOffline" xml:space="preserve"><value>Serveur</value></data>
   <data name="SettingsServerRunning" xml:space="preserve"><value>Le serveur est en cours d’exécution</value></data>
+  <data name="SettingsServerRunningPort" xml:space="preserve"><value>Le serveur est en cours d’exécution · port {port}</value></data>
+  <data name="SettingsServerRunningPortAlternate" xml:space="preserve"><value>Le serveur est en cours d’exécution · port {port} (alternative)</value></data>
   <data name="SettingsServerStopped" xml:space="preserve"><value>Le serveur est arrêté</value></data>
   <data name="SettingsStartServer" xml:space="preserve"><value>Démarrer le serveur</value></data>
   <data name="SettingsStopServer" xml:space="preserve"><value>Arrêter le serveur</value></data>
@@ -408,6 +442,14 @@
   <data name="SettingsNotificationsDescription" xml:space="preserve"><value>Afficher des notifications Windows pour les demandes et les transferts terminés</value></data>
   <data name="SettingsNotificationsEnabled" xml:space="preserve"><value>Activer les notifications</value></data>
   <data name="SettingsNotificationsEnabledDescription" xml:space="preserve"><value>Autoriser les notifications Windows de AirLane</value></data>
+  <data name="SettingsNotificationsIncoming" xml:space="preserve"><value>Demandes de réception</value></data>
+  <data name="SettingsNotificationsIncomingDescription" xml:space="preserve"><value>Notifier quand un appareil demande à envoyer du contenu</value></data>
+  <data name="SettingsNotificationsTransfers" xml:space="preserve"><value>Résultats des transferts</value></data>
+  <data name="SettingsNotificationsTransfersDescription" xml:space="preserve"><value>Notifier quand un transfert se termine ou échoue</value></data>
+  <data name="SettingsNotificationsClipboardSync" xml:space="preserve"><value>Synchronisation du presse-papiers</value></data>
+  <data name="SettingsNotificationsClipboardSyncDescription" xml:space="preserve"><value>Notifier quand le contenu du presse-papiers est synchronisé entre appareils</value></data>
+  <data name="SettingsNotificationsWebShare" xml:space="preserve"><value>Partage Web</value></data>
+  <data name="SettingsNotificationsWebShareDescription" xml:space="preserve"><value>Notifier quand un envoi Web se termine ou que le presse-papiers Web arrive</value></data>
   <data name="SettingsNotificationsDefaultAction" xml:space="preserve"><value>Au clic sur une notification de fin</value></data>
   <data name="SettingsNotificationsDefaultActionDescription" xml:space="preserve"><value>Ouvrir le fichier ou l’afficher dans son dossier</value></data>
   <data name="SettingsNotificationsDefaultOpenFile" xml:space="preserve"><value>Ouvrir le fichier</value></data>
@@ -475,6 +517,9 @@
   <data name="ShareSuggestedServiceUnavailable" xml:space="preserve"><value>Le service réseau n’est pas prêt. Le contenu reste dans la liste d’envoi. Démarrez le service et réessayez.</value></data>
   <data name="TargetDevice" xml:space="preserve"><value>Appareil destinataire</value></data>
   <data name="TargetRequiresPin" xml:space="preserve"><value>L’appareil destinataire exige un PIN</value></data>
+  <data name="PinGateTimeout" xml:space="preserve"><value>Le délai d’attente de saisie du PIN est dépassé</value></data>
+  <data name="SendBroadcastFirstFailure" xml:space="preserve"><value>Premier échec : {reason}</value></data>
+  <data name="BroadcastFailurePin" xml:space="preserve"><value>La cible exige un PIN</value></data>
   <data name="Text" xml:space="preserve"><value>Texte</value></data>
   <data name="TextAvailableAfterAccept" xml:space="preserve"><value>Accepter pour voir le texte complet</value></data>
   <data name="TextContent" xml:space="preserve"><value>Contenu du texte</value></data>
@@ -484,6 +529,9 @@
   <data name="ThemeLight" xml:space="preserve"><value>Clair</value></data>
   <data name="ThisDevice" xml:space="preserve"><value>Cet appareil</value></data>
   <data name="TransferCancelled" xml:space="preserve"><value>Transfert annulé</value></data>
+  <data name="TransfersTitle" xml:space="preserve"><value>Transferts</value></data>
+  <data name="TransferCancelQueued" xml:space="preserve"><value>Annuler le transfert en file d'attente</value></data>
+  <data name="TransferQueued" xml:space="preserve"><value>En file d'attente</value></data>
   <data name="TransferComplete" xml:space="preserve"><value>Transfert terminé</value></data>
   <data name="TransferFailed" xml:space="preserve"><value>Échec du transfert</value></data>
   <data name="TransferPreparing" xml:space="preserve"><value>Préparation</value></data>
@@ -493,8 +541,6 @@
   <data name="WebShareAccepted" xml:space="preserve"><value>Accepté</value></data>
   <data name="WebShareAutoAccept" xml:space="preserve"><value>Accepter automatiquement les demandes</value></data>
   <data name="WebShareCopy" xml:space="preserve"><value>Copier le lien</value></data>
-  <data name="WebShareEncryption" xml:space="preserve"><value>Chiffrement</value></data>
-  <data name="WebShareEncryptionHint" xml:space="preserve"><value>HTTPS utilise le certificat de cet appareil ; le navigateur peut le signaler comme non fiable</value></data>
   <data name="WebShareNoRequests" xml:space="preserve"><value>Aucune demande</value></data>
   <data name="WebShareNoLinkAvailable" xml:space="preserve"><value>Aucun lien à partager</value></data>
   <data name="WebShareOpenLink" xml:space="preserve"><value>Ouvrir ce lien dans un navigateur :</value></data>
@@ -509,6 +555,7 @@
   <data name="WebShareRequirePin" xml:space="preserve"><value>Exiger un PIN</value></data>
   <data name="WebShareTitle" xml:space="preserve"><value>Partager par lien</value></data>
   <data name="WebReceiveTitle" xml:space="preserve"><value>Recevoir par lien</value></data>
+  <data name="WebShareSettingsHint" xml:space="preserve"><value>Une fois activé, les navigateurs peuvent envoyer des fichiers à cet appareil via le lien</value></data>
   <data name="WebShareZoom" xml:space="preserve"><value>Agrandir le lien</value></data>
   <data name="WebShareZoomTitle" xml:space="preserve"><value>Lien</value></data>
   <data name="WantsToSendMessage" xml:space="preserve"><value>Souhaite vous envoyer un message :</value></data>
@@ -572,4 +619,17 @@
   <data name="SettingsReceiveAccess" xml:space="preserve"><value>Accès à la réception</value></data>
   <data name="SettingsReceiveInBackground" xml:space="preserve"><value>Recevoir en arrière-plan</value></data>
   <data name="SettingsReceiveInBackgroundDescription" xml:space="preserve"><value>Accepter ou refuser les demandes via les notifications sans ouvrir automatiquement la fenêtre principale. Les notifications doivent être activées.</value></data>
+  <data name="SettingsNotificationsUnsupported" xml:space="preserve"><value>Ce système ne prend pas en charge les notifications d’application ; les rappels passent aux info-bulles de la zone de notification</value></data>
+  <data name="WebShareListenError" xml:space="preserve"><value>Le port de partage web est indisponible sur ce système : {error}. Fermez l’application qui occupe le port {port} ou vérifiez le pare-feu.</value></data>
+  <data name="PinRememberDevice" xml:space="preserve"><value>Mémoriser cet appareil</value></data>
+  <data name="PinReplaceRemembered" xml:space="preserve"><value>La saisie remplacera le PIN mémorisé pour cet appareil</value></data>
+  <data name="SettingsRememberedPins" xml:space="preserve"><value>Appareils avec un PIN mémorisé</value></data>
+  <data name="SettingsRememberedPinsCount" xml:space="preserve"><value>{count, plural, one {# PIN mémorisé} other {# PIN mémorisés}}</value></data>
+  <data name="SettingsRememberedPinsEmpty" xml:space="preserve"><value>Envoyez avec un PIN et cochez « Mémoriser cet appareil » pour en ajouter un</value></data>
+  <data name="SettingsRememberedPinClear" xml:space="preserve"><value>Effacer</value></data>
+  <data name="RememberedPinOffline" xml:space="preserve"><value>appareil hors ligne</value></data>
+  <data name="RememberedPinNeedsReenter" xml:space="preserve"><value>nouvelle saisie requise</value></data>
+  <data name="SettingsRememberedPinStorageUnavailable" xml:space="preserve"><value>Stockage des PIN indisponible ; certains appareils exigent une nouvelle saisie</value></data>
+  <data name="BatchPinRejected" xml:space="preserve"><value>Certains appareils ont refusé la réception en raison de la protection par PIN</value></data>
+  <data name="DragDropUacOffGuidance" xml:space="preserve"><value>L'UAC est désactivé sur ce système : le glisser-déposer passe par le canal natif de Windows ; les fichiers et dossiers locaux peuvent être déposés directement dans la fenêtre ; le contenu virtuel et les autres sources de glisser ne sont pas pris en charge.</value></data>
 </root>

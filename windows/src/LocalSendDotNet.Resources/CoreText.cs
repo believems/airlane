@@ -92,6 +92,7 @@ public static class CoreText
     public static string TransferDeclined => Get(CoreMessage.TransferDeclined);
     public static string DecisionTimedOut => Get(CoreMessage.DecisionTimedOut);
     public static string TransferExpired => Get(CoreMessage.TransferExpired);
+    public static string OutboundTimedOut => Get(CoreMessage.OutboundTimedOut);
     public static string TransferCancelled => Get(CoreMessage.TransferCancelled);
     public static string BodyTooLong => Get(CoreMessage.BodyTooLong);
     public static string BodyTooShort => Get(CoreMessage.BodyTooShort);
@@ -113,6 +114,7 @@ public static class CoreText
     public static string IdentityAccessDenied => Get(CoreMessage.IdentityAccessDenied);
     public static string IdentityPrivateKeyMissing => Get(CoreMessage.IdentityPrivateKeyMissing);
     public static string PortUnavailable(object? argument0) => Format(CoreMessage.PortUnavailable, argument0);
+    public static string PortUnavailableCandidates(object? argument0) => Format(CoreMessage.PortUnavailableCandidates, argument0);
     public static string DiscoveryStartFailed(object? argument0) => Format(CoreMessage.DiscoveryStartFailed, argument0);
     public static string DiscoveryInterfaceMissing => Get(CoreMessage.DiscoveryInterfaceMissing);
     public static string DiscoveryMembershipFailed => Get(CoreMessage.DiscoveryMembershipFailed);

@@ -19,26 +19,25 @@ sealed class AnimatedVerifyButton : Component<AnimatedVerifyButtonProps>
     public override Element Render()
     {
         var reduceMotion = UseReducedMotion();
-        var playing = Props.SuccessVersion > 0 && !reduceMotion;
         var announce = this.UseAnnounce();
         var previousVersion = UseRef(Props.SuccessVersion);
+        var outgoing = UseRef<FrameworkElement?>(null);
+        var incoming = UseRef<FrameworkElement?>(null);
         UseEffect(() =>
         {
-            if (Props.SuccessVersion > previousVersion.Current
-                && !string.IsNullOrWhiteSpace(Props.SuccessAnnouncement))
-            {
-                announce.Announce(Props.SuccessAnnouncement);
-            }
-
+            var incremented = Props.SuccessVersion > previousVersion.Current;
             previousVersion.Current = Props.SuccessVersion;
+            if (incremented && outgoing.Current is { } outElement && incoming.Current is { } inElement)
+                AnimatedFeedback.PlayCrossfade(outElement, inElement, !reduceMotion);
+            if (incremented && !string.IsNullOrWhiteSpace(Props.SuccessAnnouncement))
+                announce.Announce(Props.SuccessAnnouncement);
         }, Props.SuccessVersion, Props.SuccessAnnouncement);
 
-        // Match AnimatedCopyButton's timings and easing: shrink the source icon,
-        // pop in a check, hold it, then return to the original icon.
-        var verifyIcon = AnimatedFeedback.Outgoing(FeedbackIcon(AppIcons.Verify),
-            "verify-feedback-out", Props.SuccessVersion, playing);
-        var successIcon = AnimatedFeedback.Incoming(FeedbackIcon(Props.Succeeded ? AppIcons.Success : AppIcons.Error),
-            "verify-feedback-in", Props.SuccessVersion, playing);
+        // 与 AnimatedCopyButton 同一时序与缓动：源图标缩小淡出、成功/失败
+        // 图标弹出淡入、停留后回源图标。
+        var verifyIcon = FeedbackIcon(AppIcons.Verify, outgoing);
+        var successIcon = FeedbackIcon(Props.Succeeded ? AppIcons.Success : AppIcons.Error, incoming)
+            .Opacity(0);
 
         return Button(
                 Grid(columns: [GridSize.Auto], rows: [GridSize.Auto],
@@ -60,11 +59,11 @@ sealed class AnimatedVerifyButton : Component<AnimatedVerifyButtonProps>
             .IsEnabled(Props.IsEnabled);
     }
 
-    private static Element FeedbackIcon(string glyph) =>
+    private static Element FeedbackIcon(string glyph, Ref<FrameworkElement?> mounted) =>
         Border(Icon(FontIcon(glyph, fontSize: 20))
                 .AccessibilityHidden())
             .Size(24, 24)
             .HAlign(HorizontalAlignment.Center)
             .VAlign(VerticalAlignment.Center)
-            .OnMount(AnimatedFeedback.BindCompositionCenterPoint);
+            .OnMount(element => mounted.Current = element);
 }

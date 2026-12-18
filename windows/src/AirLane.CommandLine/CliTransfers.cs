@@ -15,16 +15,29 @@ sealed partial class CliCommands
         var node = await RunningNodeAsync(token).ConfigureAwait(false);
         var target = await ResolveAsync(node, targetName, token).ConfigureAwait(false);
         var settings = (await StateAsync(token).ConfigureAwait(false)).Settings;
+        // 脚本入口无交互面（I2）：--pin 缺席或空串时凭设备级 PIN 记忆直通；
+        // 无记忆被拒直接报错引导 --pin（禁弹窗——CLI 无任何 PIN 输入路径）。
+        var shouldFallbackToMemory = string.IsNullOrEmpty(pin);
+        var resolvedPin = shouldFallbackToMemory
+            ? await runtime.DevicePinAsync(target.Fingerprint, token).ConfigureAwait(false)
+            : pin;
         var outcome = await node.SendAsync(target, items, new SendOptions
         {
-            Pin = pin,
+            Pin = resolvedPin,
             ComputeSha256 = !noChecksum && settings.VerifyChecksumsOnSend,
         }, new CliTransferProgress(emit), token).ConfigureAwait(false);
+        // 携带记忆值被 401 否定（I1，与 GUI 链同规）：先作废该记忆再报错引导
+        // --pin 重输（错值不再被后续 CLI 发送携带）；--pin 显式值被拒不动记忆。
+        if (outcome is SendOutcome.PinRequired { InvalidPin: true } && shouldFallbackToMemory && resolvedPin is not null)
+        {
+            await runtime.InvalidateDevicePinAsync(target.Fingerprint, token).ConfigureAwait(false);
+            return CliProtocol.Error(CliText.Get("The remembered PIN was rejected and discarded; supply a new one with --pin"), 5);
+        }
         return outcome switch
         {
             SendOutcome.Completed complete => TransferResult(complete.TransferId, "Completed", complete.Items, 0),
             SendOutcome.Cancelled cancelled => TransferResult(cancelled.TransferId, "Cancelled", cancelled.Items, 130),
-            SendOutcome.PinRequired required => CliProtocol.Error(required.InvalidPin ? CliText.Get("The PIN is incorrect") : CliText.Get("The receiving device requires --pin PIN"), 5),
+            SendOutcome.PinRequired required => CliProtocol.Error(required.InvalidPin ? CliText.Get("The PIN is incorrect") : CliText.Get("Target requires a PIN; supply it with --pin"), 5),
             SendOutcome.RateLimited => CliProtocol.Error(CoreText.RateLimited, 5),
             SendOutcome.PeerBusy => CliProtocol.Error(CliText.Get("The receiving device is busy"), 4),
             SendOutcome.Declined => CliProtocol.Error(CliText.Get("The receiving device declined the transfer"), 4),

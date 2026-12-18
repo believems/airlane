@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
@@ -8,11 +8,6 @@
   <data name="Add" xml:space="preserve"><value>追加</value></data>
   <data name="AddFavoriteTitle" xml:space="preserve"><value>お気に入りに追加</value></data>
   <data name="AddFolder" xml:space="preserve"><value>フォルダーを追加</value></data>
-  <data name="AutoSaveDescription" xml:space="preserve"><value>受信内容を自動で承認して保存するか選択</value></data>
-  <data name="AutoSaveFavorites" xml:space="preserve"><value>お気に入りのみ</value></data>
-  <data name="AutoSaveOff" xml:space="preserve"><value>オフ</value></data>
-  <data name="AutoSaveOn" xml:space="preserve"><value>オン</value></data>
-  <data name="AutoSaveTitle" xml:space="preserve"><value>自動保存</value></data>
   <data name="BroadcastConfirmMessage" xml:space="preserve"><value>{items} 件のアイテムを近くの {devices} 台すべてに送信しますか？各デバイスへ順番に送信し、結果をまとめて表示します。</value></data>
   <data name="Cancel" xml:space="preserve"><value>キャンセル</value></data>
   <data name="CancelCurrentSend" xml:space="preserve"><value>現在の送信をキャンセル</value></data>
@@ -34,6 +29,8 @@
   <data name="Clipboard" xml:space="preserve"><value>クリップボード</value></data>
   <data name="ClipboardEmpty" xml:space="preserve"><value>クリップボードに送信できるテキスト、ファイル、フォルダーがありません</value></data>
   <data name="ClipboardImage" xml:space="preserve"><value>クリップボードの画像</value></data>
+  <data name="ImageTooLargeToSync" xml:space="preserve"><value>同期するには画像が大きすぎます</value></data>
+  <data name="ClipboardImageWriteFailed" xml:space="preserve"><value>受信した画像をクリップボードにコピーできませんでした</value></data>
   <data name="ClipboardReadFailed" xml:space="preserve"><value>クリップボードを読み取れませんでした: {error}</value></data>
   <data name="ClipboardText" xml:space="preserve"><value>クリップボードのテキスト</value></data>
   <data name="Close" xml:space="preserve"><value>閉じる</value></data>
@@ -63,6 +60,7 @@
   <data name="LastSeen" xml:space="preserve"><value>最終検出</value></data>
   <data name="FingerprintLabel" xml:space="preserve"><value>フィンガープリント</value></data>
   <data name="FavoriteAction" xml:space="preserve"><value>お気に入りに追加</value></data>
+  <data name="FavoriteIndicator" xml:space="preserve"><value>お気に入り済み</value></data>
   <data name="RemoveFavoriteAction" xml:space="preserve"><value>お気に入りから削除</value></data>
   <data name="VerifyAction" xml:space="preserve"><value>確認</value></data>
   <data name="VerificationTitle" xml:space="preserve"><value>デバイスを確認</value></data>
@@ -144,7 +142,13 @@
   <data name="NotificationIncomingTitle" xml:space="preserve"><value>{device} からの受信リクエスト</value></data>
   <data name="NotificationReceiveProgressTitle" xml:space="preserve"><value>{device} から受信中</value></data>
   <data name="NotificationReceiveCompleteTitle" xml:space="preserve"><value>受信完了</value></data>
+  <data name="NotificationClipboardImageReceived" xml:space="preserve"><value>{device} からクリップボード画像を受信しました</value></data>
+  <data name="NotificationClipboardReceived" xml:space="preserve"><value>{device} からクリップボードを受信しました</value></data>
+  <data name="NotificationClipboardImageSent" xml:space="preserve"><value>クリップボード画像を {devices} に送信しました</value></data>
   <data name="NotificationReceiveComplete" xml:space="preserve"><value>{device} から{count, plural, other {# 件の項目}}を受信しました</value></data>
+  <data name="WrittenToClipboard" xml:space="preserve"><value>クリップボードに書き込みました</value></data>
+  <data name="WebReceiveCompleteTitle" xml:space="preserve"><value>Web ブラウザから受信</value></data>
+  <data name="WebReceiveComplete" xml:space="preserve"><value>Web ブラウザからのアップロード · {count, plural, other {# 件}} · {size}</value></data>
   <data name="NotificationSendCompleteTitle" xml:space="preserve"><value>送信完了</value></data>
   <data name="NotificationSendProgressTitle" xml:space="preserve"><value>{device} に送信中</value></data>
   <data name="NotificationSendComplete" xml:space="preserve"><value>{device} に{count, plural, other {# 件の項目}}を送信しました</value></data>
@@ -162,7 +166,13 @@
   <data name="SendToAddress" xml:space="preserve"><value>アドレスを指定して送信</value></data>
   <data name="UseRecentAddress" xml:space="preserve"><value>最近使用した {address} を選択</value></data>
   <data name="NetworkStartFailed" xml:space="preserve"><value>ネットワークサービスを開始できませんでした</value></data>
+  <data name="NetworkStartFailedGuidance" xml:space="preserve"><value>該当ポートを使用しているアプリを終了して AirLane を再起動するか、ファイアウォール設定を確認してください。ポートでの待ち受けが初めての場合、Windows ファイアウォールが許可を求めることがあります。「許可」を選択するのは正常な動作です。</value></data>
   <data name="DiagnosticCapabilitiesValue" xml:space="preserve"><value>{count, plural, =0 {利用可能な機能なし} other {# 項目利用可能}}</value></data>
+  <data name="DiagnosticCapabilityNotifications" xml:space="preserve"><value>通知</value></data>
+  <data name="DiagnosticCapabilityFilePreview" xml:space="preserve"><value>ファイルプレビュー</value></data>
+  <data name="DiagnosticCapabilityExplorerMenu" xml:space="preserve"><value>エクスプローラーメニュー</value></data>
+  <data name="DiagnosticCapabilitySendToMenu" xml:space="preserve"><value>「送る」メニュー</value></data>
+  <data name="DiagnosticCapabilityJumpList" xml:space="preserve"><value>ジャンプリスト</value></data>
   <data name="DiagnosticRuntimeValue" xml:space="preserve"><value>プロトコル v{version}</value></data>
   <data name="DiagnosticStatusIdle" xml:space="preserve"><value>アイドル</value></data>
   <data name="DiagnosticStatusActive" xml:space="preserve"><value>稼働中</value></data>
@@ -199,11 +209,16 @@
   <data name="Pin" xml:space="preserve"><value>PIN</value></data>
   <data name="PinConfirm" xml:space="preserve"><value>確認</value></data>
   <data name="PinPlaceholder" xml:space="preserve"><value>PIN を入力</value></data>
+    <data name="SendPinRejectedGuide" xml:space="preserve"><value>保存済みの PIN は相手先に拒否され、自動的に破棄されました。次回の送信時に再入力し、「このデバイスを記憶」をチェックしてください。</value></data>
+  <data name="SettingsPinStorageUnavailable" xml:space="preserve"><value>保存された PIN を読み取れず、未設定として扱われます。保護を復元するには再入力してください。</value></data>
+  <data name="AutoSyncPinNoticeTitle" xml:space="preserve"><value>自動同期</value></data>
+    <data name="AutoSyncPinNotConfigured" xml:space="preserve"><value>このデバイスには PIN が記憶されていません。手動で一度送信して PIN を入力し、「このデバイスを記憶」をチェックしてください。その後は自動同期が直接通過します。</value></data>
+    <data name="AutoSyncPinRejected" xml:space="preserve"><value>自動同期で送信した PIN が拒否され、自動的に破棄されました。手動で一度送信して再入力し、「このデバイスを記憶」をチェックしてください。その後は自動同期が直接通過します。</value></data>
   <data name="RateLimited" xml:space="preserve"><value>リクエストが多すぎます。しばらくしてから再試行してください</value></data>
   <data name="PinRequiredMessage" xml:space="preserve"><value>{device} の受信 PIN が必要です</value></data>
   <data name="PinRequiredTitle" xml:space="preserve"><value>PIN が必要です</value></data>
   <data name="Port" xml:space="preserve"><value>ポート</value></data>
-  <data name="PortInUseHint" xml:space="preserve"><value>AirLane や他の LocalSend 対応アプリがポート 53317 を使用していないか確認してください</value></data>
+  <data name="PortInUseHint" xml:space="preserve"><value>ポート {port} が他の LocalSend 対応アプリに使用されていないか確認してください。ポートが使用中の場合、AirLane は自動的に代替ポートを試します</value></data>
   <data name="PreparingForDevice" xml:space="preserve"><value>{device} への送信を準備中…</value></data>
   <data name="Preview" xml:space="preserve"><value>プレビュー</value></data>
   <data name="SelectSendItem" xml:space="preserve"><value>{item} を選択</value></data>
@@ -268,6 +283,7 @@
   <data name="SameNetworkHint" xml:space="preserve"><value>両方のデバイスが同じローカルネットワークに接続されているか確認してください</value></data>
   <data name="Save" xml:space="preserve"><value>保存</value></data>
   <data name="SearchingDevices" xml:space="preserve"><value>近くのデバイスを検索中</value></data>
+  <data name="DevicesEmptyHint" xml:space="preserve"><value>近くのデバイスが見つかりません。更新して再試行してください。</value></data>
   <data name="StartServerToDiscover" xml:space="preserve"><value>ネットワークサービスを開始すると、近くのデバイスを検索できます</value></data>
   <data name="SelectContentFirst" xml:space="preserve"><value>先に送信する内容を選択してください</value></data>
   <data name="SelectedItems" xml:space="preserve"><value>{count, plural, other {# 件}}選択済み · {size}</value></data>
@@ -282,6 +298,8 @@
   <data name="SendBroadcastAllLabel" xml:space="preserve"><value>全 {count} 台のデバイス</value></data>
   <data name="SendBroadcastFailed" xml:space="preserve"><value>一括送信に失敗しました</value></data>
   <data name="SendBroadcastPartial" xml:space="preserve"><value>{success}/{count} 台のデバイスが成功</value></data>
+  <data name="SendTargetSelection" xml:space="preserve"><value>選択した {count} 台のデバイスに送信</value></data>
+  <data name="SendTargetSelectionEmpty" xml:space="preserve"><value>送信するデバイスを選択してください</value></data>
   <data name="SendBroadcastComplete" xml:space="preserve"><value>{count} 台のデバイスに送信しました</value></data>
   <data name="SendBroadcastProgress" xml:space="preserve"><value>{device} に送信中（{index}/{count}）</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>送信をキャンセルしました</value></data>
@@ -294,6 +312,7 @@
   <data name="SendingWaiting" xml:space="preserve"><value>応答を待っています…</value></data>
   <data name="SendTextPlaceholder" xml:space="preserve"><value>送信するテキストを入力…</value></data>
   <data name="SendTextTitle" xml:space="preserve"><value>テキストを送信</value></data>
+  <data name="Send" xml:space="preserve"><value>送信</value></data>
   <data name="SendTitle" xml:space="preserve"><value>送信</value></data>
   <data name="SendToAllDevices" xml:space="preserve"><value>全デバイスに送信</value></data>
   <data name="SendToDevice" xml:space="preserve"><value>{device} に送信</value></data>
@@ -301,6 +320,8 @@
   <data name="SettingsAdvanced" xml:space="preserve"><value>詳細設定</value></data>
   <data name="SettingsAdvancedDescription" xml:space="preserve"><value>デバイス情報、ネットワークインターフェイス、転送の安全性</value></data>
   <data name="SettingsAbout" xml:space="preserve"><value>このアプリについて</value></data>
+  <data name="SettingsOperationLog" xml:space="preserve"><value>操作ログを記録</value></data>
+  <data name="SettingsOperationLogDescription" xml:space="preserve"><value>送信・受信・設定変更などの操作イベントを記録します。オフにしてもネットワークと転送の診断ログには影響しません</value></data>
   <data name="SettingsAboutCopyright" xml:space="preserve"><value>© {year} 無断転載を禁じます</value></data>
   <data name="SettingsAboutRelationship" xml:space="preserve"><value>AirLane は LocalSend プロトコルを独自に実装した非公式アプリです。LocalSend プロジェクトとの提携関係はなく、同プロジェクトの承認も受けていません。プロトコルの開発と文書化に取り組んだ Tien Do Nam 氏と LocalSend の貢献者の皆様に感謝します</value></data>
   <data name="SettingsAboutFeedback" xml:space="preserve"><value>フィードバックを送信</value></data>
@@ -310,8 +331,21 @@
   <data name="SettingsAboutLocalSend" xml:space="preserve"><value>LocalSend のサイト</value></data>
   <data name="SettingsAboutThirdPartyLicenses" xml:space="preserve"><value>サードパーティーのライセンス</value></data>
   <data name="SettingsAboutVersion" xml:space="preserve"><value>バージョン {version}</value></data>
-  <data name="SettingsAutoSave" xml:space="preserve"><value>自動保存</value></data>
-  <data name="SettingsAutoSaveDescription" xml:space="preserve"><value>確認なしで受信内容を承認して保存</value></data>
+  <data name="SettingsClipboardSync" xml:space="preserve"><value>クリップボードの継続同期</value></data>
+  <data name="SettingsClipboardSyncDescription" xml:space="preserve"><value>コピーしたテキストを選択したデバイスへ自動送信します。受信して承認したテキストはこの端末のクリップボードに書き戻されます</value></data>
+  <data name="SettingsClipboardSyncTargets" xml:space="preserve"><value>同期先デバイス</value></data>
+  <data name="SettingsClipboardSyncTargetsDescription" xml:space="preserve"><value>クリップボードのテキストを受信するオンラインのデバイスを選択します。オフラインの選択は保持され、再接続後に再開します</value></data>
+  <data name="SettingsClipboardSyncTargetsEmpty" xml:space="preserve"><value>現在オンラインのデバイスはありません</value></data>
+  <data name="SettingsClipboardSyncTargetDevice" xml:space="preserve"><value>{device} へクリップボードのテキストを同期</value></data>
+  <data name="SettingsClipboardImageSync" xml:space="preserve"><value>クリップボード画像の同期</value></data>
+  <data name="SettingsClipboardImageSyncDescription" xml:space="preserve"><value>コピーした画像をクリップボード同期の対象デバイスに自動送信します。受信した画像はクリップボードに書き戻されます</value></data>
+  <data name="SettingsAutomation" xml:space="preserve"><value>自動化</value></data>
+  <data name="SettingsScreenshotSync" xml:space="preserve"><value>スクリーンショットの自動送信</value></data>
+  <data name="SettingsScreenshotSyncDescription" xml:space="preserve"><value>スクリーンショット フォルダーの新しいスクリーンショットを、信頼済みの 1 台へ自動送信します</value></data>
+  <data name="SettingsScreenshotSyncTarget" xml:space="preserve"><value>送信先デバイス</value></data>
+  <data name="SettingsScreenshotSyncTargetDescription" xml:space="preserve"><value>スクリーンショットを受け取る信頼済みデバイスを 1 台選択します。オフラインの選択は保持され、再接続後に再開します</value></data>
+  <data name="SettingsScreenshotSyncTargetEmpty" xml:space="preserve"><value>現在オンラインのデバイスはありません</value></data>
+  <data name="SettingsScreenshotSyncTargetDevice" xml:space="preserve"><value>{device} へスクリーンショットを送信</value></data>
   <data name="SettingsDeviceModel" xml:space="preserve"><value>デバイスのモデル</value></data>
   <data name="SettingsDeviceModelDescription" xml:space="preserve"><value>他のデバイスに表示するモデル · 空欄の場合はこのパソコンの名前を使用</value></data>
   <data name="SettingsDeviceName" xml:space="preserve"><value>デバイス名</value></data>
@@ -330,8 +364,6 @@
   <data name="SettingsEncryptionDescription" xml:space="preserve"><value>HTTPS で転送を暗号化し、証明書でデバイスを識別</value></data>
   <data name="SettingsEncryptionDisabledNotice" xml:space="preserve"><value>暗号化がオフです。近くのデバイスは HTTP で接続し、識別情報の確認も弱くなります。サーバーを再起動すると反映されます</value></data>
   <data name="SettingsEncryptionDisabledTitle" xml:space="preserve"><value>暗号化が無効です</value></data>
-  <data name="SettingsFavoritesOnly" xml:space="preserve"><value>お気に入りからのみ自動受信</value></data>
-  <data name="SettingsFavoritesOnlyDescription" xml:space="preserve"><value>自動保存がオンのとき、お気に入りのデバイスからのみ自動で承認</value></data>
   <data name="SettingsGeneral" xml:space="preserve"><value>一般</value></data>
   <data name="SettingsLanguage" xml:space="preserve"><value>言語</value></data>
   <data name="SettingsLanguageDescription" xml:space="preserve"><value>表示言語を選択、またはシステムに従う</value></data>
@@ -361,8 +393,8 @@
   <data name="SettingsNetworkInterfacesRemovePattern" xml:space="preserve"><value>パターンを削除</value></data>
   <data name="SettingsNetworkInterfacesWhitelist" xml:space="preserve"><value>許可リスト</value></data>
   <data name="SettingsPort" xml:space="preserve"><value>ポート</value></data>
-  <data name="SettingsPortDescription" xml:space="preserve"><value>デバイス検出とファイル転送に使用する UDP/TCP ポート</value></data>
-  <data name="SettingsPortWarning" xml:space="preserve"><value>カスタムポートはすべてのデバイスで一致させてください · 既定値: {port}</value></data>
+  <data name="SettingsPortDescription" xml:space="preserve"><value>ファイル転送はこの TCP ポートで待ち受けます。デバイス検出のマルチキャストは 53317 に固定です。ポートが使用中の場合は代替ポートが自動的に試されます</value></data>
+  <data name="SettingsPortWarning" xml:space="preserve"><value>カスタムポートはすべてのデバイスで一致させてください · 既定値: {port}。カスタムポートが使用中の場合、代替ポートは自動的に試されず、起動失敗として直接通知されるため、空きポートに変更してください</value></data>
   <data name="SettingsMulticast" xml:space="preserve"><value>マルチキャストアドレス</value></data>
   <data name="SettingsMulticastDescription" xml:space="preserve"><value>デバイス検出に使用する IPv4 マルチキャストグループ</value></data>
   <data name="SettingsMulticastWarning" xml:space="preserve"><value>カスタムアドレスはすべてのデバイスで一致させてください · 既定値: {group}</value></data>
@@ -397,6 +429,8 @@
   <data name="SettingsSaveLocation" xml:space="preserve"><value>保存先</value></data>
   <data name="SettingsServerOffline" xml:space="preserve"><value>サーバー</value></data>
   <data name="SettingsServerRunning" xml:space="preserve"><value>サーバーは実行中です</value></data>
+  <data name="SettingsServerRunningPort" xml:space="preserve"><value>サーバーは実行中 · ポート {port}</value></data>
+  <data name="SettingsServerRunningPortAlternate" xml:space="preserve"><value>サーバーは実行中 · ポート {port}（代替）</value></data>
   <data name="SettingsServerStopped" xml:space="preserve"><value>サーバーは停止しています</value></data>
   <data name="SettingsStartServer" xml:space="preserve"><value>サーバーを開始</value></data>
   <data name="SettingsStopServer" xml:space="preserve"><value>サーバーを停止</value></data>
@@ -408,6 +442,14 @@
   <data name="SettingsNotificationsDescription" xml:space="preserve"><value>受信リクエストと転送完了を Windows の通知で表示</value></data>
   <data name="SettingsNotificationsEnabled" xml:space="preserve"><value>通知を有効にする</value></data>
   <data name="SettingsNotificationsEnabledDescription" xml:space="preserve"><value>AirLane の Windows 通知を許可</value></data>
+  <data name="SettingsNotificationsIncoming" xml:space="preserve"><value>受信リクエスト</value></data>
+  <data name="SettingsNotificationsIncomingDescription" xml:space="preserve"><value>デバイスから送信リクエストが届いたときに通知</value></data>
+  <data name="SettingsNotificationsTransfers" xml:space="preserve"><value>転送結果</value></data>
+  <data name="SettingsNotificationsTransfersDescription" xml:space="preserve"><value>転送の完了または失敗を通知</value></data>
+  <data name="SettingsNotificationsClipboardSync" xml:space="preserve"><value>クリップボード同期</value></data>
+  <data name="SettingsNotificationsClipboardSyncDescription" xml:space="preserve"><value>デバイス間でクリップボードの内容を同期したときに通知</value></data>
+  <data name="SettingsNotificationsWebShare" xml:space="preserve"><value>Web 共有</value></data>
+  <data name="SettingsNotificationsWebShareDescription" xml:space="preserve"><value>Web アップロードの完了または Web クリップボード内容の到着を通知</value></data>
   <data name="SettingsNotificationsDefaultAction" xml:space="preserve"><value>転送完了の通知をクリックしたとき</value></data>
   <data name="SettingsNotificationsDefaultActionDescription" xml:space="preserve"><value>ファイルを開く、または保存先のフォルダーで表示</value></data>
   <data name="SettingsNotificationsDefaultOpenFile" xml:space="preserve"><value>ファイルを開く</value></data>
@@ -475,6 +517,9 @@
   <data name="ShareSuggestedServiceUnavailable" xml:space="preserve"><value>ネットワークサービスが準備できていません。共有内容は送信リストに残っています。サービスを開始して再試行してください</value></data>
   <data name="TargetDevice" xml:space="preserve"><value>送信先のデバイス</value></data>
   <data name="TargetRequiresPin" xml:space="preserve"><value>受信先のデバイスには PIN が必要です</value></data>
+  <data name="PinGateTimeout" xml:space="preserve"><value>PIN 入力の待機がタイムアウトしました</value></data>
+  <data name="SendBroadcastFirstFailure" xml:space="preserve"><value>最初の失敗:{reason}</value></data>
+  <data name="BroadcastFailurePin" xml:space="preserve"><value>送信先が PIN を要求しています</value></data>
   <data name="Text" xml:space="preserve"><value>テキスト</value></data>
   <data name="TextAvailableAfterAccept" xml:space="preserve"><value>承認すると全文を表示</value></data>
   <data name="TextContent" xml:space="preserve"><value>テキストの内容</value></data>
@@ -484,6 +529,9 @@
   <data name="ThemeLight" xml:space="preserve"><value>ライト</value></data>
   <data name="ThisDevice" xml:space="preserve"><value>このデバイス</value></data>
   <data name="TransferCancelled" xml:space="preserve"><value>転送をキャンセルしました</value></data>
+  <data name="TransfersTitle" xml:space="preserve"><value>転送</value></data>
+  <data name="TransferCancelQueued" xml:space="preserve"><value>キュー中の転送をキャンセル</value></data>
+  <data name="TransferQueued" xml:space="preserve"><value>キュー待ち中</value></data>
   <data name="TransferComplete" xml:space="preserve"><value>転送完了</value></data>
   <data name="TransferFailed" xml:space="preserve"><value>転送に失敗しました</value></data>
   <data name="TransferPreparing" xml:space="preserve"><value>準備中</value></data>
@@ -493,8 +541,6 @@
   <data name="WebShareAccepted" xml:space="preserve"><value>承認済み</value></data>
   <data name="WebShareAutoAccept" xml:space="preserve"><value>リクエストを自動承認</value></data>
   <data name="WebShareCopy" xml:space="preserve"><value>リンクをコピー</value></data>
-  <data name="WebShareEncryption" xml:space="preserve"><value>暗号化</value></data>
-  <data name="WebShareEncryptionHint" xml:space="preserve"><value>HTTPS はこのデバイスの証明書を使用するため、ブラウザーに信頼できないという警告が表示される場合があります</value></data>
   <data name="WebShareNoRequests" xml:space="preserve"><value>リクエストはありません</value></data>
   <data name="WebShareNoLinkAvailable" xml:space="preserve"><value>共有できるリンクがありません</value></data>
   <data name="WebShareOpenLink" xml:space="preserve"><value>ブラウザーでこのリンクを開いてください:</value></data>
@@ -509,6 +555,7 @@
   <data name="WebShareRequirePin" xml:space="preserve"><value>PIN を要求</value></data>
   <data name="WebShareTitle" xml:space="preserve"><value>リンクで共有</value></data>
   <data name="WebReceiveTitle" xml:space="preserve"><value>リンクで受信</value></data>
+  <data name="WebShareSettingsHint" xml:space="preserve"><value>有効にすると、ブラウザからリンク経由でこのデバイスにファイルを送信できます</value></data>
   <data name="WebShareZoom" xml:space="preserve"><value>リンクを拡大表示</value></data>
   <data name="WebShareZoomTitle" xml:space="preserve"><value>リンク</value></data>
   <data name="WantsToSendMessage" xml:space="preserve"><value>メッセージを送信しようとしています:</value></data>
@@ -572,4 +619,17 @@
   <data name="SettingsReceiveAccess" xml:space="preserve"><value>受信アクセス</value></data>
   <data name="SettingsReceiveInBackground" xml:space="preserve"><value>バックグラウンドで受信</value></data>
   <data name="SettingsReceiveInBackgroundDescription" xml:space="preserve"><value>メインウィンドウを自動で開かず、通知からリクエストを承認または拒否します。通知を有効にする必要があります。</value></data>
+  <data name="SettingsNotificationsUnsupported" xml:space="preserve"><value>このシステムはアプリ通知に対応していません。通知はトレイのバルーンに切り替わります</value></data>
+  <data name="WebShareListenError" xml:space="preserve"><value>このシステムでは Web 共有ポートを利用できません: {error}。ポート {port} を使用中のアプリを終了するか、ファイアウォールを確認してください。</value></data>
+  <data name="PinRememberDevice" xml:space="preserve"><value>このデバイスを記憶</value></data>
+  <data name="PinReplaceRemembered" xml:space="preserve"><value>入力すると、このデバイスに記憶済みの PIN が置き換えられます</value></data>
+  <data name="SettingsRememberedPins" xml:space="preserve"><value>PIN を記憶したデバイス</value></data>
+  <data name="SettingsRememberedPinsCount" xml:space="preserve"><value>{count, plural, other {# 台のデバイスの PIN を記憶}}</value></data>
+  <data name="SettingsRememberedPinsEmpty" xml:space="preserve"><value>PIN を付けて送信し、「このデバイスを記憶」をオンにすると追加されます</value></data>
+  <data name="SettingsRememberedPinClear" xml:space="preserve"><value>クリア</value></data>
+  <data name="RememberedPinOffline" xml:space="preserve"><value>オフラインのデバイス</value></data>
+  <data name="RememberedPinNeedsReenter" xml:space="preserve"><value>再入力が必要</value></data>
+  <data name="SettingsRememberedPinStorageUnavailable" xml:space="preserve"><value>PIN ストレージを利用できないため、一部のデバイスでは再入力が必要です</value></data>
+  <data name="BatchPinRejected" xml:space="preserve"><value>一部のデバイスが PIN 保護のため受信を拒否しました</value></data>
+  <data name="DragDropUacOffGuidance" xml:space="preserve"><value>現在のシステムでは UAC が無効のため、ドラッグ＆ドロップは Windows ネイティブ経路で動作します。ローカルのファイル・フォルダーはそのままウィンドウにドロップできます。仮想コンテンツなど他のドラッグ元には対応していません。</value></data>
 </root>

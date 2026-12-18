@@ -78,24 +78,26 @@ static class TraySendCoordinator
 
             if (result is OutgoingTransferResult.Completed)
             {
-                OutgoingTransferService.NotifyCompleted(t, request.Device.Alias, request.Items.Count,
-                    request.LocalPaths ?? request.Items.OfType<SendFileItem>().Select(static item => item.Path).ToArray(),
-                    settings.NotificationDefaultAction, "tray-send-complete");
+                // 分类依据：托盘拖发完成通知属传输结果分类（完成）。
+                if (NotificationGate.CanShow(settings, NotificationCategory.Transfers))
+                    OutgoingTransferService.NotifyCompleted(t, request.Device.Alias, request.Items.Count,
+                        request.LocalPaths ?? request.Items.OfType<SendFileItem>().Select(static item => item.Path).ToArray(),
+                        settings.NotificationDefaultAction, "tray-send-complete");
             }
             return result;
         }
         catch (Exception exception)
         {
+            var cancelled = exception is OperationCanceledException
+                && (cancellation.IsCancellationRequested || node?.State != LocalSendNodeState.Running);
             PublishFinished(
-                exception is OperationCanceledException
-                    ? TransferState.Cancelled
-                    : TransferState.Failed,
+                cancelled ? TransferState.Cancelled : TransferState.Failed,
                 0,
                 request.TotalBytes,
-                exception is OperationCanceledException
+                cancelled
                     ? t.Message(new("App", "TransferCancelled"))
                     : exception.Message,
-                exception is not OperationCanceledException);
+                !cancelled);
             throw;
         }
     }

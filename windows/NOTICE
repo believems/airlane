@@ -33,3 +33,9 @@ Copyright 2017-2026 QL-Win contributors.
 Tonarink can optionally communicate with QuickLook for file previews. QuickLook
 is a separate application, is not bundled with Tonarink, and is licensed under
 the GNU General Public License, Version 3.
+
+Platform Support
+
+Windows builds are x64 only. Windows on ARM devices may rely on the system's
+built-in x64 emulation to run the x64 build; this is not guaranteed and has
+not been verified.

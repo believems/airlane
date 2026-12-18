@@ -52,6 +52,25 @@ sealed class SendPage : Component<SendPageProps>
                 return () => FavoriteDeviceStore.Changed -= listener;
             },
             static () => FavoriteDeviceStore.Entries);
+        // 多选集合会话态：勾选只进本会话内存（发送页是即时操作面，不入设置持久化）；
+        // 版本镜像触发重渲染，与待发内容状态完全隔离（点卡即发不消费勾选集合）。
+        var (_, updateSelectionVersion) = context.UseReducer(0);
+        var selectionRef = context.UseRef<SendTargetsSelection?>();
+        var selection = selectionRef.Current ??= new SendTargetsSelection();
+        context.UseEffect(() =>
+        {
+            void OnSelectionChanged() => updateSelectionVersion(version => version + 1);
+            selection.Changed += OnSelectionChanged;
+            return () => selection.Changed -= OnSelectionChanged;
+        }, selection);
+        // 出站传输列表区（全量会话，含排队与后台自动同步）。
+        var transferRows = context.UseExternalStore(
+            listener =>
+            {
+                Services.Transfers.OutgoingTransferListStore.Changed += listener;
+                return () => Services.Transfers.OutgoingTransferListStore.Changed -= listener;
+            },
+            static () => Services.Transfers.OutgoingTransferListStore.Rows);
         var shareSource = context.UseRef<WindowsShareSource?>();
         var transfer = context.UseSendTransfer(
             Props.Node,
@@ -202,7 +221,9 @@ sealed class SendPage : Component<SendPageProps>
                     [
                         .. selectedItems.Select(static item => item.Item)
                     ];
-                    navigation.Navigate(AppRoute.WebShare, AppNavigation.DrillIn);
+                    // DrillIn 消费点（render 上下文）：reduce-motion 经
+                    // AppNavigation.DrillInFor 并入统一动画判据。
+                    navigation.Navigate(AppRoute.WebShare, AppNavigation.DrillInFor(reduceMotion));
                 },
                 () =>
                 {
@@ -232,26 +253,59 @@ sealed class SendPage : Component<SendPageProps>
                     else
                         setDeviceFavoriteToDelete(favorite);
                 },
-                device => setVerificationDevice(device)))
+                device => setVerificationDevice(device),
+                IsTargetSelected: device => selection.IsSelected(device.Fingerprint),
+                ToggleTargetSelection: device => selection.Toggle(device.Fingerprint),
+                StartSelectedSend: devices => _ = transfer.StartSelectedAsync(devices),
+                SelectedTargetCount: selection.Count,
+                HasSendableContent: selectedItems.Count > 0))
             .HAlign(HorizontalAlignment.Stretch)
             .VAlign(VerticalAlignment.Stretch);
 
         // Stable native slots let Composition animate the same cards across breakpoints.
-        Element contentCards = (AnimatedReflowPanel(children:
-            [
-                Border(selectedItemsCard).WithKey("selected-items"),
-                Border(nearbyDevicesCard).WithKey("nearby-devices"),
-            ]) with
+        // 进行中的传输列表区落在发送卡与设备卡之间；无进行中会话不占位。
+        var contentSlots = new List<Element>
+        {
+            Border(selectedItemsCard).WithKey("selected-items"),
+        };
+        if (transferRows.Count > 0)
+        {
+            contentSlots.Add(Border(
+                    Component<Components.Transfers.OutgoingTransfersCard, Components.Transfers.OutgoingTransfersCardProps>(
+                        new(transferRows)))
+                .WithKey("outgoing-transfers"));
+        }
+
+        contentSlots.Add(Border(nearbyDevicesCard).WithKey("nearby-devices"));
+        Element contentCards = (AnimatedReflowPanel(children: [.. contentSlots]) with
         {
             Orientation = isWideLayout ? Orientation.Horizontal : Orientation.Vertical,
             Spacing = 16,
-            AnimationsEnabled = !reduceMotion,
+            // 布局动画判据并轨（统一挂载判据）：reduce-motion 或系统
+            // ClientAreaAnimation 关任一成立＝不挂 reflow 位移动画。
+            AnimationsEnabled = !SystemAnimationPolicy.ShouldSuppressMotion(reduceMotion),
         }).HAlign(HorizontalAlignment.Stretch);
         if (isWideLayout)
             contentCards = contentCards.VAlign(VerticalAlignment.Stretch).Flex(grow: 1, basis: 0);
 
         var pageBody = (FlexColumn(
                     VStack(12,
+                        // UAC 关闭环境 WinUI XAML drag-drop 管线失效（上游
+                        // microsoft-ui-xaml #10119），拖拽发送改走 WM_DROPFILES
+                        // 原生兜底：顶部常驻引导说明通道差异（仅本地文件/
+                        // 文件夹，虚拟内容不支持；选择文件/文件夹/文本/剪贴
+                        // 板、命令行与托盘发送不受影响）。
+                        UacPolicy.Disabled
+                            ? (InfoBar(
+                                    t.Message(new("App", "SettingsExpandDragDrop")),
+                                    t.Message(new("App", "DragDropUacOffGuidance"))) with
+                                {
+                                    Severity = InfoBarSeverity.Warning,
+                                    IsOpen = true,
+                                    IsClosable = false,
+                                })
+                                .HAlign(HorizontalAlignment.Stretch)
+                            : null,
                         Subtitle(t.Message(new("App", "ChooseContent")))
                             .HeadingLevel(AutomationHeadingLevel.Level2),
                         selectionGrid),

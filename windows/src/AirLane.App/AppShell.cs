@@ -95,7 +95,11 @@ sealed class AppShell : Component
                 defaultLocale: "en-US")
             .RequestedTheme(theme)
             .Opacity(splashVisible && !splashDismissing ? 0 : 1)
-            .OpacityTransition(reduceMotion ? TimeSpan.Zero : StartupSplashOverlay.FadeDuration)
+            // 全动画挂点统一判据：reduce-motion 或系统 ClientAreaAnimation
+            // 关闭＝瞬时档（1ms，视觉等价零且对两层 API 均合法）。
+            .OpacityTransition(SystemAnimationPolicy.ShouldSuppressMotion(reduceMotion)
+                ? AnimationDuration.Instant
+                : StartupSplashOverlay.FadeDuration)
             .IsHitTestVisible(!splashVisible);
 
         return Grid(
@@ -125,6 +129,10 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
     public override Element Render() => RenderEachTime(context =>
     {
         var t = context.UseIntl();
+        // 全动画挂点统一判据（SystemAnimationPolicy.ShouldSuppressMotion）：
+        // reduce-motion 或系统 ClientAreaAnimation 关闭＝导航/过渡瞬时切换
+        // （NavigationTransition.None，不挂合成层过渡）。
+        var suppressMotion = SystemAnimationPolicy.ShouldSuppressMotion(context.UseReducedMotion());
         var window = context.UseWindow();
         var isNarrowWindow = !context.UseBreakpoint(AppLayout.CompactBreakpoint);
         var settings = Props.Settings;
@@ -134,6 +142,10 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
         settingsRef.Current = settings;
         var updateSettings = Props.UpdateSettings;
         var navigation = context.UseNavigation(AppRoute.Receive);
+        // WM_DROPFILES sink 在窗口生命周期 effect 里注册一次，路由/设置经
+        // ref 读实时值（render 局部变量会过期，ref 是稳定锚——settingsRef 同款）。
+        var navigationRef = context.UseRef(navigation);
+        navigationRef.Current = navigation;
         var favoriteRevision = context.UseExternalStore(
             listener =>
             {
@@ -141,6 +153,13 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
                 return () => FavoriteDeviceStore.Changed -= listener;
             },
             static () => FavoriteDeviceStore.Revision);
+        var incomingReception = context.UseExternalStore(
+            listener =>
+            {
+                Services.Transfers.IncomingReceptionStore.Changed += listener;
+                return () => Services.Transfers.IncomingReceptionStore.Changed -= listener;
+            },
+            static () => Services.Transfers.IncomingReceptionStore.Current);
         var navigationCoordinator = context.UseMemo(
             () => new ShellNavigationCoordinator(navigation), Props.Locale, favoriteRevision);
         context.UseEffect(() => (Action)navigationCoordinator.Dispose, navigationCoordinator);
@@ -174,6 +193,51 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
         var nodeSession = context.UseLocalSendNode(settings, t);
         var runtime = nodeSession.Runtime;
         var windowController = context.UseShellWindow(window, settings.MinimizeToTray, t);
+
+        // UAC 关闭（EnableLUA=0）时 XAML 拖拽管线失效（上游
+        // microsoft-ui-xaml #10119）：主窗口改挂 WM_DROPFILES 原生兜底
+        // （托盘 flyout 由 TrayFlyoutHost 自挂，drop 同路由到该 sink）。
+        // 主窗顶层 HWND 锚（窗口生命周期内不变）：sink 以「来源树顶层 ≠
+        // 主窗顶层」判 flyout 来源（DropSourceGate），effect 期一次取值
+        // 经 ref 供 sink 回调读。
+        var mainWindowHwndRef = context.UseRef<nint>(0);
+        context.UseEffect(() =>
+        {
+            if (window is null || !UacPolicy.NativeDropFallbackActive)
+                return () => { };
+
+            mainWindowHwndRef.Current = WinRT.Interop.WindowNative.GetWindowHandle(window.NativeWindow);
+            // 局部变量持委托一次：方法组转换每次产生新实例，cleanup 的
+            // ReferenceEquals 必须对同一实例判归属。
+            Action<IReadOnlyList<string>, nint> handlePathsDropped = HandlePathsDropped;
+            WmDropFilesTarget.PathsDropped = handlePathsDropped;
+            WmDropFilesTarget.TryAttach(window.NativeWindow);
+            return () =>
+            {
+                if (ReferenceEquals(WmDropFilesTarget.PathsDropped, handlePathsDropped))
+                    WmDropFilesTarget.PathsDropped = null;
+                mainWindowHwndRef.Current = 0;
+                WmDropFilesTarget.TryDetach(window.NativeWindow);
+            };
+        }, window);
+
+        // 子窗重建补挂（与上方挂接 effect 同窗口生命周期）：XAML 布局形态
+        // 变化（导航模式切换/窄窗断点跨越）会重建输入子窗
+        // （InputNonClientPointerSource 等），挂接 effect 的 [window] deps
+        // 不覆盖——此处按形态 primitive 变化补一次幂等 TryAttach
+        // （AttachDescendants 对新子窗补挂、既有同窗登记跳过）；子窗在
+        // 布局期才物化的时序差经 Dispatcher 队尾再补一轮（同幂等）。
+        context.UseEffect(() =>
+        {
+            if (window is null || !UacPolicy.NativeDropFallbackActive)
+                return () => { };
+
+            WmDropFilesTarget.TryAttach(window.NativeWindow);
+            var nativeWindow = window.NativeWindow;
+            _ = nativeWindow.DispatcherQueue.TryEnqueue(
+                () => WmDropFilesTarget.TryAttach(nativeWindow));
+            return () => { };
+        }, window, useTopNavigation, isNarrowWindow);
 
         CliBridge.Current = new(nodeSession, updateSettings, Props.Locale);
 
@@ -287,7 +351,9 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
                             setDetailsDevice(device);
                             navigation.Navigate(AppRoute.DeviceDetails, new NavigateOptions
                             {
-                                Transition = NavigationTransition.DrillIn(),
+                                Transition = suppressMotion
+                                    ? NavigationTransition.None
+                                    : NavigationTransition.DrillIn(),
                                 ConnectedAnimationKey = DeviceVisuals.DeviceDetailsAnimationKey(device.Fingerprint),
                             });
                         },
@@ -305,20 +371,19 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
                             updateSettings(_ => next);
                             nodeSession.StartOrRestartWithSettings(next);
                         },
-                        nodeSession.Stop)),
+                        nodeSession.Stop,
+                        nodeSession.Node)),
                     AppRoute.NetworkInterfaces => Component<NetworkInterfacesPage, NetworkInterfacesPageProps>(
                         new(settings, updateSettings)),
                     AppRoute.WebShare => Component<WebSharePage, WebSharePageProps>(new(
                         nodeSession.Node,
                         runtime,
                         settings,
-                        nodeSession.SetHttpsOverride,
                         WebShareMode.Send)),
                     AppRoute.WebReceive => Component<WebSharePage, WebSharePageProps>(new(
                         nodeSession.Node,
                         runtime,
                         settings,
-                        nodeSession.SetHttpsOverride,
                         WebShareMode.Receive)),
                     AppRoute.DeviceDetails when detailsDevice is not null =>
                         Component<DeviceDetailsPage, DeviceDetailsPageProps>(new(
@@ -330,7 +395,9 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
         {
             CacheMode = NavigationCacheMode.Enabled,
             CacheSize = 3,
-            Transition = AppNavigation.IsDetail(navigation.CurrentRoute)
+            Transition = suppressMotion
+                ? NavigationTransition.None
+                : AppNavigation.IsDetail(navigation.CurrentRoute)
                     ? NavigationTransition.DrillIn()
                     : NavigationTransition.Slide(),
         }).WithKey($"navigation:{Props.Locale}:{favoriteRevision}");
@@ -411,7 +478,7 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
                         pendingIncoming,
                         settings,
                         nodeSession.DismissIncoming,
-                        pendingIncoming is { } incoming && runtime.AcceptedTextRequests.Contains(incoming.RequestId)))
+                        pendingIncoming is { } incoming && runtime.AcceptedOverlayRequests.Contains(incoming.RequestId)))
                     .Grid(row: 0, column: 0))
             .Flex(grow: 1, basis: 0);
 
@@ -452,6 +519,12 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
             shellContent
                 .WithKey("shell-content")
                 .Grid(row: 0, column: 0),
+            incomingReception is { } reception
+                ? Component<Components.Transfers.IncomingReceptionBanner, Components.Transfers.IncomingReceptionBannerProps>(
+                        new(reception))
+                    .Grid(row: 0, column: 0)
+                    .IsHitTestVisible(false)
+                : null,
             floatingInfoContent is null
                 ? null
                 : Component<FloatingInfoBarHost, FloatingInfoBarHostProps>(new(floatingInfoContent))
@@ -493,7 +566,7 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
                     .WithKey("drop-feedback-stack")
                     .Grid(row: 0, column: 0));
 
-        if (settings.ExpandDragDropToEntireApp && !Props.IsSplashVisible)
+        if (settings.ExpandDragDropToEntireApp && !Props.IsSplashVisible && UacPolicy.XamlDropSurfacesActive)
         {
             root = root
                 .OnDragEnter(args =>
@@ -557,6 +630,64 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
             }
         }
 
+        void HandlePathsDropped(IReadOnlyList<string> paths, nint sourceHwnd) =>
+            _ = AddDroppedItemsFromPathsAsync(paths, sourceHwnd);
+
+        /// <summary>
+        /// WM_DROPFILES 原生兜底入口（UAC-off 与 XAML 拖拽面互斥）：路径
+        /// 列表经 SelectedSendItemReader.FromDroppedPathsAsync 消毒导入，
+        /// 反馈/导航与 XAML 整窗面同口径。来源门（DropSourceGate）：主窗
+        /// 来源维持与 XAML 面对齐的范围语义——ExpandDragDropToEntireApp=
+        /// on 任意页可拖＋导航发送页；off 仅发送页活动时接受（XAML 卡片区
+        /// 语义），主窗隐藏期（托盘模式，drop 只能来自明确意图面）无条件
+        /// 接受，不静默丢；flyout 来源（来源树顶层 ≠ 主窗顶层）无条件接受——
+        /// flyout 的 DragAcceptFiles 光标已承诺可投，可见期静默拒＝光标
+        /// 承诺欺骗。托盘隐藏期 drop 顺带拉起主窗（flyout 上 drop 的结果
+        /// 立即可见）。
+        /// </summary>
+        async Task AddDroppedItemsFromPathsAsync(IReadOnlyList<string> paths, nint sourceHwnd)
+        {
+            try
+            {
+                if (!DropSourceGate.ShouldAccept(
+                        sourceHwnd == mainWindowHwndRef.Current,
+                        settingsRef.Current.ExpandDragDropToEntireApp,
+                        navigationRef.Current.CurrentRoute == AppRoute.Send,
+                        window.IsVisible))
+                {
+                    return;
+                }
+
+                var selected = await SelectedSendItemReader.FromDroppedPathsAsync(paths);
+                if (selected.Count == 0)
+                {
+                    AddDropFeedback(
+                        Guid.NewGuid(),
+                        t.Message(new("App", "DroppedItemsEmpty")),
+                        InfoBarSeverity.Warning);
+                    return;
+                }
+
+                updateSelectedSendItems(current => (SelectedSendItem[])[.. current, .. selected]);
+                AddDropFeedback(
+                    Guid.NewGuid(),
+                    t.Message(new("App", "ItemsAdded"), ("count", selected.Count)),
+                    InfoBarSeverity.Success);
+                if (navigationRef.Current.CurrentRoute != AppRoute.Send)
+                    navigationRef.Current.Navigate(AppRoute.Send);
+                if (!window.IsVisible)
+                    windowController.Restore();
+            }
+            catch (Exception exception)
+            {
+                AppDiagnostics.Report("Could not add items dropped via WM_DROPFILES", exception);
+                AddDropFeedback(
+                    Guid.NewGuid(),
+                    t.Message(new("App", "DropItemsFailed"), ("error", exception.Message)),
+                    InfoBarSeverity.Error);
+            }
+        }
+
         void AddDropFeedback(Guid id, string message, InfoBarSeverity severity) =>
             updateDropFeedbacks(current =>
                 (TransientInfoBarMessage[])
@@ -589,4 +720,24 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
         "settings" => AppRoute.Settings,
         _ => AppRoute.Receive,
     };
+}
+
+/// <summary>
+/// WM_DROPFILES sink 的来源门（单测锚点）：flyout 来源（来源树顶层 ≠
+/// 主窗顶层）无条件接受——flyout 的 DragAcceptFiles 光标已承诺可投，
+/// 可见期静默拒＝光标承诺欺骗；主窗来源维持与 XAML 面对齐的范围语义
+/// （expand on 任意页／发送页活动／主窗隐藏期无条件接受——托盘模式
+/// drop 只能来自明确意图面）。
+/// </summary>
+internal static class DropSourceGate
+{
+    internal static bool ShouldAccept(
+        bool fromMainWindow,
+        bool expandDragDropToEntireApp,
+        bool routeIsSend,
+        bool mainWindowVisible) =>
+        !fromMainWindow
+        || expandDragDropToEntireApp
+        || routeIsSend
+        || !mainWindowVisible;
 }

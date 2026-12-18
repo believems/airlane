@@ -2,7 +2,7 @@ namespace AirLane.Services.Transfers;
 
 enum ReceiveAccessDecision
 {
-    /// <summary>门卫直接放行；后续是否自动存盘由 AutoSave 档位决定。</summary>
+    /// <summary>门卫直接放行并自动存盘完成接收。</summary>
     Allow,
 
     /// <summary>弹出确认环节（含「信任此设备」勾选）。</summary>
@@ -12,7 +12,7 @@ enum ReceiveAccessDecision
     Reject,
 }
 
-/// <summary>接收访问控制四档的门卫裁决。与 AutoSave（放行后的存盘行为）相互独立。</summary>
+/// <summary>接收访问控制四档的门卫裁决，接收行为的唯一维度（对齐 macOS ReceivePolicy）。</summary>
 static class ReceiveAccessPolicy
 {
     public static ReceiveAccessDecision Decide(ReceiveAccessMode access, bool senderTrusted) => access switch

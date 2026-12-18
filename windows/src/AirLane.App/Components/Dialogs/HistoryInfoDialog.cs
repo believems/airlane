@@ -28,8 +28,9 @@ sealed class HistoryInfoDialog : Component<HistoryInfoDialogProps>
 
     private static Element InfoBody(ReceiveHistoryEntry entry, IntlAccessor t) =>
         VStack(12,
-            InfoRow(t.Message(new("App", "HistoryInfoFileName")), entry.FileName),
-            InfoRow(t.Message(new("App", "HistoryInfoPath")), entry.Path),
+            // 文本条目无路径：名称行直接展示正文预览，不渲染路径行。
+            InfoRow(t.Message(new("App", "HistoryInfoFileName")), entry.DisplayTitle),
+            entry.IsText ? null : InfoRow(t.Message(new("App", "HistoryInfoPath")), entry.Path),
             InfoRow(t.Message(new("App", "HistoryInfoSize")), FormatBytes(entry.Size)),
             InfoRow(t.Message(new("App", "HistoryInfoSender")), entry.SenderAlias),
             InfoRow(t.Message(new("App", "HistoryInfoTime")), entry.ReceivedAt.ToLocalTime().ToString("F")));

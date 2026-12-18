@@ -32,6 +32,14 @@ static class AppNotificationService
     private static bool _registered;
     private static bool _enabled;
     private static bool _pendingActivation;
+    private static bool _fallbackToBalloonTips;
+    private static bool? _supportedOnThisSystem;
+
+    /// <summary>
+    /// 测试注入的通知出口（null＝真实通知链）：Show/TryShow 的调用计数与
+    /// 文案断言落点——未注册宿主的真实链静默失败，计数面只能经此钩子实证。
+    /// </summary>
+    internal static Action<string, string, string>? ShowSink;
 
     public static bool HasPendingBackgroundAction
     {
@@ -76,6 +84,19 @@ static class AppNotificationService
 
     public static void Initialize(bool enabled) => SetEnabled(enabled);
 
+    /// <summary>本机运行时是否支持应用通知（设置页据此如实展示能力）。</summary>
+    public static bool IsSupportedOnThisSystem
+    {
+        get
+        {
+            lock (Gate)
+            {
+                _supportedOnThisSystem ??= AppNotificationManager.IsSupported();
+                return _supportedOnThisSystem.Value;
+            }
+        }
+    }
+
     public static void SetEnabled(bool enabled)
     {
         Exception? failure = null;
@@ -94,8 +115,14 @@ static class AppNotificationService
             try
             {
                 if (!AppNotificationManager.IsSupported())
-                    throw new NotSupportedException(
-                        "App notifications are not supported by the current Windows App Runtime configuration.");
+                {
+                    // 未打包 Win10 等语境：应用通知不可用不是启动故障，退托盘气泡。
+                    _supportedOnThisSystem = false;
+                    _fallbackToBalloonTips = true;
+                    WriteDiagnostic(
+                        "App notifications are not supported on this system; falling back to tray balloon tips.");
+                    return;
+                }
 
                 _manager = AppNotificationManager.Default;
                 _manager.NotificationInvoked += OnNotificationInvoked;
@@ -121,15 +148,37 @@ static class AppNotificationService
             WriteDiagnostic("Registration failed.", failure);
     }
 
+    /// <summary>已启用且应用通知不可用：所有提示退托盘气泡。</summary>
+    private static bool FallbackToBalloonTips
+    {
+        get
+        {
+            lock (Gate)
+                return _enabled && _fallbackToBalloonTips;
+        }
+    }
+
     public static void Show(string title, string message, string kind)
         => _ = TryShow(title, message, kind);
 
     public static bool TryShow(string title, string message, string kind)
-        => TryShowCore(new AppNotificationBuilder()
+    {
+        var sink = ShowSink;
+        if (sink is not null)
+        {
+            sink.Invoke(title, message, kind);
+            return true;
+        }
+
+        if (FallbackToBalloonTips)
+            return BalloonTipService.TryShow(title, message);
+
+        return TryShowCore(new AppNotificationBuilder()
             .AddText(title)
             .AddText(message)
             .AddArgument("action", "open")
             .AddArgument("kind", kind));
+    }
 
     public static bool ShowIncomingRequest(
         string title,
@@ -138,6 +187,10 @@ static class AppNotificationService
         string acceptText,
         string declineText)
     {
+        // 气泡没有内联按钮：请求的接受/拒绝仍可在主窗口的卡片上操作。
+        if (FallbackToBalloonTips)
+            return BalloonTipService.TryShow(title, message);
+
         var requestIdText = requestId.ToString("D");
         return TryShowCore(new AppNotificationBuilder()
             .AddText(title)
@@ -164,6 +217,9 @@ static class AppNotificationService
         string openFileText,
         string showInFolderText)
     {
+        if (FallbackToBalloonTips)
+            return BalloonTipService.TryShow(title, message);
+
         var path = paths.FirstOrDefault(static value => !string.IsNullOrWhiteSpace(value));
         if (path is null)
             return TryShow(title, message, kind);

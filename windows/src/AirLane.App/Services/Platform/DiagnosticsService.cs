@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using LocalSendDotNet;
+using Microsoft.UI.Reactor.Localization;
 
 namespace AirLane.Services.Platform;
 
@@ -24,7 +25,7 @@ static class DiagnosticsService
 {
     private static readonly Stopwatch AppUptime = Stopwatch.StartNew();
 
-    public static IReadOnlyList<DiagnosticCheck> RunChecks(AppRuntimeState runtime, AppSettings settings) =>
+    public static IReadOnlyList<DiagnosticCheck> RunChecks(AppRuntimeState runtime, AppSettings settings, IntlAccessor t) =>
         (DiagnosticCheck[])
         [
         CheckNetworkPath(settings),
@@ -33,7 +34,7 @@ static class DiagnosticsService
         CheckStorage(settings),
         CheckAutomation(settings),
         CheckRuntime(runtime),
-        CheckCapabilities(settings),
+        CheckCapabilities(settings, t),
     ];
 
     private static DiagnosticCheck CheckNetworkPath(AppSettings settings)
@@ -127,19 +128,19 @@ static class DiagnosticsService
             $"{Environment.OSVersion.VersionString} · up {AppUptime.Elapsed:hh\\:mm\\:ss}");
     }
 
-    private static DiagnosticCheck CheckCapabilities(AppSettings settings)
+    private static DiagnosticCheck CheckCapabilities(AppSettings settings, IntlAccessor t)
     {
         var capabilities = new List<string>();
         if (AppPlatform.HasPackageIdentity())
-            capabilities.Add("notifications");
+            capabilities.Add(t.Message(new("App", "DiagnosticCapabilityNotifications")));
         if (settings.FilePreviewEnabled && settings.PreviewProviders is { Count: > 0 })
-            capabilities.Add("file preview");
+            capabilities.Add(t.Message(new("App", "DiagnosticCapabilityFilePreview")));
         if (settings.ShowExplorerContextMenu)
-            capabilities.Add("explorer menu");
+            capabilities.Add(t.Message(new("App", "DiagnosticCapabilityExplorerMenu")));
         if (settings.ShowInSendToMenu)
-            capabilities.Add("send-to menu");
+            capabilities.Add(t.Message(new("App", "DiagnosticCapabilitySendToMenu")));
         if (settings.ShowJumpList)
-            capabilities.Add("jump list");
+            capabilities.Add(t.Message(new("App", "DiagnosticCapabilityJumpList")));
         return new DiagnosticCheck(
             "capabilities",
             DiagnosticStatus.Good,

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
@@ -8,11 +8,6 @@
   <data name="Add" xml:space="preserve"><value>添加</value></data>
   <data name="AddFavoriteTitle" xml:space="preserve"><value>添加到收藏夹</value></data>
   <data name="AddFolder" xml:space="preserve"><value>添加文件夹</value></data>
-  <data name="AutoSaveDescription" xml:space="preserve"><value>选择是否自动接收并保存内容</value></data>
-  <data name="AutoSaveFavorites" xml:space="preserve"><value>仅收藏设备</value></data>
-  <data name="AutoSaveOff" xml:space="preserve"><value>关闭</value></data>
-  <data name="AutoSaveOn" xml:space="preserve"><value>开启</value></data>
-  <data name="AutoSaveTitle" xml:space="preserve"><value>自动保存</value></data>
   <data name="BroadcastConfirmMessage" xml:space="preserve"><value>向全部 {devices} 台附近设备发送 {items} 项内容？将逐台尝试并汇总结果。</value></data>
   <data name="Cancel" xml:space="preserve"><value>取消</value></data>
   <data name="CancelCurrentSend" xml:space="preserve"><value>取消当前发送</value></data>
@@ -34,6 +29,8 @@
   <data name="Clipboard" xml:space="preserve"><value>剪贴板</value></data>
   <data name="ClipboardEmpty" xml:space="preserve"><value>剪贴板中没有可发送的文本、文件或文件夹</value></data>
   <data name="ClipboardImage" xml:space="preserve"><value>剪贴板图片</value></data>
+  <data name="ImageTooLargeToSync" xml:space="preserve"><value>图片过大未同步</value></data>
+  <data name="ClipboardImageWriteFailed" xml:space="preserve"><value>无法把收到的图片写入剪贴板</value></data>
   <data name="ClipboardReadFailed" xml:space="preserve"><value>无法读取剪贴板：{error}</value></data>
   <data name="ClipboardText" xml:space="preserve"><value>剪贴板文本</value></data>
   <data name="Close" xml:space="preserve"><value>关闭</value></data>
@@ -63,6 +60,7 @@
   <data name="LastSeen" xml:space="preserve"><value>最后发现</value></data>
   <data name="FingerprintLabel" xml:space="preserve"><value>指纹</value></data>
   <data name="FavoriteAction" xml:space="preserve"><value>收藏</value></data>
+  <data name="FavoriteIndicator" xml:space="preserve"><value>已收藏</value></data>
   <data name="RemoveFavoriteAction" xml:space="preserve"><value>取消收藏</value></data>
   <data name="VerifyAction" xml:space="preserve"><value>验证</value></data>
   <data name="VerificationTitle" xml:space="preserve"><value>验证设备</value></data>
@@ -148,7 +146,13 @@
   <data name="NotificationIncomingTitle" xml:space="preserve"><value>来自 {device} 的传输请求</value></data>
   <data name="NotificationReceiveProgressTitle" xml:space="preserve"><value>正在接收来自 {device} 的内容</value></data>
   <data name="NotificationReceiveCompleteTitle" xml:space="preserve"><value>接收完成</value></data>
+  <data name="NotificationClipboardImageReceived" xml:space="preserve"><value>已接收来自 {device} 的剪贴板图片</value></data>
+  <data name="NotificationClipboardReceived" xml:space="preserve"><value>已收到来自 {device} 的剪贴板</value></data>
+  <data name="NotificationClipboardImageSent" xml:space="preserve"><value>剪贴板图片已发送至 {devices}</value></data>
   <data name="NotificationReceiveComplete" xml:space="preserve"><value>已接收来自 {device} 的 {count, plural, other {# 个项目}}。</value></data>
+  <data name="WrittenToClipboard" xml:space="preserve"><value>已写入剪贴板</value></data>
+  <data name="WebReceiveCompleteTitle" xml:space="preserve"><value>已从网页接收</value></data>
+  <data name="WebReceiveComplete" xml:space="preserve"><value>网页上传 · {count, plural, other {# 项}} · {size}</value></data>
   <data name="NotificationSendCompleteTitle" xml:space="preserve"><value>发送完成</value></data>
   <data name="NotificationSendProgressTitle" xml:space="preserve"><value>正在发送给 {device}</value></data>
   <data name="NotificationSendComplete" xml:space="preserve"><value>已向 {device} 发送 {count, plural, other {# 个项目}}。</value></data>
@@ -166,7 +170,13 @@
   <data name="SendToAddress" xml:space="preserve"><value>按地址发送</value></data>
   <data name="UseRecentAddress" xml:space="preserve"><value>使用最近的地址 {address}</value></data>
   <data name="NetworkStartFailed" xml:space="preserve"><value>无法启动网络服务</value></data>
+  <data name="NetworkStartFailedGuidance" xml:space="preserve"><value>请关闭占用相关端口的进程并重启 AirLane，或检查防火墙规则。首次监听端口时 Windows 防火墙可能弹出「允许访问」提示，选择「允许」属预期行为。</value></data>
   <data name="DiagnosticCapabilitiesValue" xml:space="preserve"><value>{count, plural, =0 {暂无可用} other {# 项可用}}</value></data>
+  <data name="DiagnosticCapabilityNotifications" xml:space="preserve"><value>通知</value></data>
+  <data name="DiagnosticCapabilityFilePreview" xml:space="preserve"><value>文件预览</value></data>
+  <data name="DiagnosticCapabilityExplorerMenu" xml:space="preserve"><value>资源管理器菜单</value></data>
+  <data name="DiagnosticCapabilitySendToMenu" xml:space="preserve"><value>“发送到”菜单</value></data>
+  <data name="DiagnosticCapabilityJumpList" xml:space="preserve"><value>跳转列表</value></data>
   <data name="DiagnosticRuntimeValue" xml:space="preserve"><value>协议 v{version}</value></data>
   <data name="DiagnosticStatusIdle" xml:space="preserve"><value>闲置</value></data>
   <data name="DiagnosticStatusActive" xml:space="preserve"><value>活跃</value></data>
@@ -203,11 +213,16 @@
   <data name="Pin" xml:space="preserve"><value>PIN</value></data>
   <data name="PinConfirm" xml:space="preserve"><value>确认</value></data>
   <data name="PinPlaceholder" xml:space="preserve"><value>输入 PIN</value></data>
+    <data name="SendPinRejectedGuide" xml:space="preserve"><value>保存的 PIN 已被对端拒绝并自动作废；下次发送时重新输入并勾选「记住此设备」。</value></data>
+  <data name="SettingsPinStorageUnavailable" xml:space="preserve"><value>已保存的 PIN 无法读取，按未设置处理；重新输入可恢复保护。</value></data>
+  <data name="AutoSyncPinNoticeTitle" xml:space="preserve"><value>自动同步</value></data>
+    <data name="AutoSyncPinNotConfigured" xml:space="preserve"><value>该设备未记住 PIN；请手动单发一次输入并勾选记住，之后自动同步即可直通。</value></data>
+    <data name="AutoSyncPinRejected" xml:space="preserve"><value>自动同步携带的 PIN 被拒已自动作废；请手动单发一次重新输入并勾选记住，之后自动同步直通。</value></data>
   <data name="RateLimited" xml:space="preserve"><value>请求过于频繁，请稍后重试</value></data>
   <data name="PinRequiredMessage" xml:space="preserve"><value>{device} 要求输入接收 PIN。</value></data>
   <data name="PinRequiredTitle" xml:space="preserve"><value>需要 PIN</value></data>
   <data name="Port" xml:space="preserve"><value>端口</value></data>
-  <data name="PortInUseHint" xml:space="preserve"><value>请检查端口 53317 是否被 AirLane 或其他 LocalSend 兼容应用占用</value></data>
+  <data name="PortInUseHint" xml:space="preserve"><value>请检查端口 {port} 是否被其他 LocalSend 兼容应用占用；端口被占用时 AirLane 会自动尝试备选端口</value></data>
   <data name="PreparingForDevice" xml:space="preserve"><value>正在准备发送给 {device}…</value></data>
   <data name="Preview" xml:space="preserve"><value>预览</value></data>
   <data name="SelectSendItem" xml:space="preserve"><value>选择 {item}</value></data>
@@ -272,6 +287,7 @@
   <data name="SameNetworkHint" xml:space="preserve"><value>请确保两台设备连接到同一局域网</value></data>
   <data name="Save" xml:space="preserve"><value>保存</value></data>
   <data name="SearchingDevices" xml:space="preserve"><value>正在寻找附近设备</value></data>
+  <data name="DevicesEmptyHint" xml:space="preserve"><value>未发现附近设备，点刷新重试</value></data>
   <data name="StartServerToDiscover" xml:space="preserve"><value>启动网络服务后即可发现附近设备</value></data>
   <data name="SelectContentFirst" xml:space="preserve"><value>请先选择待发送内容</value></data>
   <data name="SelectedItems" xml:space="preserve"><value>已选择 {count, plural, other {# 项}} · {size}</value></data>
@@ -286,6 +302,8 @@
   <data name="SendBroadcastAllLabel" xml:space="preserve"><value>全部 {count} 台设备</value></data>
   <data name="SendBroadcastFailed" xml:space="preserve"><value>广播发送失败</value></data>
   <data name="SendBroadcastPartial" xml:space="preserve"><value>{success}/{count} 台设备成功</value></data>
+  <data name="SendTargetSelection" xml:space="preserve"><value>发送到已选 {count} 台设备</value></data>
+  <data name="SendTargetSelectionEmpty" xml:space="preserve"><value>勾选设备以群发</value></data>
   <data name="SendBroadcastComplete" xml:space="preserve"><value>已发送到 {count} 台设备</value></data>
   <data name="SendBroadcastProgress" xml:space="preserve"><value>正在发送到 {device}（{index}/{count}）</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>发送已取消</value></data>
@@ -298,6 +316,7 @@
   <data name="SendingWaiting" xml:space="preserve"><value>等待对方响应…</value></data>
   <data name="SendTextPlaceholder" xml:space="preserve"><value>输入要发送的文本…</value></data>
   <data name="SendTextTitle" xml:space="preserve"><value>发送文本</value></data>
+  <data name="Send" xml:space="preserve"><value>发送</value></data>
   <data name="SendTitle" xml:space="preserve"><value>发送</value></data>
   <data name="SendToAllDevices" xml:space="preserve"><value>发送到全部设备</value></data>
   <data name="SendToDevice" xml:space="preserve"><value>向 {device} 发送</value></data>
@@ -305,6 +324,8 @@
   <data name="SettingsAdvanced" xml:space="preserve"><value>高级设置</value></data>
   <data name="SettingsAdvancedDescription" xml:space="preserve"><value>设备信息、网络接口与传输安全选项</value></data>
   <data name="SettingsAbout" xml:space="preserve"><value>关于</value></data>
+  <data name="SettingsOperationLog" xml:space="preserve"><value>记录操作日志</value></data>
+  <data name="SettingsOperationLogDescription" xml:space="preserve"><value>记录发送、接收与设置变更等操作事件；关闭不影响网络与传输诊断日志</value></data>
   <data name="SettingsAboutCopyright" xml:space="preserve"><value>© {year} 保留所有权利</value></data>
   <data name="SettingsAboutRelationship" xml:space="preserve"><value>AirLane 是 LocalSend 协议的独立非官方实现，与 LocalSend 项目不存在从属、关联或官方认可关系。感谢 Tien Do Nam 与 LocalSend 贡献者创建并公开这一协议。</value></data>
   <data name="SettingsAboutFeedback" xml:space="preserve"><value>发送反馈</value></data>
@@ -314,8 +335,21 @@
   <data name="SettingsAboutLocalSend" xml:space="preserve"><value>LocalSend 官网</value></data>
   <data name="SettingsAboutThirdPartyLicenses" xml:space="preserve"><value>第三方许可证</value></data>
   <data name="SettingsAboutVersion" xml:space="preserve"><value>版本 {version}</value></data>
-  <data name="SettingsAutoSave" xml:space="preserve"><value>自动保存</value></data>
-  <data name="SettingsAutoSaveDescription" xml:space="preserve"><value>无需确认，自动接收并保存内容</value></data>
+  <data name="SettingsClipboardSync" xml:space="preserve"><value>剪贴板持续同步</value></data>
+  <data name="SettingsClipboardSyncDescription" xml:space="preserve"><value>自动把复制的文本发送给所选设备；接收并接受对端发来的文本后会写回本机剪贴板</value></data>
+  <data name="SettingsClipboardSyncTargets" xml:space="preserve"><value>目标设备</value></data>
+  <data name="SettingsClipboardSyncTargetsDescription" xml:space="preserve"><value>从在线设备中选择接收剪贴板文本的设备；离线后已选项保留，上线后自动恢复</value></data>
+  <data name="SettingsClipboardSyncTargetsEmpty" xml:space="preserve"><value>当前没有在线设备</value></data>
+  <data name="SettingsClipboardSyncTargetDevice" xml:space="preserve"><value>将剪贴板文本同步到 {device}</value></data>
+  <data name="SettingsClipboardImageSync" xml:space="preserve"><value>剪贴板图片同步</value></data>
+  <data name="SettingsClipboardImageSyncDescription" xml:space="preserve"><value>自动把复制的图片发送给剪贴板同步的目标设备；接收并接受的图片会写回本机剪贴板</value></data>
+  <data name="SettingsAutomation" xml:space="preserve"><value>自动化</value></data>
+  <data name="SettingsScreenshotSync" xml:space="preserve"><value>截图监视发送</value></data>
+  <data name="SettingsScreenshotSyncDescription" xml:space="preserve"><value>自动把「屏幕截图」文件夹中的新截图发送给一台受信任设备</value></data>
+  <data name="SettingsScreenshotSyncTarget" xml:space="preserve"><value>目标设备</value></data>
+  <data name="SettingsScreenshotSyncTargetDescription" xml:space="preserve"><value>选择唯一接收截图的受信任设备；离线后已选项保留，上线后自动恢复</value></data>
+  <data name="SettingsScreenshotSyncTargetEmpty" xml:space="preserve"><value>当前没有在线设备</value></data>
+  <data name="SettingsScreenshotSyncTargetDevice" xml:space="preserve"><value>将截图发送给 {device}</value></data>
   <data name="SettingsDeviceModel" xml:space="preserve"><value>设备型号</value></data>
   <data name="SettingsDeviceModelDescription" xml:space="preserve"><value>向其他设备显示的型号，留空使用此电脑的名称</value></data>
   <data name="SettingsDeviceName" xml:space="preserve"><value>设备名称</value></data>
@@ -334,8 +368,6 @@
   <data name="SettingsEncryptionDescription" xml:space="preserve"><value>使用 HTTPS 加密传输，并通过证书标识设备</value></data>
   <data name="SettingsEncryptionDisabledNotice" xml:space="preserve"><value>加密已关闭。附近设备将通过 HTTP 连接，身份校验会变弱。需重启服务器后生效。</value></data>
   <data name="SettingsEncryptionDisabledTitle" xml:space="preserve"><value>已关闭加密</value></data>
-  <data name="SettingsFavoritesOnly" xml:space="preserve"><value>仅自动接收收藏设备的内容</value></data>
-  <data name="SettingsFavoritesOnlyDescription" xml:space="preserve"><value>自动保存开启时，仅自动接收收藏设备发送的内容</value></data>
   <data name="SettingsGeneral" xml:space="preserve"><value>通用</value></data>
   <data name="SettingsLanguage" xml:space="preserve"><value>语言</value></data>
   <data name="SettingsLanguageDescription" xml:space="preserve"><value>选择界面语言或跟随系统</value></data>
@@ -365,8 +397,8 @@
   <data name="SettingsNetworkInterfacesRemovePattern" xml:space="preserve"><value>删除规则</value></data>
   <data name="SettingsNetworkInterfacesWhitelist" xml:space="preserve"><value>白名单</value></data>
   <data name="SettingsPort" xml:space="preserve"><value>端口</value></data>
-  <data name="SettingsPortDescription" xml:space="preserve"><value>设备发现与文件传输使用的 UDP 和 TCP 端口</value></data>
-  <data name="SettingsPortWarning" xml:space="preserve"><value>自定义端口需与其他设备一致，默认端口为 {port}</value></data>
+  <data name="SettingsPortDescription" xml:space="preserve"><value>文件传输监听此 TCP 端口；设备发现组播固定使用 53317。端口被占用时会自动尝试备选端口</value></data>
+  <data name="SettingsPortWarning" xml:space="preserve"><value>自定义端口需与其他设备一致，默认端口为 {port}。端口被占用时不会自动尝试备选端口，而是直接提示启动失败，需改用空闲端口</value></data>
   <data name="SettingsMulticast" xml:space="preserve"><value>多播地址</value></data>
   <data name="SettingsMulticastDescription" xml:space="preserve"><value>用于发现附近设备的 IPv4 多播组地址</value></data>
   <data name="SettingsMulticastWarning" xml:space="preserve"><value>自定义多播地址需与其他设备一致，默认地址为 {group}</value></data>
@@ -401,6 +433,8 @@
   <data name="SettingsSaveLocation" xml:space="preserve"><value>保存位置</value></data>
   <data name="SettingsServerOffline" xml:space="preserve"><value>服务器</value></data>
   <data name="SettingsServerRunning" xml:space="preserve"><value>服务器正在运行</value></data>
+  <data name="SettingsServerRunningPort" xml:space="preserve"><value>服务器正在运行 · 端口 {port}</value></data>
+  <data name="SettingsServerRunningPortAlternate" xml:space="preserve"><value>服务器正在运行 · 端口 {port}（备选）</value></data>
   <data name="SettingsServerStopped" xml:space="preserve"><value>服务器已停止</value></data>
   <data name="SettingsStartServer" xml:space="preserve"><value>启动服务器</value></data>
   <data name="SettingsStopServer" xml:space="preserve"><value>停止服务器</value></data>
@@ -412,6 +446,14 @@
   <data name="SettingsNotificationsDescription" xml:space="preserve"><value>收到传输请求或传输完成时显示 Windows 通知</value></data>
   <data name="SettingsNotificationsEnabled" xml:space="preserve"><value>启用通知</value></data>
   <data name="SettingsNotificationsEnabledDescription" xml:space="preserve"><value>允许 AirLane 显示 Windows 通知</value></data>
+  <data name="SettingsNotificationsIncoming" xml:space="preserve"><value>接收请求</value></data>
+  <data name="SettingsNotificationsIncomingDescription" xml:space="preserve"><value>设备请求发送内容时通知</value></data>
+  <data name="SettingsNotificationsTransfers" xml:space="preserve"><value>传输结果</value></data>
+  <data name="SettingsNotificationsTransfersDescription" xml:space="preserve"><value>传输完成或失败时通知</value></data>
+  <data name="SettingsNotificationsClipboardSync" xml:space="preserve"><value>剪贴板同步</value></data>
+  <data name="SettingsNotificationsClipboardSyncDescription" xml:space="preserve"><value>设备间剪贴板内容同步时通知</value></data>
+  <data name="SettingsNotificationsWebShare" xml:space="preserve"><value>Web 分享</value></data>
+  <data name="SettingsNotificationsWebShareDescription" xml:space="preserve"><value>网页上传完成或网页剪贴板内容送达时通知</value></data>
   <data name="SettingsNotificationsDefaultAction" xml:space="preserve"><value>点击完成通知时</value></data>
   <data name="SettingsNotificationsDefaultActionDescription" xml:space="preserve"><value>打开文件或文件所在位置</value></data>
   <data name="SettingsNotificationsDefaultOpenFile" xml:space="preserve"><value>打开文件</value></data>
@@ -479,6 +521,9 @@
   <data name="ShareSuggestedServiceUnavailable" xml:space="preserve"><value>网络服务未能就绪，分享内容已保留在待发送列表中，可启动服务后重试</value></data>
   <data name="TargetDevice" xml:space="preserve"><value>目标设备</value></data>
   <data name="TargetRequiresPin" xml:space="preserve"><value>接收设备要求输入 PIN</value></data>
+  <data name="PinGateTimeout" xml:space="preserve"><value>等待输入 PIN 超时</value></data>
+  <data name="SendBroadcastFirstFailure" xml:space="preserve"><value>首个失败:{reason}</value></data>
+  <data name="BroadcastFailurePin" xml:space="preserve"><value>目标要求 PIN</value></data>
   <data name="Text" xml:space="preserve"><value>文本</value></data>
   <data name="TextAvailableAfterAccept" xml:space="preserve"><value>接受后显示完整文本</value></data>
   <data name="TextContent" xml:space="preserve"><value>文本内容</value></data>
@@ -488,6 +533,9 @@
   <data name="ThemeLight" xml:space="preserve"><value>浅色</value></data>
   <data name="ThisDevice" xml:space="preserve"><value>本机</value></data>
   <data name="TransferCancelled" xml:space="preserve"><value>传输已取消</value></data>
+  <data name="TransfersTitle" xml:space="preserve"><value>传输记录</value></data>
+  <data name="TransferCancelQueued" xml:space="preserve"><value>取消排队</value></data>
+  <data name="TransferQueued" xml:space="preserve"><value>排队中</value></data>
   <data name="TransferComplete" xml:space="preserve"><value>传输完成</value></data>
   <data name="TransferFailed" xml:space="preserve"><value>传输失败</value></data>
   <data name="TransferPreparing" xml:space="preserve"><value>正在准备</value></data>
@@ -497,8 +545,6 @@
   <data name="WebShareAccepted" xml:space="preserve"><value>已接受</value></data>
   <data name="WebShareAutoAccept" xml:space="preserve"><value>自动接受请求</value></data>
   <data name="WebShareCopy" xml:space="preserve"><value>复制链接</value></data>
-  <data name="WebShareEncryption" xml:space="preserve"><value>加密</value></data>
-  <data name="WebShareEncryptionHint" xml:space="preserve"><value>HTTPS 使用本机证书，浏览器可能提示证书不受信任</value></data>
   <data name="WebShareNoRequests" xml:space="preserve"><value>暂无请求</value></data>
   <data name="WebShareNoLinkAvailable" xml:space="preserve"><value>暂无可分享的链接</value></data>
   <data name="WebShareOpenLink" xml:space="preserve"><value>在浏览器中打开链接：</value></data>
@@ -513,6 +559,7 @@
   <data name="WebShareRequirePin" xml:space="preserve"><value>需要一个 PIN</value></data>
   <data name="WebShareTitle" xml:space="preserve"><value>分享为链接</value></data>
   <data name="WebReceiveTitle" xml:space="preserve"><value>通过链接接收</value></data>
+  <data name="WebShareSettingsHint" xml:space="preserve"><value>开启后，浏览器可通过链接向此设备发送文件</value></data>
   <data name="WebShareZoom" xml:space="preserve"><value>放大显示链接</value></data>
   <data name="WebShareZoomTitle" xml:space="preserve"><value>链接</value></data>
   <data name="WantsToSendMessage" xml:space="preserve"><value>想要发送给你一条消息：</value></data>
@@ -572,4 +619,17 @@
   <data name="SettingsReceiveAccess" xml:space="preserve"><value>接收访问控制</value></data>
   <data name="SettingsReceiveInBackground" xml:space="preserve"><value>后台接收</value></data>
   <data name="SettingsReceiveInBackgroundDescription" xml:space="preserve"><value>收到请求时通过通知接受或拒绝，不自动弹出主窗口。需要开启通知。</value></data>
+  <data name="SettingsNotificationsUnsupported" xml:space="preserve"><value>本机系统不支持应用通知，提醒已回退为托盘气泡</value></data>
+  <data name="WebShareListenError" xml:space="preserve"><value>本机 Web 分享端口不可用：{error}。请关闭占用 {port} 端口的程序或检查防火墙设置。</value></data>
+  <data name="PinRememberDevice" xml:space="preserve"><value>记住此设备</value></data>
+  <data name="PinReplaceRemembered" xml:space="preserve"><value>输入将替换该设备已记住的 PIN</value></data>
+  <data name="SettingsRememberedPins" xml:space="preserve"><value>已记住 PIN 的设备</value></data>
+  <data name="SettingsRememberedPinsCount" xml:space="preserve"><value>{count, plural, other {已记忆 # 台设备}}</value></data>
+  <data name="SettingsRememberedPinsEmpty" xml:space="preserve"><value>发送时输入 PIN 并勾选「记住此设备」即可加入</value></data>
+  <data name="SettingsRememberedPinClear" xml:space="preserve"><value>清除</value></data>
+  <data name="RememberedPinOffline" xml:space="preserve"><value>离线设备</value></data>
+  <data name="RememberedPinNeedsReenter" xml:space="preserve"><value>需重记</value></data>
+  <data name="SettingsRememberedPinStorageUnavailable" xml:space="preserve"><value>PIN 存储不可用，部分设备需重记</value></data>
+  <data name="BatchPinRejected" xml:space="preserve"><value>部分设备因 PIN 保护拒绝接收</value></data>
+  <data name="DragDropUacOffGuidance" xml:space="preserve"><value>当前系统 UAC 关闭，拖拽改走系统原生通道：本地文件/文件夹可直接拖入窗口加入发送；虚拟内容等其他拖拽来源不受支持。</value></data>
 </root>

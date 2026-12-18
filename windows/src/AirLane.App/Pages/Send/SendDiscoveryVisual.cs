@@ -18,6 +18,9 @@ sealed class SendDiscoveryVisual : Component<SendDiscoveryVisualProps>
     public override Element Render()
     {
         var reduceMotion = UseReducedMotion();
+        // 全动画挂点统一判据：suppress（reduce-motion 或系统
+        // ClientAreaAnimation 关）＝Lottie 停播静态帧、隐式 transition 走瞬时档。
+        var suppressMotion = SystemAnimationPolicy.ShouldSuppressMotion(reduceMotion);
         var navigation = UseNavigation<AppRoute>();
         var state = Props.NodeState switch
         {
@@ -32,8 +35,8 @@ sealed class SendDiscoveryVisual : Component<SendDiscoveryVisualProps>
             IsActive = navigation.CurrentRoute == AppRoute.Send,
         };
         playback.IsSearching = state == DiscoveryState.Searching;
-        playback.ReduceMotion = reduceMotion;
-        UseEffect(() => UpdatePlayback(playback), state, reduceMotion);
+        playback.ReduceMotion = suppressMotion;
+        UseEffect(() => UpdatePlayback(playback), state, suppressMotion);
         UseNavigationLifecycle(
             onNavigatedTo: _ =>
             {
@@ -46,7 +49,9 @@ sealed class SendDiscoveryVisual : Component<SendDiscoveryVisualProps>
                 UpdatePlayback(playback);
             });
 
-        var duration = reduceMotion ? TimeSpan.Zero : TransitionDuration;
+        // 「瞬时」档＝1ms（AnimationDuration 统一口径：合成动画零时长非法，
+        // XAML transition 零值虽合法但同口径钳掉）。
+        var duration = suppressMotion ? AnimationDuration.Instant : TransitionDuration;
         var search = (AnimatedVisualPlayer() with { AutoPlay = false })
             .Size(Size, Size)
             .OnMountAdd(element =>

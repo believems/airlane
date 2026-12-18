@@ -51,42 +51,43 @@ public sealed class ReceivePageTests
     [DataRow(0)]
     [DataRow(1)]
     [DataRow(2)]
-    public async Task SegmentedSelectionUpdatesBothAutoSaveFieldsAndPreservesLatestSettings(int initialMode)
+    [DataRow(3)]
+    public async Task AccessSegmentSelectionUpdatesReceiveAccessAndPreservesLatestSettings(int initialMode)
     {
-        var initial = (AutoSaveMode)initialMode;
+        var initial = (ReceiveAccessMode)initialMode;
         await using var page = new PageFixture(AppSettings.Default with
         {
-            Alias = "Owned autosave receiver", AutoSave = initial, FavoritesOnly = initial == AutoSaveMode.Favorites
+            Alias = "Owned access receiver", ReceiveAccess = initial
         }, AppRuntimeState.Initial);
-        await UntilAsync(() => page.Segments.Count == 2 && page.AutoSaveSegment.Items.Count == 3 && page.AccessSegment.Items.Count == 4);
-        var segmented = page.AutoSaveSegment;
-        Assert.AreEqual((int)initial, segmented.SelectedIndex);
-        Assert.IsEmpty(page.Changes, "Applying controlled native values must not echo a user change. Received: "
-            + string.Join(", ", page.Changes.Select(settings => (int)settings.AutoSave)));
+        await UntilAsync(() => page.Segments.Count == 1 && page.AccessSegment.Items.Count == 4 && page.AccessSegment.IsLoaded);
+        var accessSegment = page.AccessSegment;
+        Assert.AreEqual(initialMode, accessSegment.SelectedIndex);
+        Assert.IsEmpty(page.Changes, "Mounting with a controlled selection must not save settings.");
         var renders = page.RenderCount;
         page.ReplaceSettings(page.Settings with { MinimizeToTray = true, ReceivePin = "5678" });
         await UntilAsync(() => page.RenderCount > renders);
-        Assert.AreSame(segmented, page.AutoSaveSegment);
+        Assert.AreSame(accessSegment, page.AccessSegment);
         Assert.IsEmpty(page.Changes);
-        foreach (var mode in new[] { AutoSaveMode.Off, AutoSaveMode.Favorites, AutoSaveMode.On, AutoSaveMode.Off }.Where(mode => mode != initial || page.Changes.Count > 0))
+        foreach (var mode in new[] { ReceiveAccessMode.Off, ReceiveAccessMode.TrustedOnly, ReceiveAccessMode.Ask, ReceiveAccessMode.FullAccess })
         {
-            if (segmented.SelectedIndex == (int)mode) continue;
+            // Re-selecting the current mode is filtered by the production callback
+            // and produces no settings change.
+            if (accessSegment.SelectedIndex == (int)mode) continue;
             var previous = page.Changes.Count;
             renders = page.RenderCount;
-            // Native SelectionChanged, not the production callback invoked by
-            // the test. This is control wiring, not OS mouse/keyboard coverage.
-            segmented.SelectedIndex = (int)mode;
+            // Native SelectionChanged, not the production callback invoked by the test.
+            accessSegment.SelectedIndex = (int)mode;
             await UntilAsync(() => page.RenderCount > renders && page.Changes.Count >= previous + 1
-                && page.Settings.AutoSave == mode && segmented.SelectedIndex == (int)mode,
-                () => $"Mode={mode}; native={segmented.SelectedIndex}; changes="
-                    + string.Join(",", page.Changes.Select(settings => settings.AutoSave)));
+                && page.Settings.ReceiveAccess == mode && accessSegment.SelectedIndex == (int)mode,
+                () => $"Mode={mode}; native={accessSegment.SelectedIndex}; changes="
+                    + string.Join(",", page.Changes.Select(settings => settings.ReceiveAccess)));
             Assert.AreEqual(previous + 1, page.Changes.Count);
-            Assert.AreEqual(mode == AutoSaveMode.Favorites, page.Settings.FavoritesOnly);
-            Assert.AreEqual("Owned autosave receiver", page.Settings.Alias);
+            Assert.AreEqual(mode, page.Changes[^1].ReceiveAccess);
+            Assert.AreEqual("Owned access receiver", page.Settings.Alias);
             Assert.AreEqual("5678", page.Settings.ReceivePin);
             Assert.IsTrue(page.Settings.MinimizeToTray);
-            Assert.AreSame(segmented, page.AutoSaveSegment);
-            Assert.AreEqual((int)mode, segmented.SelectedIndex);
+            Assert.AreSame(accessSegment, page.AccessSegment);
+            Assert.AreEqual((int)mode, accessSegment.SelectedIndex);
         }
     }
 
@@ -95,52 +96,16 @@ public sealed class ReceivePageTests
     [DataRow(1)]
     [DataRow(2)]
     [DataRow(3)]
-    public async Task AccessSegmentSelectionUpdatesReceiveAccessAndLeavesAutoSaveUntouched(int initialMode)
-    {
-        var initial = (ReceiveAccessMode)initialMode;
-        await using var page = new PageFixture(AppSettings.Default with
-        {
-            Alias = "Owned access receiver", ReceiveAccess = initial, AutoSave = AutoSaveMode.Favorites
-        }, AppRuntimeState.Initial);
-        await UntilAsync(() => page.Segments.Count == 2 && page.AccessSegment.IsLoaded);
-        var accessSegment = page.AccessSegment;
-        Assert.AreEqual(initialMode, accessSegment.SelectedIndex);
-        Assert.IsEmpty(page.Changes, "Mounting with a controlled selection must not save settings.");
-        foreach (var mode in new[] { ReceiveAccessMode.Off, ReceiveAccessMode.TrustedOnly, ReceiveAccessMode.Ask, ReceiveAccessMode.FullAccess })
-        {
-            // Re-selecting the current mode is filtered by the production callback
-            // and produces no settings change.
-            if (accessSegment.SelectedIndex == (int)mode) continue;
-            var previous = page.Changes.Count;
-            var renders = page.RenderCount;
-            // Native SelectionChanged, not the production callback invoked by the test.
-            accessSegment.SelectedIndex = (int)mode;
-            await UntilAsync(() => page.RenderCount > renders && page.Changes.Count >= previous + 1
-                && page.Settings.ReceiveAccess == mode && accessSegment.SelectedIndex == (int)mode,
-                () => $"Mode={mode}; native={accessSegment.SelectedIndex}; changes="
-                + string.Join(",", page.Changes.Select(settings => settings.ReceiveAccess)));
-            Assert.AreEqual(mode, page.Changes[^1].ReceiveAccess);
-            Assert.AreEqual(AutoSaveMode.Favorites, page.Settings.AutoSave, "Access edits must not touch the AutoSave dimension.");
-            Assert.AreEqual("Owned access receiver", page.Settings.Alias);
-            Assert.AreSame(accessSegment, page.AccessSegment);
-            Assert.AreEqual((int)page.Settings.AutoSave, page.AutoSaveSegment.SelectedIndex);
-        }
-    }
-
-    [UITestMethod]
-    [DataRow(0)]
-    [DataRow(1)]
-    [DataRow(2)]
     public async Task EmptySelectionAndTemplateReapplicationDoNotSaveOrBlockTheNextEdit(int mode)
     {
         await using var page = new PageFixture(AppSettings.Default with
         {
-            AutoSave = (AutoSaveMode)mode, FavoritesOnly = mode == (int)AutoSaveMode.Favorites
+            ReceiveAccess = (ReceiveAccessMode)mode
         }, AppRuntimeState.Initial);
-        await UntilAsync(() => page.Segments.Count == 2 && page.AutoSaveSegment.IsLoaded && page.AccessSegment.Items.Count == 4);
-        var segmented = page.AutoSaveSegment;
+        await UntilAsync(() => page.Segments.Count == 1 && page.AccessSegment.IsLoaded && page.AccessSegment.Items.Count == 4);
+        var segmented = page.AccessSegment;
         segmented.SelectedIndex = -1;
-        Assert.IsEmpty(page.Changes, "An empty native selection is not a valid autosave mode.");
+        Assert.IsEmpty(page.Changes, "An empty native selection is not a valid access mode.");
         var renders = page.RenderCount;
         page.ReplaceRuntime(page.Runtime with { NodeState = LocalSendNodeState.Running });
         await UntilAsync(() => page.RenderCount > renders && segmented.SelectedIndex == mode);
@@ -152,14 +117,13 @@ public sealed class ReceivePageTests
         segmented.ApplyTemplate();
         Assert.AreEqual(mode, segmented.SelectedIndex);
         Assert.IsEmpty(page.Changes, "Toolkit's template clear/restore pair must not save settings.");
-        var nextMode = (AutoSaveMode)((mode + 1) % 3);
+        var nextMode = (ReceiveAccessMode)((mode + 1) % 4);
         renders = page.RenderCount;
         segmented.SelectedIndex = (int)nextMode;
         await UntilAsync(() => page.RenderCount > renders && page.Changes.Count > 0);
         Assert.AreEqual(1, page.Changes.Count);
-        Assert.AreEqual(nextMode, page.Settings.AutoSave);
-        Assert.AreEqual(nextMode == AutoSaveMode.Favorites, page.Settings.FavoritesOnly);
-        Assert.AreSame(segmented, page.AutoSaveSegment);
+        Assert.AreEqual(nextMode, page.Settings.ReceiveAccess);
+        Assert.AreSame(segmented, page.AccessSegment);
     }
 
     [UITestMethod]
@@ -167,7 +131,7 @@ public sealed class ReceivePageTests
     {
         await using var page = new PageFixture(AppSettings.Default with { Alias = "Owned initial alias" }, AppRuntimeState.Initial);
         await UntilAsync(() => page.Texts.Contains("Owned initial alias") && page.Texts.Contains("Loading identity…"));
-        var segmented = page.AutoSaveSegment;
+        var segmented = page.AccessSegment;
         var invalidations = page.HeaderInvalidations;
         var fingerprint = string.Concat(Enumerable.Repeat("ABCD", 16));
         page.ReplaceSettings(page.Settings with { Alias = "Updated receiver 🌏", MinimizeToTray = true });
@@ -181,7 +145,7 @@ public sealed class ReceivePageTests
         Assert.IsFalse(page.Texts.Contains("Owned initial alias"));
         Assert.IsTrue(page.Texts.Any(text => text.Contains(fingerprint[..12], StringComparison.Ordinal)));
         Assert.IsFalse(page.Texts.Contains(fingerprint), "The UI shows the shortened fingerprint, not the full secret-independent identity string.");
-        Assert.AreSame(segmented, page.AutoSaveSegment);
+        Assert.AreSame(segmented, page.AccessSegment);
         Assert.IsTrue(page.WebReceiveButton!.IsEnabled);
         Assert.IsEmpty(page.Changes);
     }
@@ -190,20 +154,20 @@ public sealed class ReceivePageTests
     public async Task PendingOffersUpdateTheBadgeAndRemoveTheIdlePlayerThenRecover()
     {
         await using var page = new PageFixture(AppSettings.Default with { Alias = "Owned offers receiver" }, AppRuntimeState.Initial);
-        await UntilAsync(() => page.Players.Count == 1 && page.Segments.Count == 2);
-        var segmented = page.AutoSaveSegment;
+        await UntilAsync(() => page.Players.Count == 1 && page.Segments.Count == 1);
+        var segmented = page.AccessSegment;
         var peer = new LocalSendDevice("Synthetic peer", "2.2", null, LocalSendDeviceType.Desktop,
             new string('A', 64), false, [], DateTimeOffset.UtcNow);
         var first = new IncomingTransferRequest(Guid.NewGuid(), Guid.NewGuid(), "owned-first", peer, [], DateTimeOffset.UtcNow);
         var second = first with { RequestId = Guid.NewGuid(), TransferId = Guid.NewGuid(), SessionId = "owned-second" };
         page.ReplaceRuntime(page.Runtime with { IncomingTransfers = (IncomingTransferRequest[])[first, second] });
         await UntilAsync(() => page.Badges.Count == 1 && page.Badges[0].Value == 2 && page.Players.Count == 0);
-        Assert.AreSame(segmented, page.AutoSaveSegment);
+        Assert.AreSame(segmented, page.AccessSegment);
         page.ReplaceRuntime(page.Runtime with { IncomingTransfers = (IncomingTransferRequest[])[second] });
         await UntilAsync(() => page.Badges.Count == 1 && page.Badges[0].Value == 1);
         page.ReplaceRuntime(page.Runtime with { IncomingTransfers = [] });
         await UntilAsync(() => page.Badges.Count == 0 && page.Players.Count == 1);
-        Assert.AreSame(segmented, page.AutoSaveSegment);
+        Assert.AreSame(segmented, page.AccessSegment);
         Assert.IsEmpty(page.Changes);
     }
 
@@ -221,7 +185,6 @@ public sealed class ReceivePageTests
         public int HeaderInvalidations { get; private set; }
         public List<string> Texts => Descendants<TextBlock>(Host).Select(control => control.Text).ToList();
         public List<Segmented> Segments => Descendants<Segmented>(Host).ToList();
-        public Segmented AutoSaveSegment => Segments.Single(control => control.Items.Count == 3);
         public Segmented AccessSegment => Segments.Single(control => control.Items.Count == 4);
         public List<InfoBadge> Badges => Descendants<InfoBadge>(Host).ToList();
         public List<AnimatedVisualPlayer> Players => Descendants<AnimatedVisualPlayer>(Host).ToList();

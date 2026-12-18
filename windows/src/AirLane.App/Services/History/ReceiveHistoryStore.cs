@@ -6,9 +6,24 @@ namespace AirLane.Services.History;
 static class ReceiveHistoryStore
 {
     private const int MaxEntries = 500;
-    private static readonly string FilePath = Path.Combine(AppPlatform.DataDirectory, "receive-history.json");
+    private static readonly string DefaultFilePath = Path.Combine(AppPlatform.DataDirectory, "receive-history.json");
+    private static string? _filePathOverride;
     private static readonly Lock Gate = new();
     private static IReadOnlyList<ReceiveHistoryEntry>? _entries;
+
+    /// <summary>测试用历史文件重定向（AppDiagnostics.LogDirectoryOverride 同式）：写入即失效条目缓存。</summary>
+    internal static string? FilePathOverride
+    {
+        get => _filePathOverride;
+        set
+        {
+            _filePathOverride = value;
+            lock (Gate)
+                _entries = null;
+        }
+    }
+
+    private static string FilePath => _filePathOverride ?? DefaultFilePath;
 
     public static IReceiveHistoryStore Source { get; } = new PersistentSource();
 
@@ -23,11 +38,11 @@ static class ReceiveHistoryStore
         }
     }
 
-    public static bool TryRecord(string senderAlias, IncomingTransferResult.Completed result)
+    public static bool TryRecord(string senderAlias, IncomingTransferResult.Completed result, string? previewText = null)
     {
         try
         {
-            Record(senderAlias, result);
+            Record(senderAlias, result, previewText);
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -38,15 +53,31 @@ static class ReceiveHistoryStore
         }
     }
 
-    private static void Record(string senderAlias, IncomingTransferResult.Completed result)
+    private static void Record(string senderAlias, IncomingTransferResult.Completed result, string? previewText)
     {
         var sender = string.IsNullOrWhiteSpace(senderAlias) ? "?" : senderAlias.Trim();
         var receivedAt = DateTimeOffset.UtcNow;
         var added = new List<ReceiveHistoryEntry>();
         foreach (var item in result.Items)
         {
+            // 文本接收经 prepare 短路完成（SavedPath 为空）：按文本条目记入历史，
+            // 行内展示 Preview 预览（对齐 macOS）；普通文件条目行为不变。
             if (string.IsNullOrWhiteSpace(item.SavedPath))
+            {
+                if (string.IsNullOrEmpty(previewText))
+                    continue;
+                added.Add(new ReceiveHistoryEntry(
+                    Guid.NewGuid(),
+                    string.Empty,
+                    string.Empty,
+                    item.BytesTransferred,
+                    sender,
+                    receivedAt)
+                {
+                    PreviewText = previewText,
+                });
                 continue;
+            }
 
             added.Add(new ReceiveHistoryEntry(
                 Guid.NewGuid(),
@@ -150,6 +181,7 @@ sealed class ReceiveHistoryFile
                 SenderAlias = entry.SenderAlias,
                 ReceivedAt = entry.ReceivedAt,
                 JumpListRemoved = entry.JumpListRemoved,
+                PreviewText = entry.PreviewText,
             })
         ],
     };
@@ -162,7 +194,8 @@ sealed class ReceiveHistoryFile
         return (ReceiveHistoryEntry[])
         [
             .. Items
-                .Where(static item => item.Id != Guid.Empty && !string.IsNullOrWhiteSpace(item.Path))
+                .Where(static item => item.Id != Guid.Empty
+                    && (!string.IsNullOrWhiteSpace(item.Path) || !string.IsNullOrEmpty(item.PreviewText)))
                 .Select(static item =>
                 {
                     var path = item.Path ?? string.Empty;
@@ -178,6 +211,7 @@ sealed class ReceiveHistoryFile
                         item.ReceivedAt == default ? DateTimeOffset.UtcNow : item.ReceivedAt)
                     {
                         JumpListRemoved = item.JumpListRemoved,
+                        PreviewText = item.PreviewText,
                     };
                 })
         ];
@@ -193,6 +227,7 @@ sealed class ReceiveHistoryItemFile
     public string? SenderAlias { get; set; }
     public DateTimeOffset ReceivedAt { get; set; }
     public bool JumpListRemoved { get; set; }
+    public string? PreviewText { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNameCaseInsensitive = true)]

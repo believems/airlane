@@ -5,6 +5,8 @@ namespace AirLane.Controls;
 
 [GenerateReactorWrapper(typeof(SettingsCard), RegisterAssembly = false)]
 [WrapElementSlot("HeaderIcon")]
+[WrapElementSlot("Header")]
+[WrapElementSlot("Description")]
 public partial record SettingsCardElement;
 
 [GenerateReactorWrapper(typeof(SettingsExpander), RegisterAssembly = false)]

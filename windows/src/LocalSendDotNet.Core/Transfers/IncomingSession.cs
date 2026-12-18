@@ -22,6 +22,14 @@ internal sealed class IncomingSession
     public required PrepareUploadRequestDto Request { get; init; }
     public required IncomingTransferRequest PublicRequest { get; init; }
     public bool CanCancelSender { get; init; }
+    /// <summary>网关直收（Web 上传 auto-accept）：无宿主裁决参与，终态走事件面交宿主。</summary>
+    public bool AutoAccepted { get; set; }
+    /// <summary>剪贴板形态直收：上传体进内存不落盘，完成经负载事件交宿主写回系统剪贴板。</summary>
+    public bool ClipboardCapture { get; set; }
+    /// <summary>剪贴板形态直收的内存负载（上传完成后由完成管道消费）。</summary>
+    public byte[]? ClipboardPayload { get; set; }
+    /// <summary>剪贴板形态直收的负载形态：true=图片、false=文本。</summary>
+    public bool ClipboardPayloadIsImage { get; set; }
     public required TaskCompletionSource<IncomingDecision> Decision { get; init; }
     public required TaskCompletionSource<ReceiveOutcome> Completion { get; init; }
     public Dictionary<string, string> Tokens { get; } = new(StringComparer.Ordinal);
@@ -53,7 +61,7 @@ internal sealed class IncomingSession
         lock (_tokenGate) return new(Tokens, StringComparer.Ordinal);
     }
 
-    public void FileCompleted(string itemId, string fileName, long bytes, string path)
+    public void FileCompleted(string itemId, string fileName, long bytes, string? path)
     {
         lock (_gate)
         {

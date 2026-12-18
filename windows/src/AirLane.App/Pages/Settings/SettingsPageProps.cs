@@ -1,3 +1,5 @@
+using LocalSendDotNet;
+
 namespace AirLane.Pages.Settings;
 
 sealed record SettingsPageProps(
@@ -5,4 +7,5 @@ sealed record SettingsPageProps(
     AppRuntimeState Runtime,
     Action<Func<AppSettings, AppSettings>> UpdateSettings,
     Action<Func<AppSettings, AppSettings>> ApplyAndRestartServer,
-    Action StopServer);
+    Action StopServer,
+    LocalSendNode? Node);

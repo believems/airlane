@@ -107,7 +107,7 @@ sealed class AppCliRuntime(Func<CliBindings> bindings) : ICliRuntime
         FavoriteDeviceStore.Remove(key); return true;
     }, token);
     public Task<CliHistory[]> HistoryAsync(CancellationToken token) => CliUi.InvokeAsync(() => ReceiveHistoryStore.Entries
-        .Select(e => new CliHistory(e.Id, e.FileName, e.Path, e.Size, e.SenderAlias, e.ReceivedAt)).ToArray(), token);
+        .Select(e => new CliHistory(e.Id, e.DisplayTitle, e.Path, e.Size, e.SenderAlias, e.ReceivedAt)).ToArray(), token);
     public Task RemoveHistoryAsync(Guid? id, CancellationToken token) => CliUi.InvokeAsync(() =>
     {
         if (id is null) ReceiveHistoryStore.Clear();
@@ -120,10 +120,23 @@ sealed class AppCliRuntime(Func<CliBindings> bindings) : ICliRuntime
     }, token);
     public Task RecordReceiveAsync(IncomingTransferRequest request, ReceiveOutcome.Completed result, CancellationToken token) => CliUi.InvokeAsync(() =>
     {
-        if (CoreTransferOutcomeMapper.Map(result) is IncomingTransferResult.Completed saved) ReceiveHistoryStore.TryRecord(request.Sender.Alias, saved);
+        if (CoreTransferOutcomeMapper.Map(result) is IncomingTransferResult.Completed saved)
+            ReceiveHistoryStore.TryRecord(request.Sender.Alias, saved, Services.Transfers.TransferPresentation.TextPreview(request.Items));
         return true;
     }, token);
     public Task DismissIncomingAsync(Guid id, CancellationToken token) => CliUi.InvokeAsync(() => { bindings().Session.DismissIncoming(id); return true; }, token);
+    // 设备级 PIN 记忆查询（I2）：CLI send 的 --pin 缺席回退数据源——按指纹
+    // 直读（与 AppSettingsStore.Load 同为后台线程安全的静态读取面）。
+    public Task<string?> DevicePinAsync(string fingerprint, CancellationToken token) =>
+        Task.FromResult(TrustedDeviceStore.GetPin(fingerprint));
+    // 设备级 PIN 记忆作废（I2）：CLI send 携带记忆值被 401 否定的写面——
+    // SetPin(fp, null) 与 GUI 链同规（错值不再被后续发送携带），同为锁内
+    // 线程安全的静态写面，不经 UI dispatcher。
+    public Task InvalidateDevicePinAsync(string fingerprint, CancellationToken token)
+    {
+        TrustedDeviceStore.SetPin(fingerprint, null);
+        return Task.CompletedTask;
+    }
     public IDisposable BeginReceiveWatch()
     { Interlocked.Increment(ref _receiveClients); return new CliScope(() => Interlocked.Decrement(ref _receiveClients)); }
     public Task OpenAppAsync(string? favorite, Guid? history, CancellationToken token) =>

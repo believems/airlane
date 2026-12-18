@@ -136,10 +136,16 @@ public sealed class ReliabilityTests
         try
         {
             IReadOnlyList<IPAddress> supplied = [addresses[0]];
+            // TCP 意图口取随机非默认值：组播接收恒绑协议常量 53317（口拆分断言），
+            // 绑定成功即证明组播口不随 TCP 配置口漂移。
             var options = TestOptions(GetFreeUdpPort(), root);
             await using var discovery = new V2MulticastDiscovery(options, () => Announcement(options), (_, _, _) => Task.CompletedTask,
                 NullLogger.Instance, () => supplied);
-            await discovery.StartAsync(default);
+            try { await discovery.StartAsync(default); }
+            catch (DiscoveryUnavailableException)
+            {
+                Assert.Inconclusive("The fixed discovery port 53317 is busy; multicast rebinding cannot be exercised.");
+            }
             Assert.AreSequenceEqual(supplied, discovery.JoinedAddresses);
             supplied = [];
             Assert.IsFalse(await discovery.RefreshInterfacesAsync(force: true));
@@ -153,13 +159,20 @@ public sealed class ReliabilityTests
 
     [TestMethod]
     [Timeout(15_000)]
-    public async Task OccupiedUdpPortLeavesHttpServerRunning()
+    public async Task OccupiedMulticastDiscoveryPortLeavesHttpServerRunning()
     {
         var root = TestDirectory.Create();
+        // 组播口是协议常量（V2Constants.DiscoveryPort），与 TCP 监听口相互独立：
+        // 占组播口模拟组播绑定失败，TCP 监听照常（随机意图口）。
         using var blocker = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         blocker.ExclusiveAddressUse = true;
-        blocker.Bind(new IPEndPoint(IPAddress.Any, 0));
-        var port = ((IPEndPoint)blocker.LocalEndPoint!).Port;
+        try { blocker.Bind(new IPEndPoint(IPAddress.Any, V2Constants.DiscoveryPort)); }
+        catch (SocketException)
+        {
+            Directory.Delete(root, recursive: true);
+            Assert.Inconclusive("The fixed discovery port 53317 is busy; the multicast bind failure path cannot be exercised.");
+        }
+        var port = GetFreeUdpPort();
         await using var node = new LocalSendNode(TestOptions(port, root));
         try
         {

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+    <!-- 显式 PerMonitorV2 DPI 声明：无本文件时 unpackaged exe 无任何 DPI
+         声明（发布物实测无 dpiAware 段）＝DPI unaware，混合 DPI 多屏环境
+         窗口跨屏位图模糊；PMv2 与 WmDropFilesTarget 的物理像素口径
+         （DragQueryPoint 与 GetClientRect 同物理像素直接比较）对齐。
+         WindowsAppSDKSelfContained 的 mt.exe 合并把本文件与 WinRT
+         activation manifest 合并嵌入 exe（SelfContained.targets 的
+         MtMergeInputs 含用户 ApplicationManifest），DPI 段随之进发布物。
+         本文件只声明 DPI 段：compatibility/supportedOS（Windows 版本
+         支持声明）由 WindowsAppSDK 激活 manifest 随合并提供（unpackaged
+         自包含口径）；未来若改 MSIX 打包，需核对 Package.appxmanifest
+         的 DPI 声明段。 -->
+    <asmv3:application>
+        <asmv3:windowsSettings>
+            <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+        </asmv3:windowsSettings>
+    </asmv3:application>
+</assembly>

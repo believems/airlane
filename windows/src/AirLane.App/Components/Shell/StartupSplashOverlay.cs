@@ -17,6 +17,9 @@ sealed class StartupSplashOverlay : Component<StartupSplashOverlayProps>
     public override Element Render()
     {
         var reduceMotion = UseReducedMotion();
+        // 全动画挂点统一判据：系统 ClientAreaAnimation 关闭与 reduce-motion
+        // 同口径（不播 Lottie、淡出走瞬时档）。
+        var suppressMotion = SystemAnimationPolicy.ShouldSuppressMotion(reduceMotion);
         var (opacity, setOpacity) = UseState(1.0);
         var alive = UseRef(true);
         var completionStarted = UseRef(false);
@@ -37,14 +40,14 @@ sealed class StartupSplashOverlay : Component<StartupSplashOverlayProps>
                         _ = PlayThenFadeAsync(player);
                 }))
             .Opacity(opacity)
-            .OpacityTransition(reduceMotion ? TimeSpan.Zero : FadeDuration)
+            .OpacityTransition(suppressMotion ? AnimationDuration.Instant : FadeDuration)
             .IsHitTestVisible(opacity > 0);
 
         async Task PlayThenFadeAsync(AnimatedVisualPlayer player)
         {
             try
             {
-                if (!reduceMotion)
+                if (!suppressMotion)
                 {
                     player.Source = new SplashLogo();
                     await player.PlayAsync(fromProgress: 0, toProgress: 1, looped: false);
@@ -61,7 +64,7 @@ sealed class StartupSplashOverlay : Component<StartupSplashOverlayProps>
             completionStarted.Current = true;
             Props.BeginDismissal();
             setOpacity(0);
-            if (reduceMotion)
+            if (suppressMotion)
             {
                 Props.CompleteDismissal();
                 return;

@@ -9,6 +9,7 @@ static class AppIcons
     public const string Accept = "\uE8FB";
     public const string Badge = "\uEC1B";
     public const string Cancel = "\uE711";
+    public const string Camera = "\uE722";
     public const string Checksum = "\uF32A";
     public const string Collapse = "\uE70E";
     public const string Contact = "\uE716";

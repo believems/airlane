@@ -160,13 +160,23 @@ sealed partial class TrayMenuHost : IDisposable
     }
 
     private void Restore()
-        => Navigate(new());
+    {
+        // 托盘菜单动作留痕（操作日志面）。
+        AppDiagnostics.LogOperation("Tray menu: open main window");
+        NavigateCore(new());
+    }
+
+    private void OpenSettings()
+    {
+        AppDiagnostics.LogOperation("Tray menu: open settings");
+        NavigateCore(AppDeepLinks.Resolve($"{AppIntegrationIds.ProtocolScheme}:///settings"));
+    }
 
     private async Task ReportBugAsync()
     {
         try
         {
-            AppDiagnostics.Write(LogLevel.Information, "tray", "Opening the issue tracker from the tray menu");
+            AppDiagnostics.LogOperation("Tray menu: open issue tracker");
             // Start URI activation on the UI thread while the menu host is
             // still foreground, then dismiss the menu without blocking it.
             var launch = Windows.System.Launcher.LaunchUriAsync(AppIdentity.IssuesUri);
@@ -182,7 +192,7 @@ sealed partial class TrayMenuHost : IDisposable
         }
     }
 
-    private void Navigate(AppNavigationRequest request)
+    private void NavigateCore(AppNavigationRequest request)
     {
         DismissMenu();
         TrayFlyoutHost.Dismiss();
@@ -206,7 +216,7 @@ sealed partial class TrayMenuHost : IDisposable
             {
                 Label = host._intl.Message(new("App", "NavSettings")),
                 Icon = new FontIconData(AppIcons.Settings),
-                Execute = () => host.Navigate(AppDeepLinks.Resolve($"{AppIntegrationIds.ProtocolScheme}:///settings")),
+                Execute = host.OpenSettings,
             });
             var reportBug = UseCommand(new Command
             {
@@ -222,6 +232,7 @@ sealed partial class TrayMenuHost : IDisposable
                 Icon = new FontIconData(AppIcons.Cancel),
                 Execute = () =>
                 {
+                    AppDiagnostics.LogOperation("Tray menu: exit");
                     host.DismissMenu();
                     TrayFlyoutHost.Close();
                     ReactorApp.Exit();

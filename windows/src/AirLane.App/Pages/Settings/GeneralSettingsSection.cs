@@ -1,3 +1,4 @@
+using AirLane.Services.Activation;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using static Microsoft.UI.Reactor.Factories;
@@ -154,6 +155,55 @@ sealed class GeneralSettingsSection : Component<GeneralSettingsSectionProps>
                             .WithKey("settings-notification-icon"),
                         items:
                         [
+                            // 四分类子开关：母闸关=置灰但保留取值（与后台接收子行同语义）。
+                            SettingsCard(
+                                header: t.Message(new("App", "SettingsNotificationsIncoming")),
+                                description: t.Message(new("App", "SettingsNotificationsIncomingDescription")),
+                                isClickEnabled: false,
+                                isActionIconVisible: false,
+                                content:
+                                ToggleSwitch(Props.Settings.NotificationsIncomingEnabled,
+                                        value => Props.UpdateSettings(settings => settings with { NotificationsIncomingEnabled = value }))
+                                    .AutomationName(t.Message(new("App", "SettingsNotificationsIncoming")))
+                                    .AutomationId("Settings.Notifications.Incoming")
+                                    .HelpText(t.Message(new("App", "SettingsNotificationsIncomingDescription")))
+                                    .IsEnabled(Props.Settings.NotificationsEnabled)),
+                            SettingsCard(
+                                header: t.Message(new("App", "SettingsNotificationsTransfers")),
+                                description: t.Message(new("App", "SettingsNotificationsTransfersDescription")),
+                                isClickEnabled: false,
+                                isActionIconVisible: false,
+                                content:
+                                ToggleSwitch(Props.Settings.NotificationsTransfersEnabled,
+                                        value => Props.UpdateSettings(settings => settings with { NotificationsTransfersEnabled = value }))
+                                    .AutomationName(t.Message(new("App", "SettingsNotificationsTransfers")))
+                                    .AutomationId("Settings.Notifications.Transfers")
+                                    .HelpText(t.Message(new("App", "SettingsNotificationsTransfersDescription")))
+                                    .IsEnabled(Props.Settings.NotificationsEnabled)),
+                            SettingsCard(
+                                header: t.Message(new("App", "SettingsNotificationsClipboardSync")),
+                                description: t.Message(new("App", "SettingsNotificationsClipboardSyncDescription")),
+                                isClickEnabled: false,
+                                isActionIconVisible: false,
+                                content:
+                                ToggleSwitch(Props.Settings.NotificationsClipboardSyncEnabled,
+                                        value => Props.UpdateSettings(settings => settings with { NotificationsClipboardSyncEnabled = value }))
+                                    .AutomationName(t.Message(new("App", "SettingsNotificationsClipboardSync")))
+                                    .AutomationId("Settings.Notifications.ClipboardSync")
+                                    .HelpText(t.Message(new("App", "SettingsNotificationsClipboardSyncDescription")))
+                                    .IsEnabled(Props.Settings.NotificationsEnabled)),
+                            SettingsCard(
+                                header: t.Message(new("App", "SettingsNotificationsWebShare")),
+                                description: t.Message(new("App", "SettingsNotificationsWebShareDescription")),
+                                isClickEnabled: false,
+                                isActionIconVisible: false,
+                                content:
+                                ToggleSwitch(Props.Settings.NotificationsWebShareEnabled,
+                                        value => Props.UpdateSettings(settings => settings with { NotificationsWebShareEnabled = value }))
+                                    .AutomationName(t.Message(new("App", "SettingsNotificationsWebShare")))
+                                    .AutomationId("Settings.Notifications.WebShare")
+                                    .HelpText(t.Message(new("App", "SettingsNotificationsWebShareDescription")))
+                                    .IsEnabled(Props.Settings.NotificationsEnabled)),
                             SettingsCard(
                                 header: t.Message(new("App", "SettingsNotificationsDefaultAction")),
                                 description: t.Message(new("App", "SettingsNotificationsDefaultActionDescription")),
@@ -213,7 +263,10 @@ sealed class GeneralSettingsSection : Component<GeneralSettingsSectionProps>
                     .AutomationId("Settings.Notifications.Expander") with
             {
                 Header = t.Message(new("App", "SettingsNotifications")),
-                Description = t.Message(new("App", "SettingsNotificationsDescription")),
+                // 能力如实展示：本机不支持应用通知时说明已回退托盘气泡。
+                Description = AppNotificationService.IsSupportedOnThisSystem
+                    ? t.Message(new("App", "SettingsNotificationsDescription"))
+                    : t.Message(new("App", "SettingsNotificationsUnsupported")),
             },
             SettingsCard(
                 header: t.Message(new("App", "SettingsJumpList")),

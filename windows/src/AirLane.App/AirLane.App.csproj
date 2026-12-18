@@ -24,6 +24,9 @@
         <Platforms>x64;ARM64;X86</Platforms>
         <UseWinUI>true</UseWinUI>
         <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
+        <!-- PerMonitorV2 DPI 声明（asmv3 段与 WindowsAppSDK 的 WinRT activation
+             manifest 经 mt.exe 合并嵌入 unpackaged exe；细节见 app.manifest 注释）。 -->
+        <ApplicationManifest>app.manifest</ApplicationManifest>
         <!--
             WindowsAppSDKSelfContained bundles the Windows App SDK runtime alongside the
             published exe so the app:
@@ -91,7 +94,6 @@
     <PropertyGroup>
         <_ExplorerCommandProject>$(MSBuildThisFileDirectory)..\AirLane.ExplorerCommand\AirLane.ExplorerCommand.csproj</_ExplorerCommandProject>
         <_ExplorerCommandRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_ExplorerCommandRid>
-        <_ExplorerCommandRid Condition="'$(_ExplorerCommandRid)' == '' And ('$(Platform)' == 'ARM64' Or '$(Platform)' == 'arm64')">win-arm64</_ExplorerCommandRid>
         <_ExplorerCommandRid Condition="'$(_ExplorerCommandRid)' == ''">win-x64</_ExplorerCommandRid>
         <_ExplorerCommandPublishDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)$(BaseIntermediateOutputPath)explorer-command\$(_ExplorerCommandRid)\'))</_ExplorerCommandPublishDir>
     </PropertyGroup>

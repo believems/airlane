@@ -16,16 +16,26 @@ sealed record DeviceIdentityCardProps(
     Action<FrameworkElement?>? OnClick = null,
     string? AutomationName = null,
     bool IsEnabled = true,
-    double TrailingReserve = 0,
     string? SecondaryGlyph = null,
     string? SecondaryAutomationName = null,
     Action<FrameworkElement?>? OnSecondaryClick = null,
     bool IsFavorite = false,
     string? NavigationAnimationKey = null,
-    Action<FrameworkElement?>? ElementChanged = null);
+    Action<FrameworkElement?>? ElementChanged = null,
+    /// <summary>非 null 时右缘渲染勾选框（发送页多选形态）；null=无勾选框。</summary>
+    bool? SelectionState = null,
+    Action<bool>? OnToggleSelection = null,
+    string? SelectionLabel = null);
 
 sealed class DeviceIdentityCard : Component<DeviceIdentityCardProps>
 {
+    // 右缘簇几何（横向并排）：勾选 24 / 详情 40 / 间距 8 / 统一右缘距 12。
+    // 槽宽贴 glyph（勾选框 20 / 详情图标 24），避免宽槽留白把簇视觉拉散。
+    private const double SelectionWidth = 24;
+    private const double SecondaryWidth = 40;
+    private const double ClusterGap = 8;
+    private const double ClusterRightMargin = 12;
+
     public override Element Render()
     {
         var t = UseIntl();
@@ -33,6 +43,11 @@ sealed class DeviceIdentityCard : Component<DeviceIdentityCardProps>
         // Terminal host disposal runs component effect cleanup, but it need
         // not reconcile every native OnUnmount modifier. Release either way.
         UseEffect(() => () => ReleaseCard(cardRef.Current));
+        var hasSecondary = Props.OnSecondaryClick is not null && Props.SecondaryGlyph is not null;
+        var hasSelection = Props.SelectionState is not null;
+        var clusterWidth = (hasSelection ? SelectionWidth : 0)
+                           + (hasSecondary ? SecondaryWidth : 0)
+                           + (hasSelection && hasSecondary ? ClusterGap : 0);
         var identity = Grid(
             columns: [GridSize.Auto, GridSize.Star()],
             rows: [GridSize.Auto],
@@ -48,6 +63,7 @@ sealed class DeviceIdentityCard : Component<DeviceIdentityCardProps>
                                     .FontFamily(AppFonts.Symbols)
                                     .FontSize(16)
                                     .Foreground(Theme.AccentText)
+                                    .ToolTip(t.Message(new("App", "FavoriteIndicator")))
                                     .AccessibilityHidden()
                                     .Flex(shrink: 0)
                                 : null) with
@@ -61,8 +77,8 @@ sealed class DeviceIdentityCard : Component<DeviceIdentityCardProps>
                 .Margin(horizontal: 16, vertical: 0)
                 .VAlign(VerticalAlignment.Center)
                 .Grid(column: 1));
-        if (Props.TrailingReserve > 0)
-            identity = identity.Padding(right: Props.TrailingReserve);
+        if (hasSecondary || hasSelection)
+            identity = identity.Padding(right: clusterWidth + ClusterRightMargin);
 
         Element body = Props.OnClick is null
             ? identity
@@ -90,22 +106,50 @@ sealed class DeviceIdentityCard : Component<DeviceIdentityCardProps>
         if (Props.NavigationAnimationKey is { } navigationKey)
             card = card.ConnectedAnimation(navigationKey);
 
-        if (Props.OnSecondaryClick is null || Props.SecondaryGlyph is null)
+        if (!hasSecondary && !hasSelection)
             return card;
+
+        // 右缘控件簇（裁决：同格同 Center 横向簇）：勾选框与详情按钮并排收拢在
+        // 卡体右缘同一水平中线（整簇 VAlign(Center)、统一 Margin(right:12)），
+        // 消除「勾选贴顶 / 详情居中」的纵向双锚分散观感。勾选框保持独立原生
+        // 控件：点击只走自身 toggle，不命中卡体按钮（事件隔离）；无可见标签
+        // （卡体已含设备名）——无障碍名单独设置。
+        // 同格叠加：两控件各自 overlay 于卡体同一格、同 VAlign(Center)，靠水平
+        // Margin 错开成并排右缘簇（勾选在左、详情在右），无 flex 定宽裁切问题。
+        var selectionOverlay = hasSelection
+            ? CheckBox(
+                    Props.SelectionState!.Value,
+                    value => Props.OnToggleSelection?.Invoke(value == true),
+                    Empty())
+                .AutomationName(Props.SelectionLabel ?? Props.Alias)
+                // WinUI CheckBox 模板自带 MinWidth（含标签留白），不收敛则 Width
+                // 失效、勾选 glyph 落在宽槽左缘，簇横向散开。
+                .MinWidth(SelectionWidth)
+                .Width(SelectionWidth)
+                .HAlign(HorizontalAlignment.Right)
+                .VAlign(VerticalAlignment.Center)
+                .Margin(right: ClusterRightMargin + (hasSecondary ? SecondaryWidth + ClusterGap : 0))
+            : null;
+        var secondaryOverlay = hasSecondary
+            ? Button(
+                    Icon(Props.SecondaryGlyph!).AccessibilityHidden(),
+                    () => Props.OnSecondaryClick!(cardRef.Current))
+                .AutomationName(Props.SecondaryAutomationName ?? Props.Alias)
+                .ToolTip(Props.SecondaryAutomationName ?? Props.Alias)
+                .MinWidth(SecondaryWidth)
+                .MinHeight(SecondaryWidth)
+                .GhostButton()
+                .HAlign(HorizontalAlignment.Right)
+                .VAlign(VerticalAlignment.Center)
+                .Margin(right: ClusterRightMargin)
+            : null;
 
         return Grid(
                 columns: [GridSize.Star()],
                 rows: [GridSize.Auto],
                 card,
-                Button(Icon(Props.SecondaryGlyph).AccessibilityHidden(), () => Props.OnSecondaryClick(cardRef.Current))
-                    .AutomationName(Props.SecondaryAutomationName ?? Props.Alias)
-                    .ToolTip(Props.SecondaryAutomationName ?? Props.Alias)
-                    .MinWidth(48)
-                    .MinHeight(48)
-                    .GhostButton()
-                    .HAlign(HorizontalAlignment.Right)
-                    .VAlign(VerticalAlignment.Center)
-                    .Margin(right: 16))
+                selectionOverlay,
+                secondaryOverlay)
             .MinHeight(104)
             .HAlign(HorizontalAlignment.Stretch);
 

@@ -26,6 +26,9 @@ sealed class SegmentedContentSwitcher : Component<SegmentedContentSwitcherProps>
     public override Element Render()
     {
         var reduceMotion = UseReducedMotion();
+        // 全动画挂点统一判据：suppress（reduce-motion 或系统
+        // ClientAreaAnimation 关）不跑手写合成 KeyFrame 批次，直接落位。
+        var suppressMotion = SystemAnimationPolicy.ShouldSuppressMotion(reduceMotion);
         var selectedIndex = Math.Clamp(Props.SelectedIndex, 0, 1);
         var previousIndex = UseRef(selectedIndex);
         var generation = UseRef(0);
@@ -48,7 +51,7 @@ sealed class SegmentedContentSwitcher : Component<SegmentedContentSwitcherProps>
             var outgoingIndex = previousIndex.Current;
             previousIndex.Current = selectedIndex;
 
-            if (reduceMotion)
+            if (suppressMotion)
             {
                 // Invalidate a running batch before settling both mounted pages.
                 generation.Current++;
@@ -68,7 +71,7 @@ sealed class SegmentedContentSwitcher : Component<SegmentedContentSwitcherProps>
                 return;
 
             Animate(outgoing, incoming, selectedIndex > outgoingIndex ? 1 : -1, ++generation.Current);
-        }, selectedIndex, reduceMotion);
+        }, selectedIndex, suppressMotion);
 
         return Grid(
                 columns: [GridSize.Star()],
@@ -126,6 +129,9 @@ sealed class SegmentedContentSwitcher : Component<SegmentedContentSwitcherProps>
             incomingVisual.Opacity = 0;
 
             var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            // 出场动画零延迟启动：TimeSpan.Zero 在这里是 DelayTime（合成
+            // 层合法零值，无 >= 1ms 约束）——与 Duration 的非法零值不同
+            // （见 AnimationDuration），不属同型隐患。
             StartVectorAnimation(
                 outgoingVisual,
                 new Vector3(-150 * direction, 0, 0),

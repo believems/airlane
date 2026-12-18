@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 快照锁版：AirSend `7af38d2c877d39f9dc3395165c3085fdb606d1b6`、Tonarink `8de1b9da3bcd5c695e2ada0aeb5a8d5335b463ea`；不建 upstream、不跟上游、不回流
-- 基线：macOS 15+ / Win10 2004+ / .NET 11 RC（`11.0.100-rc.3`）/ Windows App SDK 2.6.6-experimental
+- 基线：macOS 15+ / Win10 2004+ / .NET 11 RC（`11.0.100-rc.3`）/ Windows App SDK 2.6.5
 - `LocalSendDotNet` 协议语义命名保留（非品牌痕迹）
 - 来源项目名残留 grep 清零（例外：`THIRD_PARTY_NOTICES.md` 档案区、`LocalSendDotNet` 协议语义、代码内 LocalSend 协议字符串如 API 路径）
 - 分支：`feature/m1-fork-adoption`（从 `origin/main` 拉出，批次结束合流）；commit 中文 `<type>(<scope>): <描述>`，scope 用 `macos`/`windows`/`docs`

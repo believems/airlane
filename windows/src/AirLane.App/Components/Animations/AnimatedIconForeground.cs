@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -19,14 +20,21 @@ static class AnimatedIconForeground
             theme = root.ActualTheme;
         var isDark = theme == ElementTheme.Dark;
 
-        if (owner is ToggleButton)
+        if (owner is ToggleButton toggle)
         {
             // The animation overlays the button instead of living in its
             // ContentPresenter. Resolve the same state resource on the native
             // button, where WinUI honors local themes and resource overrides.
-            // Bind both states so unchecking cannot retain the accent foreground.
-            owner.SetThemeResourceBinding(Control.ForegroundProperty,
-                isChecked ? "ToggleButtonForegroundChecked" : "ToggleButtonForeground");
+            // Both state resources are applied per state and re-resolved on
+            // theme flips so unchecking cannot retain the accent foreground.
+            ApplyToggleForeground(toggle, isChecked, isDark);
+            if (!ThemeFollows.TryGetValue(toggle, out _))
+            {
+                var follow = new ThemeFollow();
+                ThemeFollows.Add(toggle, follow);
+                toggle.ActualThemeChanged += follow.OnThemeChanged;
+                toggle.Unloaded += follow.OnUnloaded;
+            }
         }
 
         Color color;
@@ -46,5 +54,38 @@ static class AnimatedIconForeground
                 ? primary.Color : isDark ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
 
         source.SetColorProperty("Foreground", color);
+    }
+
+    // Theme-follow registrations for toggle buttons: weak keys let a collected
+    // button drop its registration, and Unloaded unhooks so nothing outlives
+    // the control. A cached page re-registers through its next Apply.
+    private static readonly ConditionalWeakTable<ToggleButton, ThemeFollow> ThemeFollows = new();
+
+    private static void ApplyToggleForeground(ToggleButton toggle, bool isChecked, bool isDark)
+    {
+        // A failed resolution keeps the existing foreground, so the color chain
+        // in Apply falls back to its semantic text brushes.
+        if (ThemeRef.Resolve(isChecked ? "ToggleButtonForegroundChecked" : "ToggleButtonForeground", isDark)
+            is SolidColorBrush stateBrush)
+            toggle.Foreground = stateBrush;
+    }
+
+    private sealed class ThemeFollow
+    {
+        public void OnThemeChanged(FrameworkElement sender, object args)
+        {
+            if (sender is ToggleButton toggle)
+                ApplyToggleForeground(toggle, toggle.IsChecked is true, sender.ActualTheme == ElementTheme.Dark);
+        }
+
+        public void OnUnloaded(object sender, RoutedEventArgs args)
+        {
+            if (sender is not ToggleButton toggle)
+                return;
+
+            toggle.ActualThemeChanged -= OnThemeChanged;
+            toggle.Unloaded -= OnUnloaded;
+            ThemeFollows.Remove(toggle);
+        }
     }
 }

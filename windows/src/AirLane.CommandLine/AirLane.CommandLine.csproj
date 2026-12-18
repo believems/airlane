@@ -19,5 +19,6 @@
     <ProjectReference Include="../LocalSendDotNet.Resources/LocalSendDotNet.Resources.csproj" />
     <ProjectReference Include="../AirLane.Application/AirLane.Application.csproj" />
     <InternalsVisibleTo Include="AirLane" />
+    <InternalsVisibleTo Include="AirLane.App.WinUI.Tests" />
   </ItemGroup>
 </Project>

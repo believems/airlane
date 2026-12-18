@@ -42,12 +42,11 @@ sealed record HistoryFilter(
 {
     public static HistoryFilter Default { get; } = new();
 
-    // History stores saved paths, not the sender's clipboard/message provenance.
-    // Only offer categories that KindForPath can actually identify.
+    // 文本条目按 TextMessage 识别；剪贴板/消息语义在历史中无独立来源，仍不提供。
     public static ImmutableArray<FileTypeGlyphKind> AvailableFileTypes { get; } =
     [
         .. Enum.GetValues<FileTypeGlyphKind>().Where(static kind =>
-            kind is not (FileTypeGlyphKind.TextMessage or FileTypeGlyphKind.Clipboard)),
+            kind is not FileTypeGlyphKind.Clipboard),
     ];
 
     // An empty set means all types; selected types are combined with OR.
@@ -86,19 +85,19 @@ sealed record HistoryFilter(
 
         var matching = entries.Where(entry =>
             (query.Length == 0
-             || Matches(entry.FileName)
+             || Matches(entry.DisplayTitle)
              || Matches(entry.SenderAlias)
              || Matches(entry.Path))
-            && (FileTypes.Count == 0 || FileTypes.Contains(FileTypeGlyphs.KindForPath(entry.Path)))
+            && (FileTypes.Count == 0 || FileTypes.Contains(entry.GlyphKind))
             && MatchesDate(DateOnly.FromDateTime(entry.ReceivedAt.LocalDateTime), today));
 
         var ordered = SortOrder switch
         {
             HistorySortOrder.Newest => matching.OrderByDescending(entry => entry.ReceivedAt),
             HistorySortOrder.Oldest => matching.OrderBy(entry => entry.ReceivedAt),
-            HistorySortOrder.NameAscending => matching.OrderBy(entry => entry.FileName,
+            HistorySortOrder.NameAscending => matching.OrderBy(entry => entry.DisplayTitle,
                 StringComparer.CurrentCultureIgnoreCase),
-            HistorySortOrder.NameDescending => matching.OrderByDescending(entry => entry.FileName,
+            HistorySortOrder.NameDescending => matching.OrderByDescending(entry => entry.DisplayTitle,
                 StringComparer.CurrentCultureIgnoreCase),
             HistorySortOrder.SizeAscending => matching.OrderBy(entry => entry.Size),
             HistorySortOrder.SizeDescending => matching.OrderByDescending(entry => entry.Size),

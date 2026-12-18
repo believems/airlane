@@ -11,10 +11,14 @@ public sealed class DiagnosticsServiceTests
 {
     private static readonly string Fingerprint = string.Concat(Enumerable.Repeat("AB12", 16));
 
+    // 与 BuildReport 用例同一构造形态（AppShell.Resources + MessageCache），供各用例复用。
+    private static readonly IntlAccessor EnglishIntl =
+        new IntlAccessor("en-US", global::AirLane.AppShell.Resources, new MessageCache());
+
     [TestMethod]
     public void RunChecksProducesTheSevenFixedSectionsInOrder()
     {
-        var checks = DiagnosticsService.RunChecks(AppRuntimeState.Initial, AppSettings.Default);
+        var checks = DiagnosticsService.RunChecks(AppRuntimeState.Initial, AppSettings.Default, EnglishIntl);
         var ids = string.Join(",", checks.Select(static check => check.Id));
         Assert.AreEqual("network,receiver,tls,storage,automation,runtime,capabilities", ids);
         Assert.IsTrue(checks.All(static check => check.TitleKey.StartsWith("Diagnostic", StringComparison.Ordinal)));
@@ -32,7 +36,7 @@ public sealed class DiagnosticsServiceTests
             NodeState = state,
             Identity = new("Diag identity", "2.2", null, LocalSendDeviceType.Desktop, Fingerprint, 53317, LocalSendProtocol.Https),
         };
-        var receiver = DiagnosticsService.RunChecks(runtime, AppSettings.Default).Single(check => check.Id == "receiver");
+        var receiver = DiagnosticsService.RunChecks(runtime, AppSettings.Default, EnglishIntl).Single(check => check.Id == "receiver");
         Assert.AreEqual((DiagnosticStatus)expectedStatus, receiver.Status);
         StringAssert.Contains(receiver.Detail, "53317");
     }
@@ -44,11 +48,11 @@ public sealed class DiagnosticsServiceTests
         {
             Identity = new("Diag identity", "2.2", null, LocalSendDeviceType.Desktop, Fingerprint, 53317, LocalSendProtocol.Https),
         };
-        var ready = DiagnosticsService.RunChecks(withIdentity, AppSettings.Default).Single(check => check.Id == "tls");
+        var ready = DiagnosticsService.RunChecks(withIdentity, AppSettings.Default, EnglishIntl).Single(check => check.Id == "tls");
         Assert.AreEqual(DiagnosticStatus.Good, ready.Status);
         StringAssert.Contains(ready.Detail, Fingerprint[..12]);
 
-        var withoutHttps = DiagnosticsService.RunChecks(AppRuntimeState.Initial, AppSettings.Default with { EnableHttps = false })
+        var withoutHttps = DiagnosticsService.RunChecks(AppRuntimeState.Initial, AppSettings.Default with { EnableHttps = false }, EnglishIntl)
             .Single(check => check.Id == "tls");
         Assert.AreEqual(DiagnosticStatus.Neutral, withoutHttps.Status);
         Assert.AreEqual("DiagnosticStatusCompatibilityMode", withoutHttps.ValueKey);
@@ -60,14 +64,14 @@ public sealed class DiagnosticsServiceTests
         var writable = DiagnosticsService.RunChecks(AppRuntimeState.Initial, AppSettings.Default with
         {
             DownloadDirectory = Path.GetTempPath(),
-        }).Single(check => check.Id == "storage");
+        }, EnglishIntl).Single(check => check.Id == "storage");
         Assert.AreEqual(DiagnosticStatus.Good, writable.Status);
         Assert.AreEqual(Path.GetTempPath(), writable.Detail);
 
         var missing = DiagnosticsService.RunChecks(AppRuntimeState.Initial, AppSettings.Default with
         {
             DownloadDirectory = Path.Combine(Path.GetTempPath(), "airlane-missing-diagnostics"),
-        }).Single(check => check.Id == "storage");
+        }, EnglishIntl).Single(check => check.Id == "storage");
         Assert.AreEqual(DiagnosticStatus.Warning, missing.Status);
     }
 
@@ -84,7 +88,7 @@ public sealed class DiagnosticsServiceTests
         {
             NotificationsEnabled = notifications,
             ReceiveInBackground = background,
-        }).Single(check => check.Id == "automation");
+        }, EnglishIntl).Single(check => check.Id == "automation");
         Assert.AreEqual((DiagnosticStatus)expectedStatus, automation.Status);
         StringAssert.Contains(automation.Detail, notifications ? "on" : "off");
     }
@@ -96,7 +100,7 @@ public sealed class DiagnosticsServiceTests
         {
             Identity = new("Diag identity", "2.2", null, LocalSendDeviceType.Desktop, Fingerprint, 53317, LocalSendProtocol.Https),
         };
-        var checks = DiagnosticsService.RunChecks(runtime, AppSettings.Default);
+        var checks = DiagnosticsService.RunChecks(runtime, AppSettings.Default, EnglishIntl);
         Assert.AreEqual("2.2", checks.Single(check => check.Id == "runtime").ValueArguments!["version"]);
         Assert.IsTrue(checks.Single(check => check.Id == "capabilities").ValueArguments!.ContainsKey("count"));
     }
@@ -108,12 +112,29 @@ public sealed class DiagnosticsServiceTests
         {
             Identity = new("Diag identity", "2.2", null, LocalSendDeviceType.Desktop, Fingerprint, 53317, LocalSendProtocol.Https),
         };
-        var checks = DiagnosticsService.RunChecks(runtime, AppSettings.Default);
-        var report = Pages.Settings.AboutSettingsSection.BuildReport(
-            new Microsoft.UI.Reactor.Localization.IntlAccessor("en-US", global::AirLane.AppShell.Resources, new MessageCache()),
-            checks);
+        var checks = DiagnosticsService.RunChecks(runtime, AppSettings.Default, EnglishIntl);
+        var report = Pages.Settings.AboutSettingsSection.BuildReport(EnglishIntl, checks);
         StringAssert.Contains(report, "AirLane diagnostics");
         StringAssert.Contains(report, "---- application log ----");
         Assert.AreEqual(7, report.Split(Environment.NewLine).Count(line => line.StartsWith("[", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public void CapabilitiesDetailLocalizesTheIntegrationPhrasesForChinese()
+    {
+        // 「通知」项取决于 AppPlatform.HasPackageIdentity()（包身份），测试宿主下取值不可控，
+        // 故只断言由设置开关控制的四项（zh-CN 资源短语以 ", " 拼接）。
+        var settings = AppSettings.Default with
+        {
+            FilePreviewEnabled = true,
+            PreviewProviders = (FilePreviewProvider[])[FilePreviewProvider.QuickLook],
+            ShowExplorerContextMenu = true,
+            ShowInSendToMenu = true,
+            ShowJumpList = true,
+        };
+        var chineseIntl = new IntlAccessor("zh-CN", global::AirLane.AppShell.Resources, new MessageCache());
+        var detail = DiagnosticsService.RunChecks(AppRuntimeState.Initial, settings, chineseIntl)
+            .Single(check => check.Id == "capabilities").Detail;
+        StringAssert.Contains(detail, "文件预览, 资源管理器菜单, “发送到”菜单, 跳转列表");
     }
 }

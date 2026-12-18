@@ -9,6 +9,8 @@ internal sealed class DeviceStore(BroadcastHub<DeviceChange> changes)
 
     public IReadOnlyList<LocalSendDevice> Snapshot() => _devices.Values.OrderBy(static d => d.Alias, StringComparer.OrdinalIgnoreCase).ToArray();
 
+    public bool Contains(string fingerprint) => _devices.ContainsKey(fingerprint);
+
     public LocalSendDevice Upsert(LocalSendDevice candidate, bool persistent = false)
     {
         if (persistent)

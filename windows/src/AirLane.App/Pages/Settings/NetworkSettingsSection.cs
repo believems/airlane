@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using LocalSendDotNet;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
@@ -18,7 +19,8 @@ sealed record NetworkSettingsSectionProps(
     Action<Func<AppSettings, AppSettings>> UpdateSettings,
     Action<Func<SettingsInputDraft, SettingsInputDraft>> UpdateDraft,
     Action ApplyAndRestart,
-    Action StopServer);
+    Action StopServer,
+    LocalSendNode? Node);
 
 sealed class NetworkSettingsSection : Component<NetworkSettingsSectionProps>
 {
@@ -26,8 +28,53 @@ sealed class NetworkSettingsSection : Component<NetworkSettingsSectionProps>
     {
         var t = UseIntl();
         var navigation = UseNavigation<AppRoute>();
+        var window = UseWindow();
+        // DrillIn 消费点（render 上下文）并入 reduce-motion：经
+        // AppNavigation.DrillInFor 与系统动画判据并轨（统一挂载判据）。
+        var reduceMotion = UseReducedMotion();
         var (deviceNameFocused, setDeviceNameFocused) = UseState(false);
         var (encryptionNoticeOpen, setEncryptionNoticeOpen) = UseState(false);
+        var (webShare, setWebShare) = UseState(WebShareState.Inactive);
+        var (copyFeedbackVersions, updateCopyFeedbackVersions) =
+            UseReducer(ImmutableDictionary<string, int>.Empty);
+        var nextCopyFeedbackVersion = UseRef(0);
+        var (qrUrl, setQrUrl) = UseState<string?>(null);
+        var (zoomUrl, setZoomUrl) = UseState<string?>(null);
+        var shareSource = UseRef<WindowsShareSource?>();
+        var webShareNode = Props.Node;
+        // Web 分享状态跟随节点（与「通过链接接收」页同一广播流，多处订阅各自镜像）。
+        UseEffect(() =>
+        {
+            if (webShareNode is null || Props.Runtime.NodeState != LocalSendNodeState.Running)
+                return () => { };
+
+            var watch = new CancellationTokenSource();
+            _ = WatchWebShareAsync(watch.Token);
+            return () =>
+            {
+                watch.Cancel();
+                watch.Dispose();
+            };
+
+            async Task WatchWebShareAsync(CancellationToken cancellationToken)
+            {
+                try
+                {
+                    setWebShare(webShareNode.GetWebShare());
+                    await foreach (var next in webShareNode.WatchWebShareAsync(cancellationToken).ConfigureAwait(true))
+                        setWebShare(next);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // 离开设置页或节点会话更替：正常收束。
+                }
+            }
+        }, webShareNode, Props.Runtime.NodeState);
+        var webShareUrls = AppNetworkAddresses.ListWebShareIpv4(Props.Settings)
+            .Select(static address => $"http://{address}:{LocalSendOptions.DefaultWebSharePort}/")
+            .ToArray();
+        if (webShareUrls.Length == 0)
+            webShareUrls = [$"http://127.0.0.1:{LocalSendOptions.DefaultWebSharePort}/"];
         var draft = Props.Draft;
         var updateDraft = Props.UpdateDraft;
         var applyAndRestart = Props.ApplyAndRestart;
@@ -36,6 +83,8 @@ sealed class NetworkSettingsSection : Component<NetworkSettingsSectionProps>
         var serverBusy = nodeState is LocalSendNodeState.Starting or LocalSendNodeState.Stopping;
         var serverRunning = nodeState == LocalSendNodeState.Running;
         var serverOnline = nodeState is LocalSendNodeState.Running or LocalSendNodeState.Starting;
+        // needsRestart 比对意图口快照（AppliedPort）：备选生效后实际口≠配置口
+        // 不误报需重启（实际口 identity.Port 仅用于状态行展示）。
         var needsRestart = serverRunning
                            && Props.Runtime.Identity is { } identity
                            && (
@@ -43,7 +92,7 @@ sealed class NetworkSettingsSection : Component<NetworkSettingsSectionProps>
                                || identity.DeviceType != Props.Settings.DeviceType
                                || !string.Equals(identity.DeviceModel ?? "", Props.Settings.ResolvedDeviceModel,
                                    StringComparison.Ordinal)
-                               || identity.Port != Props.Settings.Port
+                               || (Props.Runtime.AppliedPort ?? Props.Settings.Port) != Props.Settings.Port
                                || (identity.Protocol == LocalSendProtocol.Https) != Props.Settings.EnableHttps
                                || !string.Equals(
                                    Props.Runtime.AppliedMulticastGroup,
@@ -75,7 +124,12 @@ sealed class NetworkSettingsSection : Component<NetworkSettingsSectionProps>
                 ? t.Message(new("App", "SettingsNeedRestart"))
                 : nodeState switch
                 {
-                    LocalSendNodeState.Running => t.Message(new("App", "SettingsServerRunning")),
+                    LocalSendNodeState.Running => Props.Runtime.Identity is { Port: var actualPort }
+                        ? (actualPort != Props.Settings.Port
+                            // 备选生效可查面（零打扰原则）：实际监听口与意图口不同即备选标注。
+                            ? t.Message(new("App", "SettingsServerRunningPortAlternate"), ("port", actualPort))
+                            : t.Message(new("App", "SettingsServerRunningPort"), ("port", actualPort)))
+                        : t.Message(new("App", "SettingsServerRunning")),
                     LocalSendNodeState.Starting => t.Message(new("App", "NodeStarting")),
                     LocalSendNodeState.Stopping => t.Message(new("App", "NodeStopping")),
                     LocalSendNodeState.Created or LocalSendNodeState.Stopped
@@ -167,7 +221,7 @@ sealed class NetworkSettingsSection : Component<NetworkSettingsSectionProps>
                                 isActionIconVisible: false,
                                 content:
                                 Button(t.Message(new("App", "Change")),
-                                        () => navigation.Navigate(AppRoute.NetworkInterfaces, AppNavigation.DrillIn))
+                                        () => navigation.Navigate(AppRoute.NetworkInterfaces, AppNavigation.DrillInFor(reduceMotion)))
                                     .AutomationName(t.Message(new("App", "SettingsNetworkInterfaces")))),
                             SettingsCard(
                                 header: t.Message(new("App", "SettingsDiscoveryTimeout")),
@@ -219,10 +273,121 @@ sealed class NetworkSettingsSection : Component<NetworkSettingsSectionProps>
                     Description = t.Message(new("App", "SettingsAdvancedDescription")),
                 });
 
-        return VStack(0, cards,
-            Component<EncryptionDisabledDialog, EncryptionDisabledDialogProps>(new(
-                encryptionNoticeOpen,
-                () => setEncryptionNoticeOpen(false))));
+        return VStack(0,
+            [cards,
+                .. WebShareCards(),
+                Component<WebShareQrDialog, WebShareQrDialogProps>(new(
+                    qrUrl,
+                    () => setQrUrl(null))),
+                Component<WebShareZoomDialog, WebShareZoomDialogProps>(new(
+                    zoomUrl,
+                    webShare.Pin,
+                    () => setZoomUrl(null))),
+                Component<EncryptionDisabledDialog, EncryptionDisabledDialogProps>(new(
+                    encryptionNoticeOpen,
+                    () => setEncryptionNoticeOpen(false)))]);
+
+        // 设置页 Web 分享节（对齐 Mac 设置形态）：开关行常驻；开启后列地址行
+        // （复用网页链接页的 LinkBar：复制/二维码/放大/系统分享）+监听错误行；
+        // 未开启时仅开关行（对齐 Mac inactive 只显模式行口径，无地址无空态噪声）。
+        // 自动接受与 PIN 的细档留在「通过链接接收」页，此处为快速开关面。
+        Element[] WebShareCards() =>
+        [
+            SettingsCard(
+                header: t.Message(new("App", "WebReceiveTitle")),
+                description: t.Message(new("App", "WebShareSettingsHint")),
+                headerIcon: HeaderGlyph(AppIcons.Web),
+                isClickEnabled: false,
+                isActionIconVisible: false,
+                content:
+                ToggleSwitch(webShare.Active && webShare.ListenError is null, value =>
+                    {
+                        if (Props.Node is not { } node)
+                            return;
+                        if (value)
+                            _ = StartWebReceiveAsync(node);
+                        else
+                            node.StopWebShare();
+                    })
+                    .AutomationName(t.Message(new("App", "WebReceiveTitle")))
+                    .AutomationId("Settings.WebShare.Enabled")
+                    .HelpText(t.Message(new("App", "WebShareSettingsHint")))
+                    .IsEnabled(serverRunning)),
+            .. (webShare.Active
+                ? WebShareAddressRows()
+                : []),
+        ];
+
+        Element[] WebShareAddressRows() =>
+        [
+            SettingsCard(
+                header: t.Message(new("App", "WebShareOpenLink")),
+                isClickEnabled: false,
+                isActionIconVisible: false,
+                content:
+                VStack(8,
+                    [webShare.ListenError is null
+                            ? null
+                            : TextBlock(t.Message(
+                                    new("App", "WebShareListenError"),
+                                    ("error", webShare.ListenError),
+                                    ("port", LocalSendOptions.DefaultWebSharePort)))
+                                .Foreground(Theme.SystemCritical)
+                                .TextWrapping(TextWrapping.WrapWholeWords),
+                        .. webShareUrls.Select(url =>
+                            Components.Web.WebShareLinkBar.LinkBar(
+                                t,
+                                url,
+                                CollectionExtensions.GetValueOrDefault(copyFeedbackVersions, url, 0),
+                                () => _ = CopyWebShareLinkAsync(url),
+                                setQrUrl,
+                                setZoomUrl,
+                                () => _ = ShareWebShareLinkAsync(url)).WithKey(url))])
+                    .MaxWidth(560)
+                    .HAlign(HorizontalAlignment.Stretch)),
+        ];
+
+        async Task StartWebReceiveAsync(LocalSendNode node)
+        {
+            try
+            {
+                await node.StartWebReceiveAsync(new WebShareOptions
+                {
+                    UiCulture = AppLocale.Resolve(Props.Settings.LanguageIndex),
+                }).ConfigureAwait(true);
+            }
+            catch (Exception exception)
+            {
+                AppDiagnostics.Report("Could not start web receive from settings", exception);
+            }
+        }
+
+        async Task CopyWebShareLinkAsync(string url)
+        {
+            if (!await ClipboardTextService.TryCopyAsync(url, "web share link").ConfigureAwait(true))
+                return;
+            var version = ++nextCopyFeedbackVersion.Current;
+            updateCopyFeedbackVersions(current => current.SetItem(url, version));
+        }
+
+        async Task ShareWebShareLinkAsync(string url)
+        {
+            try
+            {
+                var nativeWindow = window?.NativeWindow
+                                   ?? throw new InvalidOperationException(
+                                       t.Message(new("App", "WindowUnavailable")));
+                (shareSource.Current ??= new WindowsShareSource(
+                    nativeWindow,
+                    t.Message(new("App", "WebShareNoLinkAvailable")))).ShareLink(
+                    url,
+                    t.Message(new("App", "WebReceiveTitle")));
+            }
+            catch (Exception exception)
+            {
+                AppDiagnostics.Report("Could not open the Windows share sheet for a settings web link", exception);
+            }
+        }
     }
 
     private static Element DeviceTypeOption(LocalSendDeviceType type, string label) =>

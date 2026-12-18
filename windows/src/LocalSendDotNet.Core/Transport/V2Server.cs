@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -27,14 +28,51 @@ internal sealed class V2Server(
     Func<PrepareUploadRequestDto, IPAddress, string?, bool, bool, CancellationToken, Task<PrepareOutcome>> onPrepare,
     Func<string, string, string, IPAddress, Stream, long?, CancellationToken, Task<HttpStatusCode>> onUpload,
     Func<string, IPAddress, CancellationToken, Task<bool>> onCancel,
-    ILogger logger,
-    WebShareService webShare) : IAsyncDisposable
+    ILogger logger) : IAsyncDisposable
 {
     private readonly object _pinGate = new();
     private readonly Dictionary<IPAddress, (int Count, DateTimeOffset LockedUntil)> _pinAttempts = new();
     private WebApplication? _application;
 
+    /// <summary>运行时实际监听 TCP 端口（StartAsync 成功即定值；意图口 options.Port 的运行时对偶）。</summary>
+    internal int? EffectivePort { get; private set; }
+
     public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        // 默认口按备选链逐候选尝试（占用即弃、重建实例重试）；显式改口仅单候选
+        // （尊重用户意图，占用即终态）。全链耗尽抛 PortUnavailableException（终态载体，
+        // 候选链清单见 Candidates）。非占用异常（证书/参数/IO 类）换口不可解，不进备选直接上抛。
+        var candidates = CandidateListenPorts(options);
+        Exception? lastBindFailure = null;
+        foreach (var candidate in candidates)
+        {
+            var app = BuildCandidate(candidate);
+            try { await app.StartAsync(cancellationToken).ConfigureAwait(false); }
+            catch (Exception exception) when (ContainsAddressInUse(exception))
+            {
+                lastBindFailure = exception;
+                // 失败候选即弃：Kestrel 绑定失败后实例不可复用，完整重建是启动路径一次性毫秒级成本。
+                await app.DisposeAsync().ConfigureAwait(false);
+                continue;
+            }
+            catch
+            {
+                await app.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+
+            EffectivePort = candidate;
+            // 簿记：仅成功候选落入字段——DisposeAsync 对 null 短路，字段恒指唯一活实例，
+            // 备选循环不产生半启动实例泄漏。
+            _application = app;
+            return;
+        }
+
+        Debug.Assert(lastBindFailure is not null); // 候选链恒非空：全链耗尽必经至少一次占用失败
+        throw new PortUnavailableException(candidates[0], candidates, lastBindFailure!);
+    }
+
+    private WebApplication BuildCandidate(int port)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -45,7 +83,7 @@ internal sealed class V2Server(
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.Limits.MaxRequestBodySize = null;
-            server.ListenAnyIP(options.Port, listen =>
+            server.ListenAnyIP(port, listen =>
             {
                 listen.Protocols = HttpProtocols.Http1;
                 if (options.EnableHttps)
@@ -66,16 +104,26 @@ internal sealed class V2Server(
         app.MapPost(V2Constants.BasePath + "/prepare-upload", PrepareUploadAsync);
         app.MapPost(V2Constants.BasePath + "/upload", UploadAsync);
         app.MapPost(V2Constants.BasePath + "/cancel", CancelAsync);
-        app.MapGet("/", WebIndexAsync);
-        app.MapPost(V2Constants.BasePath + "/prepare-download", PrepareDownloadAsync);
-        app.MapGet(V2Constants.BasePath + "/download", DownloadAsync);
-        app.MapPost(V2Constants.BasePath + "/prepare-web-upload", PrepareWebUploadAsync);
-        _application = app;
-        try { await app.StartAsync(cancellationToken).ConfigureAwait(false); }
-        catch (Exception exception) when (ContainsAddressInUse(exception))
-        {
-            throw new PortUnavailableException(options.Port, exception);
-        }
+        return app;
+    }
+
+    /// <summary>
+    /// TCP 监听备选候选序列：默认口（未显式改口）走四段链，显式口仅单候选。
+    /// 随机高位口生产随机取值一次（避免扫描变端口风暴）；
+    /// <see cref="LocalSendOptions.RandomHighPort"/> internal 仅供测试注入定值。
+    /// </summary>
+    internal static IReadOnlyList<int> CandidateListenPorts(LocalSendOptions options)
+    {
+        if (options.Port != LocalSendOptions.DefaultPort)
+            return [options.Port];
+
+        return
+        [
+            LocalSendOptions.DefaultPort,         // 首选：自选偏离口，避让官方客户端默认口
+            LocalSendOptions.DefaultWebSharePort, // WebShare 明文口：互抢先绑先得，零特判
+            V2Constants.DiscoveryPort,            // 官方客户端默认口兜底
+            (options.RandomHighPort is null or 0) ? Random.Shared.Next(49152, 65536) : options.RandomHighPort.Value,
+        ];
     }
 
     private async Task RegisterAsync(HttpContext context)
@@ -89,6 +137,7 @@ internal sealed class V2Server(
         var certificateFingerprint = certificate is null ? null : DeviceIdentityStore.Fingerprint(certificate);
         if (options.EnableHttps && (certificate is null || !DeviceIdentityStore.ValidatePeerCertificate(certificate, payload.Fingerprint)))
         {
+            LogRegisterCertificateRejectionDiagnostic(context, certificate, payload.Fingerprint);
             logger.LogWarning("Ignoring spoofed register fingerprint from {Address}", context.Connection.RemoteIpAddress);
             await WriteErrorAsync(context, HttpStatusCode.Forbidden, CoreText.ClientFingerprintMismatch).ConfigureAwait(false);
             return;
@@ -110,155 +159,71 @@ internal sealed class V2Server(
         }, V2JsonContext.Default.RegisterResponseDto, contentType: null, context.RequestAborted).ConfigureAwait(false);
     }
 
-    private async Task WebIndexAsync(HttpContext context)
+    /// <summary>
+    /// mTLS 协查诊断（纯日志、零行为影响）：仅在 register 403 拒绝已判定后调用，
+    /// 按 <see cref="DeviceIdentityStore.ValidatePeerCertificate"/> 同一策略复算，
+    /// 区分拒绝分支（证书缺失 / 链校验失败 / 指纹不等），并同笔对照「TLS 客户端
+    /// 证书 SHA256(RawData)」与「register 宣告指纹」两值。指纹非秘密可落日志；
+    /// PIN 是秘密，任何分支均不落。复算仅在拒绝路径执行，判定表达式与响应行为不变。
+    /// 本诊断保留为低频安全事件日志——403 本身即异常事件（证书缺失/不符的
+    /// register 尝试值得留痕），非日志噪声；PIN 恒不落。
+    /// </summary>
+    private void LogRegisterCertificateRejectionDiagnostic(HttpContext context, X509Certificate2? certificate, string? announcedFingerprint)
     {
-        var state = webShare.Snapshot();
-        if (!state.Active)
+        var remote = context.Connection.RemoteIpAddress;
+        var announced = TruncateForLog(announcedFingerprint);
+        if (certificate is null)
         {
-            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            logger.LogWarning(
+                "mTLS register 403 diagnostic: client certificate missing (remote {Remote}, announced fingerprint {AnnouncedFingerprint})",
+                remote, announced);
             return;
         }
 
-        var html = WebShareHtml.Render(localInfo().Alias, state.Pin is not null, state.Mode, state.UiCulture);
-        context.Response.ContentType = "text/html; charset=utf-8";
-        await context.Response.WriteAsync(html, context.RequestAborted).ConfigureAwait(false);
+        // 与 ValidatePeerCertificate 第一步一致：有效期 + 自签前置检查
+        var now = DateTimeOffset.UtcNow;
+        string? precheck = null;
+        if (now < certificate.NotBefore)
+            precheck = "notBefore";
+        else if (now > certificate.NotAfter)
+            precheck = "notAfter";
+        else if (!StringComparer.Ordinal.Equals(certificate.Subject, certificate.Issuer))
+            precheck = "subject-issuer-mismatch";
+
+        // 与 ValidatePeerCertificate 第二步一致：CustomRootTrust + 证书自身入信任库 + 免吊销
+        using var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.Add(certificate);
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        var chainBuilt = chain.Build(certificate);
+        var chainStatus = TruncateForLog(string.Join("; ", chain.ChainStatus.Select(static status => $"{status.Status}: {status.StatusInformation.Trim()}")));
+
+        var certificateFingerprint = DeviceIdentityStore.Fingerprint(certificate);
+        if (precheck is not null || !chainBuilt)
+        {
+            logger.LogWarning(
+                "mTLS register 403 diagnostic: chain validation failed (remote {Remote}; precheck {Precheck}, chainBuilt {ChainBuilt}, X509ChainStatus [{ChainStatus}]; certificate SHA256/RawData {CertificateFingerprint}, announced fingerprint {AnnouncedFingerprint})",
+                remote, precheck, chainBuilt, chainStatus, certificateFingerprint, announced);
+            return;
+        }
+
+        if (announcedFingerprint is not null && !StringComparer.OrdinalIgnoreCase.Equals(certificateFingerprint, announcedFingerprint))
+        {
+            logger.LogWarning(
+                "mTLS register 403 diagnostic: fingerprint mismatch (remote {Remote}; certificate SHA256/RawData {CertificateFingerprint}, announced fingerprint {AnnouncedFingerprint})",
+                remote, certificateFingerprint, announced);
+            return;
+        }
+
+        // 判定已拒绝而复算通过：策略内条件无法解释拒绝（理论不可达，防诊断误导才落出）
+        logger.LogWarning(
+            "mTLS register 403 diagnostic: re-evaluation passed — rejection unexplained by chain/fingerprint policy (remote {Remote}; certificate SHA256/RawData {CertificateFingerprint}, announced fingerprint {AnnouncedFingerprint})",
+            remote, certificateFingerprint, announced);
     }
 
-    private async Task PrepareDownloadAsync(HttpContext context)
-    {
-        try
-        {
-            var result = await webShare.PrepareAsync(
-                RemoteAddress(context),
-                context.Request.Headers.UserAgent.ToString(),
-                context.Request.Query["pin"].ToString(),
-                context.RequestAborted).ConfigureAwait(false);
-            if (result is null)
-            {
-                context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                return;
-            }
-
-            await context.Response.WriteAsJsonAsync(result, V2JsonContext.Default.PrepareDownloadResponseDto, contentType: null, context.RequestAborted).ConfigureAwait(false);
-        }
-        catch (WebSharePinException)
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        }
-        catch (WebSharePinRateLimitedException)
-        {
-            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-        }
-        catch (TimeoutException)
-        {
-            context.Response.StatusCode = StatusCodes.Status408RequestTimeout;
-        }
-    }
-
-    private async Task DownloadAsync(HttpContext context)
-    {
-        var sessionId = context.Request.Query["sessionId"].ToString();
-        var fileId = context.Request.Query["fileId"].ToString();
-        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(fileId))
-        {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
-            return;
-        }
-
-        try
-        {
-            var offered = await webShare.OpenFileAsync(
-                sessionId,
-                fileId,
-                RemoteAddress(context),
-                context.Request.Query["pin"].ToString(),
-                context.RequestAborted).ConfigureAwait(false);
-            if (offered is null)
-            {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                return;
-            }
-
-            var (file, item) = offered.Value;
-            context.Response.ContentType = string.IsNullOrWhiteSpace(file.ContentType)
-                ? "application/octet-stream"
-                : file.ContentType;
-            context.Response.ContentLength = file.Size;
-            var encoded = Uri.EscapeDataString(file.FileName);
-            context.Response.Headers.ContentDisposition = $"attachment; filename=\"{file.FileName.Replace("\"", "%22")}\"; filename*=UTF-8''{encoded}";
-            await using var source = await item.OpenReadAsync(context.RequestAborted).ConfigureAwait(false);
-            await source.CopyToAsync(context.Response.Body, context.RequestAborted).ConfigureAwait(false);
-        }
-        catch (WebSharePinException)
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        }
-        catch (WebSharePinRateLimitedException)
-        {
-            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-        }
-    }
-
-    private async Task PrepareWebUploadAsync(HttpContext context)
-    {
-        var remote = RemoteAddress(context);
-        if (!ConfigureRequestLimit(context, options.MaxPrepareRequestBytes))
-            return;
-        var payload = await ReadJsonAsync(context, V2JsonContext.Default.WebUploadPrepareRequestDto).ConfigureAwait(false);
-        if (payload is null)
-            return;
-        if (payload.Files.Length == 0 || payload.Files.GroupBy(static file => file.Id, StringComparer.Ordinal).Any(static group => group.Count() != 1) ||
-            payload.Files.Any(static file => file.Size < 0 || string.IsNullOrWhiteSpace(file.Id) || string.IsNullOrWhiteSpace(file.FileName) || string.IsNullOrWhiteSpace(file.FileType)))
-        {
-            await WriteErrorAsync(context, HttpStatusCode.BadRequest, CoreText.InvalidFileMetadata).ConfigureAwait(false);
-            return;
-        }
-        if (payload.Files.Length > options.MaxIncomingItemsPerTransfer || ExceedsTransferLimit(payload.Files, options.MaxIncomingTransferBytes))
-        {
-            await WriteErrorAsync(context, HttpStatusCode.RequestEntityTooLarge, CoreText.TransferLimitExceeded).ConfigureAwait(false);
-            return;
-        }
-
-        try
-        {
-            if (!webShare.TryAuthorizeReceive(remote, context.Request.Query["pin"].ToString(), out var autoAccept))
-            {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                return;
-            }
-            var userAgent = context.Request.Headers.UserAgent.ToString();
-            var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{remote}|{userAgent}")));
-            var request = new PrepareUploadRequestDto
-            {
-                Info = new DeviceInfoDto
-                {
-                    Alias = CoreText.WebBrowser,
-                    Version = V2Constants.Version,
-                    DeviceModel = WebShareUserAgent.Describe(userAgent),
-                    DeviceType = "web",
-                    Fingerprint = fingerprint,
-                    Port = 1,
-                    Protocol = "http",
-                    Download = false
-                },
-                Files = payload.Files.ToDictionary(static file => file.Id, StringComparer.Ordinal)
-            };
-            var outcome = await onPrepare(request, remote, fingerprint, autoAccept, false, context.RequestAborted).ConfigureAwait(false);
-            context.Response.StatusCode = (int)outcome.StatusCode;
-            if (outcome.Response is not null)
-                await context.Response.WriteAsJsonAsync(outcome.Response, V2JsonContext.Default.PrepareUploadResponseDto, contentType: null, context.RequestAborted).ConfigureAwait(false);
-            else if (outcome.Message is not null)
-                await context.Response.WriteAsJsonAsync(new ErrorResponseDto { Message = outcome.Message }, V2JsonContext.Default.ErrorResponseDto, contentType: null, context.RequestAborted).ConfigureAwait(false);
-        }
-        catch (WebSharePinException)
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        }
-        catch (WebSharePinRateLimitedException)
-        {
-            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-        }
-    }
+    /// <summary>诊断日志防洪泛截断：恶意对端可宣告超长指纹或堆叠链状态，超长值截到诊断可读长度。</summary>
+    private static string? TruncateForLog(string? value) =>
+        value is null || value.Length <= 512 ? value : value[..512] + $"... (truncated from {value.Length} chars)";
 
     private Task InfoAsync(HttpContext context)
     {

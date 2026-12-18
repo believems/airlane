@@ -42,6 +42,9 @@ public sealed record WebShareState(
     /// <summary>Gets the BCP-47 culture used for the guest HTML pages.</summary>
     public string? UiCulture { get; init; }
 
+    /// <summary>Gets why the plain-HTTP web share listener could not start, or <see langword="null"/> when it is listening.</summary>
+    public string? ListenError { get; init; }
+
     /// <summary>Gets an inactive share snapshot.</summary>
     public static readonly WebShareState Inactive = new(false, [], [], false, null);
 }

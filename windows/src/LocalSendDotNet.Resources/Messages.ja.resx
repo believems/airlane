@@ -31,6 +31,7 @@
   <data name="TransferDeclined" xml:space="preserve"><value>受信側が転送を拒否しました</value></data>
   <data name="DecisionTimedOut" xml:space="preserve"><value>受信の承認待ちがタイムアウトしました</value></data>
   <data name="TransferExpired" xml:space="preserve"><value>送信側が承認済みの転送を制限時間内に完了しませんでした</value></data>
+  <data name="OutboundTimedOut" xml:space="preserve"><value>対向が制限時間内に応答しませんでした</value></data>
   <data name="TransferCancelled" xml:space="preserve"><value>転送がキャンセルされました</value></data>
   <data name="BodyTooLong" xml:space="preserve"><value>アップロード内容が申告されたサイズを超えています</value></data>
   <data name="BodyTooShort" xml:space="preserve"><value>アップロード内容が申告されたサイズより短くなっています</value></data>
@@ -52,6 +53,7 @@
   <data name="IdentityAccessDenied" xml:space="preserve"><value>ローカル ID にアクセスできませんでした</value></data>
   <data name="IdentityPrivateKeyMissing" xml:space="preserve"><value>証明書に一致する秘密鍵がありません</value></data>
   <data name="PortUnavailable" xml:space="preserve"><value>TCP ポート {0} は使用できません。別のポートを選ぶか、使用中のプロセスを停止してください</value></data>
+  <data name="PortUnavailableCandidates" xml:space="preserve"><value>候補の TCP ポートはすべて使用中です：{0}。これらのポートを使用しているアプリを終了するか、AirLane を再起動するか、ファイアウォール設定を確認してください</value></data>
   <data name="DiscoveryStartFailed" xml:space="preserve"><value>UDP ポート {0} で LocalSend の検出を開始できませんでした</value></data>
   <data name="DiscoveryInterfaceMissing" xml:space="preserve"><value>現在使用可能な IPv4 インターフェイスがありません</value></data>
   <data name="DiscoveryMembershipFailed" xml:space="preserve"><value>マルチキャストグループに参加できる IPv4 インターフェイスがありません</value></data>

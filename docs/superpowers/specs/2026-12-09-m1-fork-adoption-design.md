@@ -47,7 +47,7 @@
 **基线**：macOS 15+（AirSend 原基线，本机 macOS 27 无碍）/ Windows 10
 2004+（`TargetPlatformMinVersion=10.0.19041`）/.NET 11 RC（`11.0.100-rc.3`，
 `global.json` 锁定 `allowPrerelease: true`，Windows 回执环境须装 RC 版 SDK）/
-Windows App SDK 2.6.6-experimental（实验版，遇 SDK 问题可评估降稳定版）。
+Windows App SDK 2.6.5（稳定版）。
 
 ## 落地目录结构
 
@@ -86,7 +86,7 @@ airlane/
 
 - AirSend-macOS 工程形态（Xcode 工程还是 SPM）与实际构建命令
 - Tonarink 构建依赖链（.NET 11 RC SDK、Windows App SDK
-  2.6.6-experimental、Reactor 库还原方式）与 MSIX/便携两种产出；解决方案
+  2.6.5、Reactor 库还原方式）与 MSIX/便携两种产出；解决方案
   为 .slnx 格式（.NET 11 新格式），构建命令 `dotnet build Tonarink.slnx`
 - 砍除后残余引用（项目引用/资源引用断裂点）的修复序；已探明断裂面：
   CampusFallback 被 5 文件引用（main.swift / FileSender.swift /

@@ -31,6 +31,7 @@
   <data name="TransferDeclined" xml:space="preserve"><value>接收方已拒绝传输</value></data>
   <data name="DecisionTimedOut" xml:space="preserve"><value>等待接收决定超时</value></data>
   <data name="TransferExpired" xml:space="preserve"><value>发送方未在规定时间内完成已接受的传输</value></data>
+  <data name="OutboundTimedOut" xml:space="preserve"><value>对端未在超时前响应</value></data>
   <data name="TransferCancelled" xml:space="preserve"><value>传输已取消</value></data>
   <data name="BodyTooLong" xml:space="preserve"><value>上传内容超出声明的大小</value></data>
   <data name="BodyTooShort" xml:space="preserve"><value>上传内容小于声明的大小</value></data>
@@ -52,6 +53,7 @@
   <data name="IdentityAccessDenied" xml:space="preserve"><value>无法访问本地身份</value></data>
   <data name="IdentityPrivateKeyMissing" xml:space="preserve"><value>证书没有匹配的私钥</value></data>
   <data name="PortUnavailable" xml:space="preserve"><value>TCP 端口 {0} 不可用，请更换端口或停止占用它的进程</value></data>
+  <data name="PortUnavailableCandidates" xml:space="preserve"><value>全部候选 TCP 端口均被占用：{0}。请关闭占用这些端口的进程、重启 AirLane 或检查防火墙规则</value></data>
   <data name="DiscoveryStartFailed" xml:space="preserve"><value>无法使用 UDP 端口 {0} 启动 LocalSend 发现</value></data>
   <data name="DiscoveryInterfaceMissing" xml:space="preserve"><value>当前没有可用的 IPv4 网络接口</value></data>
   <data name="DiscoveryMembershipFailed" xml:space="preserve"><value>没有 IPv4 网络接口能够加入多播组</value></data>

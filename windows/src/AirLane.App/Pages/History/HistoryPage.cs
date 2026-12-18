@@ -207,6 +207,8 @@ sealed class HistoryPage : Component<HistoryPageProps>
             ("date", receivedAt.ToString("g")),
             ("size", FormatBytes(entry.Size)),
             ("sender", entry.SenderAlias));
+        // 文本条目不落盘：标题与图标走预览形态，打开/显示位置按无路径自动禁用。
+        var title = entry.DisplayTitle;
 
         MenuFlyoutItemBase[] EntryMenuItems() =>
         [
@@ -220,7 +222,7 @@ sealed class HistoryPage : Component<HistoryPageProps>
                 Grid(
                     columns: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
                     rows: [GridSize.Auto],
-                    Border(Icon(HistoryIcon(entry.Path)).AccessibilityHidden())
+                    Border(Icon(FileTypeGlyphs.ForKind(entry.GlyphKind)).AccessibilityHidden())
                         .Size(40, 40)
                         .CornerRadius(20)
                         .Background(Theme.SubtleFill)
@@ -228,9 +230,9 @@ sealed class HistoryPage : Component<HistoryPageProps>
                         .VAlign(VerticalAlignment.Center)
                         .Grid(column: 0),
                     VStack(4,
-                            TextBlock(entry.FileName)
+                            TextBlock(title)
                                 .TextTrimming(TextTrimming.CharacterEllipsis)
-                                .ToolTip(entry.FileName),
+                                .ToolTip(title),
                             Caption(subtitle)
                                 .Foreground(Theme.SecondaryText)
                                 .TextTrimming(TextTrimming.CharacterEllipsis)
@@ -239,7 +241,7 @@ sealed class HistoryPage : Component<HistoryPageProps>
                         .VAlign(VerticalAlignment.Center)
                         .Grid(column: 1),
                     AnimatedButtons.More(
-                            t.Message(new("App", "HistoryEntryActions"), ("file", entry.FileName)),
+                            t.Message(new("App", "HistoryEntryActions"), ("file", title)),
                             MenuItems(
                                 FlyoutPlacementMode.BottomEdgeAlignedRight,
                                 EntryMenuItems()))
@@ -251,9 +253,6 @@ sealed class HistoryPage : Component<HistoryPageProps>
             .WithBorder(Theme.CardStroke)
             .WithContextFlyout(MenuItems(EntryMenuItems()));
     }
-
-    private static string HistoryIcon(string path) =>
-        FileTypeGlyphs.ForPath(path);
 
     private static bool PathExists(string path) =>
         !string.IsNullOrWhiteSpace(path) && (File.Exists(path) || Directory.Exists(path));
