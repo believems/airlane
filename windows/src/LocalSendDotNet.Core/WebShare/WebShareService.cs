@@ -101,6 +101,27 @@ internal sealed class WebShareService(LocalSendOptions options, ILogger logger)
         }
     }
 
+    /// <summary>
+    /// /t/{token} 路径令牌门（与表单/API 口令同一计数器）：token=口令本体，
+    /// 经 <see cref="PinAllowedLocked"/> 同门验证——错 token 与表单错口令同
+    /// 计数入 3 试锁定（锁定窗口内返回 false 且 rateLimited=true）；口令
+    /// 未启用恒放行（旧 token 视同根路径）。命中会清空该地址失败计数（与
+    /// API 口令命中同语义）。
+    /// </summary>
+    public bool TryAuthorizeToken(IPAddress address, string? token, out bool rateLimited)
+    {
+        lock (_gate)
+        {
+            rateLimited = false;
+            if (_pin is null)
+                return true;
+            if (PinAllowedLocked(address, token, out var unauthorized))
+                return true;
+            rateLimited = !unauthorized;
+            return false;
+        }
+    }
+
     public void Stop()
     {
         lock (_gate)

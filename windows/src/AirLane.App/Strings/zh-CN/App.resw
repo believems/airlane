@@ -60,6 +60,11 @@
   <data name="LastSeen" xml:space="preserve"><value>最后发现</value></data>
   <data name="FingerprintLabel" xml:space="preserve"><value>指纹</value></data>
   <data name="FavoriteAction" xml:space="preserve"><value>收藏</value></data>
+  <data name="ClearAliasAction" xml:space="preserve"><value>清除命名</value></data>
+  <data name="DeviceAliasName" xml:space="preserve"><value>别名</value></data>
+  <data name="EditAliasAction" xml:space="preserve"><value>编辑命名</value></data>
+  <data name="SetAliasAction" xml:space="preserve"><value>命名</value></data>
+  <data name="SetAliasTitle" xml:space="preserve"><value>设备别名</value></data>
   <data name="FavoriteIndicator" xml:space="preserve"><value>已收藏</value></data>
   <data name="RemoveFavoriteAction" xml:space="preserve"><value>取消收藏</value></data>
   <data name="VerifyAction" xml:space="preserve"><value>验证</value></data>
@@ -118,6 +123,11 @@
   <data name="JumpListHistoryGroup" xml:space="preserve"><value>历史记录</value></data>
   <data name="HistoryOpenReceiveHistory" xml:space="preserve"><value>接收历史</value></data>
   <data name="HistoryShowInFolder" xml:space="preserve"><value>打开文件所在位置</value></data>
+  <data name="HistoryOutgoingSubtitle" xml:space="preserve"><value>{date} · {size} · {peer}</value></data>
+  <data name="HistoryReceivedTab" xml:space="preserve"><value>已接收</value></data>
+  <data name="HistorySendEmpty" xml:space="preserve"><value>暂无发送历史；发送会话会自动记录在这里</value></data>
+  <data name="HistorySentItems" xml:space="preserve"><value>{count} 个项目</value></data>
+  <data name="HistorySentTab" xml:space="preserve"><value>已发送</value></data>
   <data name="HistorySubtitle" xml:space="preserve"><value>{date} · {size} · {sender}</value></data>
   <data name="HistoryTitle" xml:space="preserve"><value>接收历史</value></data>
   <data name="IdentityLoading" xml:space="preserve"><value>正在载入身份…</value></data>
@@ -290,6 +300,10 @@
   <data name="QuickActionsInvalidPrefix" xml:space="preserve"><value>前缀包含无效字符</value></data>
   <data name="UndoIncomingFileRename" xml:space="preserve"><value>撤回重命名</value></data>
   <data name="Retry" xml:space="preserve"><value>重试</value></data>
+  <data name="RetrySendToDevice" xml:space="preserve"><value>重试发送到 {device}</value></data>
+  <data name="RetryDeviceOffline" xml:space="preserve"><value>设备不在线：{device}</value></data>
+  <data name="RetryFileMissing" xml:space="preserve"><value>源文件已不存在：{path}</value></data>
+  <data name="RetryNoFiles" xml:space="preserve"><value>无可重发的文件</value></data>
   <data name="SameNetworkHint" xml:space="preserve"><value>请确保两台设备连接到同一局域网</value></data>
   <data name="Save" xml:space="preserve"><value>保存</value></data>
   <data name="SearchingDevices" xml:space="preserve"><value>正在寻找附近设备</value></data>
@@ -312,6 +326,8 @@
   <data name="SendTargetSelectionEmpty" xml:space="preserve"><value>勾选设备以群发</value></data>
   <data name="SendBroadcastComplete" xml:space="preserve"><value>已发送到 {count} 台设备</value></data>
   <data name="SendBroadcastProgress" xml:space="preserve"><value>正在发送到 {device}（{index}/{count}）</value></data>
+  <data name="SendBroadcastFailureDetail" xml:space="preserve"><value>{device}: {reason}</value></data>
+  <data name="SendBroadcastFailureMore" xml:space="preserve"><value>等 {count} 台设备</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>发送已取消</value></data>
   <data name="SendFailed" xml:space="preserve"><value>发送失败</value></data>
   <data name="SendHint" xml:space="preserve"><value>选择待发送内容，再点击接收设备</value></data>
@@ -528,7 +544,6 @@
   <data name="TargetDevice" xml:space="preserve"><value>目标设备</value></data>
   <data name="TargetRequiresPin" xml:space="preserve"><value>接收设备要求输入 PIN</value></data>
   <data name="PinGateTimeout" xml:space="preserve"><value>等待输入 PIN 超时</value></data>
-  <data name="SendBroadcastFirstFailure" xml:space="preserve"><value>首个失败:{reason}</value></data>
   <data name="BroadcastFailurePin" xml:space="preserve"><value>目标要求 PIN</value></data>
   <data name="Text" xml:space="preserve"><value>文本</value></data>
   <data name="TextAvailableAfterAccept" xml:space="preserve"><value>接受后显示完整文本</value></data>
@@ -555,6 +570,10 @@
   <data name="WebShareNoLinkAvailable" xml:space="preserve"><value>暂无可分享的链接</value></data>
   <data name="WebShareOpenLink" xml:space="preserve"><value>在浏览器中打开链接：</value></data>
   <data name="WebSharePinHint" xml:space="preserve"><value>PIN：{pin}</value></data>
+  <data name="WebSharePinLinkNotice" xml:space="preserve"><value>链接已含访问令牌；旧的明文链接需输入 PIN 才能访问</value></data>
+  <data name="WebSharePinOffAction" xml:space="preserve"><value>关闭口令</value></data>
+  <data name="WebSharePinOffBody" xml:space="preserve"><value>关闭后拿到链接的任何人都可直接访问分享内容。</value></data>
+  <data name="WebSharePinOffTitle" xml:space="preserve"><value>关闭访问口令</value></data>
   <data name="WebSharePinTitle" xml:space="preserve"><value>PIN</value></data>
   <data name="WebSharePinLength" xml:space="preserve"><value>PIN 位数</value></data>
   <data name="WebSharePinRegenerate" xml:space="preserve"><value>重新生成 PIN</value></data>

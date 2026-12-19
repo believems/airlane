@@ -30,7 +30,7 @@ enum HistorySearchError
 }
 
 sealed record HistoryFilterResult(
-    IReadOnlyList<ReceiveHistoryEntry> Entries,
+    IReadOnlyList<IHistoryEntry> Entries,
     HistorySearchError Error = HistorySearchError.None);
 
 sealed record HistoryFilter(
@@ -76,7 +76,7 @@ sealed record HistoryFilter(
     };
 
     public HistoryFilterResult Apply(
-        IReadOnlyList<ReceiveHistoryEntry> entries,
+        IReadOnlyList<IHistoryEntry> entries,
         DateOnly today)
     {
         var query = SearchQuery;
@@ -86,15 +86,16 @@ sealed record HistoryFilter(
         var matching = entries.Where(entry =>
             (query.Length == 0
              || Matches(entry.DisplayTitle)
-             || Matches(entry.SenderAlias)
-             || Matches(entry.Path))
+             || Matches(entry.PeerOrSenderAlias)
+             || Matches(entry.Path)
+             || (entry.Preview is { Length: > 0 } && Matches(entry.Preview)))
             && (FileTypes.Count == 0 || FileTypes.Contains(entry.GlyphKind))
-            && MatchesDate(DateOnly.FromDateTime(entry.ReceivedAt.LocalDateTime), today));
+            && MatchesDate(DateOnly.FromDateTime(entry.Time.LocalDateTime), today));
 
         var ordered = SortOrder switch
         {
-            HistorySortOrder.Newest => matching.OrderByDescending(entry => entry.ReceivedAt),
-            HistorySortOrder.Oldest => matching.OrderBy(entry => entry.ReceivedAt),
+            HistorySortOrder.Newest => matching.OrderByDescending(entry => entry.Time),
+            HistorySortOrder.Oldest => matching.OrderBy(entry => entry.Time),
             HistorySortOrder.NameAscending => matching.OrderBy(entry => entry.DisplayTitle,
                 StringComparer.CurrentCultureIgnoreCase),
             HistorySortOrder.NameDescending => matching.OrderByDescending(entry => entry.DisplayTitle,

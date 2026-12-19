@@ -268,6 +268,9 @@ sealed class AppSettingsFile
     public bool? ShowFavoriteDevicesInExplorerMenu { get; set; }
     public bool? ClipboardSyncEnabled { get; set; }
     public string[]? ClipboardSyncTargetFingerprints { get; set; }
+    // Web 分享访问口令（明文字段：分享页明文展示，无 DPAPI 语义——对端浏览器
+    // 需可输入，本地存储面同收藏名）。null=未配置。
+    public string? WebSharePin { get; set; }
     public bool? ClipboardImageSyncEnabled { get; set; }
     public bool? ScreenshotSyncEnabled { get; set; }
     public string? ScreenshotSyncTargetFingerprint { get; set; }
@@ -322,6 +325,7 @@ sealed class AppSettingsFile
         ShowFavoriteDevicesInExplorerMenu = settings.ShowFavoriteDevicesInExplorerMenu,
         ClipboardSyncEnabled = settings.ClipboardSyncEnabled,
         ClipboardSyncTargetFingerprints = [.. settings.ClipboardSyncTargetFingerprints],
+        WebSharePin = settings.WebSharePin,
         ClipboardImageSyncEnabled = settings.ClipboardImageSyncEnabled,
         ScreenshotSyncEnabled = settings.ScreenshotSyncEnabled,
         ScreenshotSyncTargetFingerprint = settings.ScreenshotSyncTargetFingerprint,
@@ -424,6 +428,7 @@ sealed class AppSettingsFile
                                                 ?? defaults.ShowFavoriteDevicesInExplorerMenu,
             ClipboardSyncEnabled = ClipboardSyncEnabled ?? defaults.ClipboardSyncEnabled,
             ClipboardSyncTargetFingerprints = NormalizeFingerprints(ClipboardSyncTargetFingerprints),
+            WebSharePin = string.IsNullOrWhiteSpace(WebSharePin) ? null : WebSharePin.Trim(),
             ClipboardImageSyncEnabled = ClipboardImageSyncEnabled ?? defaults.ClipboardImageSyncEnabled,
             ScreenshotSyncEnabled = ScreenshotSyncEnabled ?? defaults.ScreenshotSyncEnabled,
             ScreenshotSyncTargetFingerprint = string.IsNullOrWhiteSpace(ScreenshotSyncTargetFingerprint)

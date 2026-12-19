@@ -60,6 +60,11 @@
   <data name="LastSeen" xml:space="preserve"><value>Dernière détection</value></data>
   <data name="FingerprintLabel" xml:space="preserve"><value>Empreinte</value></data>
   <data name="FavoriteAction" xml:space="preserve"><value>Ajouter aux favoris</value></data>
+  <data name="ClearAliasAction" xml:space="preserve"><value>Effacer le nom</value></data>
+  <data name="DeviceAliasName" xml:space="preserve"><value>Alias</value></data>
+  <data name="EditAliasAction" xml:space="preserve"><value>Modifier le nom</value></data>
+  <data name="SetAliasAction" xml:space="preserve"><value>Nommer</value></data>
+  <data name="SetAliasTitle" xml:space="preserve"><value>Alias de l'appareil</value></data>
   <data name="FavoriteIndicator" xml:space="preserve"><value>Mis en favori</value></data>
   <data name="RemoveFavoriteAction" xml:space="preserve"><value>Retirer des favoris</value></data>
   <data name="VerifyAction" xml:space="preserve"><value>Vérifier</value></data>
@@ -118,6 +123,11 @@
   <data name="JumpListHistoryGroup" xml:space="preserve"><value>Historique</value></data>
   <data name="HistoryOpenReceiveHistory" xml:space="preserve"><value>Historique de réception</value></data>
   <data name="HistoryShowInFolder" xml:space="preserve"><value>Afficher dans le dossier</value></data>
+  <data name="HistoryOutgoingSubtitle" xml:space="preserve"><value>{date} · {size} · {peer}</value></data>
+  <data name="HistoryReceivedTab" xml:space="preserve"><value>Reçus</value></data>
+  <data name="HistorySendEmpty" xml:space="preserve"><value>Aucun historique d'envoi pour le moment ; les sessions d'envoi y sont enregistrées automatiquement</value></data>
+  <data name="HistorySentItems" xml:space="preserve"><value>{count} éléments</value></data>
+  <data name="HistorySentTab" xml:space="preserve"><value>Envoyés</value></data>
   <data name="HistorySubtitle" xml:space="preserve"><value>{date} · {size} · {sender}</value></data>
   <data name="HistoryTitle" xml:space="preserve"><value>Historique de réception</value></data>
   <data name="IdentityLoading" xml:space="preserve"><value>Chargement de l’identité…</value></data>
@@ -286,6 +296,10 @@
   <data name="QuickActionsInvalidPrefix" xml:space="preserve"><value>Le préfixe contient des caractères interdits</value></data>
   <data name="UndoIncomingFileRename" xml:space="preserve"><value>Annuler le renommage</value></data>
   <data name="Retry" xml:space="preserve"><value>Réessayer</value></data>
+  <data name="RetrySendToDevice" xml:space="preserve"><value>Réessayer l'envoi vers {device}</value></data>
+  <data name="RetryDeviceOffline" xml:space="preserve"><value>L'appareil n'est pas en ligne : {device}</value></data>
+  <data name="RetryFileMissing" xml:space="preserve"><value>Le fichier source n'existe plus : {path}</value></data>
+  <data name="RetryNoFiles" xml:space="preserve"><value>Aucun fichier à renvoyer</value></data>
   <data name="SameNetworkHint" xml:space="preserve"><value>Vérifiez que les deux appareils sont connectés au même réseau local</value></data>
   <data name="Save" xml:space="preserve"><value>Enregistrer</value></data>
   <data name="SearchingDevices" xml:space="preserve"><value>Recherche d’appareils à proximité</value></data>
@@ -308,6 +322,8 @@
   <data name="SendTargetSelectionEmpty" xml:space="preserve"><value>Sélectionnez des appareils à envoyer</value></data>
   <data name="SendBroadcastComplete" xml:space="preserve"><value>Envoyé à {count, plural, one {# appareil} other {# appareils}}</value></data>
   <data name="SendBroadcastProgress" xml:space="preserve"><value>Envoi vers {device} ({index}/{count})</value></data>
+  <data name="SendBroadcastFailureDetail" xml:space="preserve"><value>{device} : {reason}</value></data>
+  <data name="SendBroadcastFailureMore" xml:space="preserve"><value>et {count} autres appareils</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>Envoi annulé</value></data>
   <data name="SendFailed" xml:space="preserve"><value>Échec de l’envoi</value></data>
   <data name="SendHint" xml:space="preserve"><value>Choisir le contenu, puis un appareil destinataire</value></data>
@@ -524,7 +540,6 @@
   <data name="TargetDevice" xml:space="preserve"><value>Appareil destinataire</value></data>
   <data name="TargetRequiresPin" xml:space="preserve"><value>L’appareil destinataire exige un PIN</value></data>
   <data name="PinGateTimeout" xml:space="preserve"><value>Le délai d’attente de saisie du PIN est dépassé</value></data>
-  <data name="SendBroadcastFirstFailure" xml:space="preserve"><value>Premier échec : {reason}</value></data>
   <data name="BroadcastFailurePin" xml:space="preserve"><value>La cible exige un PIN</value></data>
   <data name="Text" xml:space="preserve"><value>Texte</value></data>
   <data name="TextAvailableAfterAccept" xml:space="preserve"><value>Accepter pour voir le texte complet</value></data>
@@ -551,6 +566,10 @@
   <data name="WebShareNoLinkAvailable" xml:space="preserve"><value>Aucun lien à partager</value></data>
   <data name="WebShareOpenLink" xml:space="preserve"><value>Ouvrir ce lien dans un navigateur :</value></data>
   <data name="WebSharePinHint" xml:space="preserve"><value>PIN : {pin}</value></data>
+  <data name="WebSharePinLinkNotice" xml:space="preserve"><value>Les liens incluent désormais le jeton d'accès ; les anciens liens en clair exigent le code PIN</value></data>
+  <data name="WebSharePinOffAction" xml:space="preserve"><value>Désactiver le code</value></data>
+  <data name="WebSharePinOffBody" xml:space="preserve"><value>Toute personne obtenant le lien pourra accéder au contenu partagé sans code PIN.</value></data>
+  <data name="WebSharePinOffTitle" xml:space="preserve"><value>Désactiver le code PIN d'accès</value></data>
   <data name="WebSharePinTitle" xml:space="preserve"><value>PIN</value></data>
   <data name="WebSharePinLength" xml:space="preserve"><value>Longueur du PIN</value></data>
   <data name="WebSharePinRegenerate" xml:space="preserve"><value>Générer un nouveau PIN</value></data>

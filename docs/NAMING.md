@@ -253,3 +253,19 @@ docs/superpowers/specs/2026-12-14-intel-usability-design.md 六表 +
 | `BalloonTipService` | 服务 | 托盘气泡通知通道（应用通知不可用时的降级链） |
 | `PeerPinNotice` | 服务 | 自动链路 PIN 拒收提示（10 分钟窗口节流） |
 | `NotificationGate` | 服务 | 通知四分类集中门控（母闸＋子开关纯函数） |
+| `OutgoingHistoryStore` | 服务 | 发送历史存储（会话级 JSON、原子写、上限 500 固定；记录点=UseSendTransfer 终态统一处理，批次与单发同点收账；取消终态不入史） |
+| `IHistoryEntry` | 接口 | 历史条目通用面（接收文件级/发送会话级两实现的过滤统一输入：DisplayTitle/PeerOrSenderAlias/Path/Preview/Size/GlyphKind/Time） |
+| `OutgoingHistoryEntry` / `OutgoingHistoryFile` | 模型 | 发送历史会话条目（对端别名+指纹、文件集、失败短码族、终态时间）与其文件项（协议名+源路径——共享重发的持久化输入） |
+| `OutgoingBatchFailure` / `OutgoingBatchOutcome.Failures` | 模型/字段 | 批次失败明细行（displayName/fingerprint/failureCode 三字段，对齐 Mac SendBatchFailure 形态）与终态汇总的全清单扩展 |
+| `OutgoingBatchSummaryStore` / `OutgoingBatchSummary` / `OutgoingBatchSummaryRow` | 服务/模型 | 发送页批次汇总呈现存储（会话级单槽：最近一批失败全清单+重试源路径输入；行重试出列、新批次覆盖） |
+| `OutgoingBatchSummaryCard` | 组件 | 发送页批次汇总卡（完整失败清单+逐行共享重发——通知正文截断的剩余明细在此全量呈现） |
+| `RetryOutgoingTransfer` / `OutgoingRetryResolution` | 服务/联合类型 | 共享重发服务（输入=持久化源路径+对端指纹；源路径重读重建 SendItem，文件缺失/设备离线即失败回执不崩）与解析结果（Ready=对端+重建条目，Failed=回执文案） |
+| `DeviceAliasStore` | 服务 | 设备别名表（指纹→本地别名，纯显示层不协议化；JSON 字典形态对齐 FavoriteDeviceStore；含显示名链单源 DisplayName：收藏名优先→本地别名→对端 alias） |
+| `DeviceAliasDialog` | 组件 | 设备别名编辑对话框（FavoriteDeviceDialog 单字段编辑形态；编辑态次按钮=清除命名回落对端 alias） |
+| `WebSharePinGenerator` | 服务 | Web 分享口令生成器（无歧义字母表 4-16 位；WebSharePinDialog 与启用时自动生成共用） |
+| `WebSharePinOffDialog` | 组件 | 关闭 Web 分享口令的二次确认对话框（警示回裸奔，主按钮不聚焦防误触） |
+| `AppSettings.WebSharePin` | 设置字段 | Web 分享访问口令（明文持久化——浏览器可输入语义；null=未配置：启用时自动生成落盘、显式关闭清空） |
+| `WebShareService.TryAuthorizeToken` | 服务方法 | /t/{token} 路径令牌门（与表单/API 口令同一计数器与锁定窗口；口令关闭恒放行） |
+| `TrayFlyoutSendHoldState` | 服务（纯状态机） | 托盘 flyout 发送保持开状态机（发送激活期 sticky 抑制失焦收起；显式收起置 latch 且进度流重发布不冲掉；终态释放尊重 IsPinned 独立位） |
+| `TrayFlyoutPanel.RowTailProgress` | 纯函数 | flyout 设备行行尾真进度解析（determinate=Transferring+TotalBytes>0 的 0-100 百分比；Preparing/Waiting/PIN 等待或零字节=indeterminate——与顶部卡 ResolveTransfer 边界同口径） |
+| `TransferPresentation.CompletedLabelKey` | 纯函数 | 接收完成标签键单源（剪贴板图片同步会话按来源会话判定取剪贴板口径——与写回编排同判据；零落盘项同口径；文本/通用落盘不变） |

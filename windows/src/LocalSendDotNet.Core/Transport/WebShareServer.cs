@@ -49,6 +49,10 @@ internal sealed class WebShareServer(
 
         var app = builder.Build();
         app.MapGet("/", WebIndexAsync);
+        // 路径令牌路由（分享链接形态 http://<ip>:53319/t/<token>）：token 与
+        // 表单口令同一计数门（TryAuthorizeToken）——API 端点 ?pin= 输入形态
+        // 保守不动（仅链接生成改路径形态，访客页 JS 负责把口令装回 API 请求）。
+        app.MapGet("/t/{token}", TokenIndexAsync);
         app.MapPost(V2Constants.BasePath + "/prepare-download", PrepareDownloadAsync);
         app.MapGet(V2Constants.BasePath + "/download", DownloadAsync);
         app.MapPost(V2Constants.BasePath + "/prepare-web-upload", PrepareWebUploadAsync);
@@ -81,7 +85,50 @@ internal sealed class WebShareServer(
             return;
         }
 
-        var html = WebShareHtml.Render(localInfo().Alias, state.Pin is not null, state.Mode, state.UiCulture);
+        await WriteIndexAsync(context, pinKnown: null).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// /t/{token} 门：分享未开启 404（与根路径同形）；口令未启用视同根路径
+    /// （旧 token 语义）；命中 token 出带口令页（JS 装回 API 请求）；错 token
+    /// 与表单错口令同计数（计数在 TryAuthorizeToken 内完成）——以表单形态
+    /// 出页供当场改输；锁定窗口内 429。
+    /// </summary>
+    private async Task TokenIndexAsync(HttpContext context)
+    {
+        var state = webShare.Snapshot();
+        if (!state.Active)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace((string?)context.Request.RouteValues["token"]))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        var token = Uri.UnescapeDataString((string)context.Request.RouteValues["token"]!);
+        if (webShare.TryAuthorizeToken(RemoteAddress(context), token, out var rateLimited))
+        {
+            await WriteIndexAsync(context, pinKnown: token).ConfigureAwait(false);
+            return;
+        }
+
+        if (rateLimited)
+        {
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            return;
+        }
+
+        await WriteIndexAsync(context, pinKnown: null).ConfigureAwait(false);
+    }
+
+    private async Task WriteIndexAsync(HttpContext context, string? pinKnown)
+    {
+        var state = webShare.Snapshot();
+        var html = WebShareHtml.Render(localInfo().Alias, state.Pin is not null, state.Mode, state.UiCulture, pinKnown);
         context.Response.ContentType = "text/html; charset=utf-8";
         await context.Response.WriteAsync(html, context.RequestAborted).ConfigureAwait(false);
     }

@@ -75,7 +75,12 @@ static class SendPageVisuals
         bool? selectionState = null,
         Action<bool>? onToggleSelection = null)
     {
-        var displayName = favorite?.Name ?? device.Alias;
+        // 显示名链（与详情页同单源）：收藏名（优先）→本地别名→对端 alias 回落；
+        // 别名变更经 AppShell 导航代数键整树重渲（收藏名同机制）。
+        var displayName = DeviceAliasStore.DisplayName(
+            favorite?.Name,
+            DeviceAliasStore.TryGet(device.Fingerprint),
+            device.Alias);
         var favoriteCommand = new Command
         {
             Label = t.Message(new("App", favorite is null

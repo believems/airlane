@@ -6,7 +6,7 @@ sealed record ReceiveHistoryEntry(
     string Path,
     long Size,
     string SenderAlias,
-    DateTimeOffset ReceivedAt)
+    DateTimeOffset ReceivedAt) : IHistoryEntry
 {
     public bool JumpListRemoved { get; init; }
 
@@ -25,6 +25,14 @@ sealed record ReceiveHistoryEntry(
     /// <summary>历史行的类型图标：文本条目固定文本消息形态，文件条目按路径识别。</summary>
     public AirLane.Utilities.FileTypeGlyphKind GlyphKind =>
         IsText ? AirLane.Utilities.FileTypeGlyphKind.TextMessage : AirLane.Utilities.FileTypeGlyphs.KindForPath(Path);
+
+    // IHistoryEntry 的方向字段映射（接收=发送方别名/接收时刻）；同名成员
+    // （Id/Path/Size/DisplayTitle/GlyphKind）由记录成员隐式实现。
+    string IHistoryEntry.PeerOrSenderAlias => SenderAlias;
+
+    string? IHistoryEntry.Preview => PreviewText;
+
+    DateTimeOffset IHistoryEntry.Time => ReceivedAt;
 }
 
 /// <summary>历史文本预览的行内展示形态（预览压缩 + 定长截断）。</summary>

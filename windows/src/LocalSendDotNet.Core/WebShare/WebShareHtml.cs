@@ -1,18 +1,27 @@
 using System.Net;
+using System.Text.Json;
 
 namespace LocalSendDotNet;
 
 internal static class WebShareHtml
 {
-    public static string Render(string title, bool pinRequired, WebShareMode mode, string? uiCulture)
+    /// <summary>
+    /// 访客页渲染：<paramref name="pinKnown"/>＝/t/{token} 命中后直带的口令
+    /// （JS 装回 API 请求，免表单）；null＋口令开＝表单输码形态（替
+    /// prompt() 原生弹窗）。API 端点 ?pin= query 输入形态保守不动。
+    /// </summary>
+    public static string Render(string title, bool pinRequired, WebShareMode mode, string? uiCulture, string? pinKnown = null)
     {
         var ui = CoreText.WebShare(uiCulture);
         return mode == WebShareMode.Receive
-            ? RenderReceive(title, pinRequired, ui)
-            : RenderDownload(title, pinRequired, ui);
+            ? RenderReceive(title, pinRequired, pinKnown, ui)
+            : RenderDownload(title, pinRequired, pinKnown, ui);
     }
 
-    private static string RenderDownload(string title, bool pinRequired, WebShareStrings ui) => $$"""
+    private static string PinKnownScript(string? pinKnown) =>
+        pinKnown is null ? "null" : JsonSerializer.Serialize(pinKnown);
+
+    private static string RenderDownload(string title, bool pinRequired, string? pinKnown, WebShareStrings ui) => $$"""
         <!DOCTYPE html>
         <html lang="{{WebUtility.HtmlEncode(ui.HtmlLang)}}">
         <head>
@@ -26,31 +35,54 @@ internal static class WebShareHtml
         a.file { display: flex; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent); text-decoration: none; color: inherit; }
         .muted { opacity: .65; }
         .status { margin: 12px 0 20px; }
+        form { display: flex; gap: 8px; margin: 0 0 16px; }
+        form[hidden] { display: none; }
+        input[type=text] { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 10px; background: transparent; color: inherit; font: inherit; }
+        button[type=submit] { padding: 10px 16px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 10px; background: color-mix(in srgb, currentColor 8%, transparent); color: inherit; font: inherit; cursor: pointer; }
         </style>
         </head>
         <body>
         <h1>{{WebUtility.HtmlEncode(title)}}</h1>
         <p id="status" class="status muted"></p>
+        <form id="pinForm" hidden>
+          <input id="pinInput" type="text" autocomplete="off" aria-label="{{WebUtility.HtmlEncode(ui.PinPrompt)}}">
+          <button type="submit">{{WebUtility.HtmlEncode(ui.PinPrompt)}}</button>
+        </form>
         <div id="files"></div>
         <script>
         const pinRequired = {{(pinRequired ? "true" : "false")}};
+        const pinKnown = {{PinKnownScript(pinKnown)}};
         const s = {{ui.ToJson()}};
         const numbers = new Intl.NumberFormat(s.htmlLang, { maximumFractionDigits: 1 });
+        const status = document.getElementById('status');
+        const box = document.getElementById('files');
+        const form = document.getElementById('pinForm');
+        const input = document.getElementById('pinInput');
+        let pin = pinKnown;
+        form.addEventListener('submit', event => {
+          event.preventDefault();
+          pin = input.value;
+          form.hidden = true;
+          start();
+        });
         function formatSize(bytes) {
           if (bytes < 1024) return numbers.format(bytes) + ' B';
           if (bytes < 1048576) return numbers.format(bytes / 1024) + ' KB';
           return numbers.format(bytes / 1048576) + ' MB';
         }
         async function start() {
-          const status = document.getElementById('status');
-          const box = document.getElementById('files');
-          let pin = '';
-          if (pinRequired) {
-            pin = prompt(s.pinPrompt) || '';
+          if (pinRequired && !pin) {
+            form.hidden = false;
+            status.textContent = s.pinPrompt;
+            return;
           }
           status.textContent = s.waiting;
-          const response = await fetch('/api/localsend/v2/prepare-download?pin=' + encodeURIComponent(pin), { method: 'POST' });
-          if (response.status === 401) { status.textContent = s.incorrectPin; return; }
+          const response = await fetch('/api/localsend/v2/prepare-download?pin=' + encodeURIComponent(pin || ''), { method: 'POST' });
+          if (response.status === 401) {
+            status.textContent = s.incorrectPin;
+            form.hidden = false;
+            return;
+          }
           if (response.status === 409) { status.textContent = s.busy; return; }
           if (response.status === 429) { status.textContent = s.rateLimited; return; }
           if (response.status === 403) { status.textContent = s.declined; return; }
@@ -78,7 +110,7 @@ internal static class WebShareHtml
         </html>
         """;
 
-    private static string RenderReceive(string title, bool pinRequired, WebShareStrings ui)
+    private static string RenderReceive(string title, bool pinRequired, string? pinKnown, WebShareStrings ui)
     {
         var strings = ui.ToJson();
         return $$"""
@@ -99,25 +131,43 @@ internal static class WebShareHtml
         button:disabled { cursor: wait; opacity: .6; }
         .icon { display: block; font-size: 2.5rem; margin-bottom: 10px; }
         .status { min-height: 1.5rem; margin-top: 20px; opacity: .7; }
-        input { display: none; }
+        input[type=file] { display: none; }
+        form { display: flex; gap: 8px; margin: 0 0 16px; }
+        form[hidden] { display: none; }
+        form input[type=text] { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 10px; background: transparent; color: inherit; font: inherit; text-align: left; }
+        form button { width: auto; min-height: 0; padding: 10px 16px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 10px; background: color-mix(in srgb, currentColor 8%, transparent); font-size: 1rem; }
         </style>
         </head>
         <body>
         <main>
           <h1>AirLane</h1>
+          <form id="pinForm" hidden>
+            <input id="pinInput" type="text" autocomplete="off" aria-label="{{WebUtility.HtmlEncode(ui.PinPrompt)}}">
+            <button type="submit">{{WebUtility.HtmlEncode(ui.PinPrompt)}}</button>
+          </form>
           <button id="pick" type="button"><span class="icon">↑</span><span id="pickText"></span></button>
           <input id="files" type="file" multiple>
           <p id="status" class="status"></p>
         </main>
         <script>
         const pinRequired = {{(pinRequired ? "true" : "false")}};
+        const pinKnown = {{PinKnownScript(pinKnown)}};
         const s = {{strings}};
         const pick = document.getElementById('pick');
         const input = document.getElementById('files');
         const status = document.getElementById('status');
+        const form = document.getElementById('pinForm');
+        const pinInput = document.getElementById('pinInput');
+        let pin = pinKnown;
         document.getElementById('pickText').textContent = s.pick;
         pick.addEventListener('click', () => input.click());
         input.addEventListener('change', () => upload(Array.from(input.files || [])));
+        form.addEventListener('submit', event => {
+          event.preventDefault();
+          pin = pinInput.value;
+          form.hidden = true;
+          if (pendingFiles) upload(pendingFiles);
+        });
 
         function createFileId() {
           if (window.crypto && typeof window.crypto.randomUUID === 'function')
@@ -137,10 +187,17 @@ internal static class WebShareHtml
           return template.replace('{count}', new Intl.NumberFormat(s.htmlLang).format(count));
         }
 
+        let pendingFiles = null;
         async function upload(files) {
           if (!files.length) return;
-          let pin = '';
-          if (pinRequired) pin = prompt(s.pinPrompt) || '';
+          if (pinRequired && !pin) {
+            // 先口令后上传：待上传文件留存，表单提交后自动续传。
+            pendingFiles = files;
+            form.hidden = false;
+            status.textContent = s.pinPrompt;
+            return;
+          }
+          pendingFiles = null;
           pick.disabled = true;
           status.textContent = s.waiting;
           try {
@@ -150,12 +207,17 @@ internal static class WebShareHtml
               size: file.size,
               fileType: file.type || 'application/octet-stream'
             }));
-            const preparedResponse = await fetch('/api/localsend/v2/prepare-web-upload?pin=' + encodeURIComponent(pin), {
+            const preparedResponse = await fetch('/api/localsend/v2/prepare-web-upload?pin=' + encodeURIComponent(pin || ''), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ files: metadata })
             });
-            if (preparedResponse.status === 401) throw new Error(s.incorrectPin);
+            if (preparedResponse.status === 401) {
+              pendingFiles = files;
+              status.textContent = s.incorrectPin;
+              form.hidden = false;
+              return;
+            }
             if (preparedResponse.status === 429) throw new Error(s.rateLimited);
             if (preparedResponse.status === 403) throw new Error(s.declined);
             if (preparedResponse.status === 408) throw new Error(s.timedOut);

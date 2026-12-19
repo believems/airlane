@@ -60,6 +60,11 @@
   <data name="LastSeen" xml:space="preserve"><value>Last seen</value></data>
   <data name="FingerprintLabel" xml:space="preserve"><value>Fingerprint</value></data>
   <data name="FavoriteAction" xml:space="preserve"><value>Favorite</value></data>
+  <data name="ClearAliasAction" xml:space="preserve"><value>Clear name</value></data>
+  <data name="DeviceAliasName" xml:space="preserve"><value>Alias</value></data>
+  <data name="EditAliasAction" xml:space="preserve"><value>Edit name</value></data>
+  <data name="SetAliasAction" xml:space="preserve"><value>Set name</value></data>
+  <data name="SetAliasTitle" xml:space="preserve"><value>Device alias</value></data>
   <data name="FavoriteIndicator" xml:space="preserve"><value>Favorited</value></data>
   <data name="RemoveFavoriteAction" xml:space="preserve"><value>Unfavorite</value></data>
   <data name="VerifyAction" xml:space="preserve"><value>Verify</value></data>
@@ -118,6 +123,11 @@
   <data name="JumpListHistoryGroup" xml:space="preserve"><value>History</value></data>
   <data name="HistoryOpenReceiveHistory" xml:space="preserve"><value>Receive history</value></data>
   <data name="HistoryShowInFolder" xml:space="preserve"><value>Show in folder</value></data>
+  <data name="HistoryOutgoingSubtitle" xml:space="preserve"><value>{date} · {size} · {peer}</value></data>
+  <data name="HistoryReceivedTab" xml:space="preserve"><value>Received</value></data>
+  <data name="HistorySendEmpty" xml:space="preserve"><value>No send history yet; send sessions are listed here automatically</value></data>
+  <data name="HistorySentItems" xml:space="preserve"><value>{count} items</value></data>
+  <data name="HistorySentTab" xml:space="preserve"><value>Sent</value></data>
   <data name="HistorySubtitle" xml:space="preserve"><value>{date} · {size} · {sender}</value></data>
   <data name="HistoryTitle" xml:space="preserve"><value>Receive history</value></data>
   <data name="IdentityLoading" xml:space="preserve"><value>Loading identity…</value></data>
@@ -290,6 +300,10 @@
   <data name="QuickActionsInvalidPrefix" xml:space="preserve"><value>The prefix contains invalid characters</value></data>
   <data name="UndoIncomingFileRename" xml:space="preserve"><value>Undo rename</value></data>
   <data name="Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="RetrySendToDevice" xml:space="preserve"><value>Retry sending to {device}</value></data>
+  <data name="RetryDeviceOffline" xml:space="preserve"><value>Device is not online: {device}</value></data>
+  <data name="RetryFileMissing" xml:space="preserve"><value>Source file no longer exists: {path}</value></data>
+  <data name="RetryNoFiles" xml:space="preserve"><value>No files to resend</value></data>
   <data name="SameNetworkHint" xml:space="preserve"><value>Make sure both devices are connected to the same local network</value></data>
   <data name="Save" xml:space="preserve"><value>Save</value></data>
   <data name="SearchingDevices" xml:space="preserve"><value>Looking for nearby devices</value></data>
@@ -312,6 +326,8 @@
   <data name="SendTargetSelectionEmpty" xml:space="preserve"><value>Select devices to send</value></data>
   <data name="SendBroadcastComplete" xml:space="preserve"><value>Sent to {count, plural, one {# device} other {# devices}}</value></data>
   <data name="SendBroadcastProgress" xml:space="preserve"><value>Sending to {device} ({index}/{count})</value></data>
+  <data name="SendBroadcastFailureDetail" xml:space="preserve"><value>{device}: {reason}</value></data>
+  <data name="SendBroadcastFailureMore" xml:space="preserve"><value>and {count} more devices</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>Send cancelled</value></data>
   <data name="SendFailed" xml:space="preserve"><value>Send failed</value></data>
   <data name="SendHint" xml:space="preserve"><value>Choose content, then select a receiving device</value></data>
@@ -528,7 +544,6 @@
   <data name="TargetDevice" xml:space="preserve"><value>Target device</value></data>
   <data name="TargetRequiresPin" xml:space="preserve"><value>The receiving device requires a PIN</value></data>
   <data name="PinGateTimeout" xml:space="preserve"><value>Timed out waiting for the PIN to be entered</value></data>
-  <data name="SendBroadcastFirstFailure" xml:space="preserve"><value>First failure: {reason}</value></data>
   <data name="BroadcastFailurePin" xml:space="preserve"><value>The target requires a PIN</value></data>
   <data name="Text" xml:space="preserve"><value>Text</value></data>
   <data name="TextAvailableAfterAccept" xml:space="preserve"><value>Accept to see the full text</value></data>
@@ -555,6 +570,10 @@
   <data name="WebShareNoLinkAvailable" xml:space="preserve"><value>No link available to share</value></data>
   <data name="WebShareOpenLink" xml:space="preserve"><value>Open this link in a browser:</value></data>
   <data name="WebSharePinHint" xml:space="preserve"><value>PIN: {pin}</value></data>
+  <data name="WebSharePinLinkNotice" xml:space="preserve"><value>Links now include the access token; legacy plain links require the PIN</value></data>
+  <data name="WebSharePinOffAction" xml:space="preserve"><value>Turn off PIN</value></data>
+  <data name="WebSharePinOffBody" xml:space="preserve"><value>Anyone who gets the link will be able to access the shared content without a PIN.</value></data>
+  <data name="WebSharePinOffTitle" xml:space="preserve"><value>Turn off the access PIN</value></data>
   <data name="WebSharePinTitle" xml:space="preserve"><value>PIN</value></data>
   <data name="WebSharePinLength" xml:space="preserve"><value>PIN length</value></data>
   <data name="WebSharePinRegenerate" xml:space="preserve"><value>Generate a new PIN</value></data>

@@ -115,11 +115,11 @@ static class TransferPresentation
         };
 
     /// <summary>
-    /// 批次失败首因呈现：OutgoingBatchOutcome.FirstError 的短码（pin /
-    /// pin-rejected / rate-limited / failed）本地化，消息正文（执行异常、gate
-    /// 超时等组装时已本地化的文本）原样返回。pin-rejected 区别于 pin 用被拒
-    /// 文案（携带的 PIN 被对端否定，非「要求 PIN」），保存的 PIN 被拒的引导
-    /// 文案由调用方按短码另行追加。
+    /// 批次失败首因/明细行呈现：短码（pin / pin-rejected / rate-limited /
+    /// peer-busy / declined / cancelled / failed）本地化，消息正文（执行
+    /// 异常、gate 超时等组装时已本地化的文本）原样返回。pin-rejected 区别
+    /// 于 pin 用被拒文案（携带的 PIN 被对端否定，非「要求 PIN」），保存的
+    /// PIN 被拒的引导文案由调用方按短码另行追加。
     /// </summary>
     public static string? BatchFirstFailureText(IntlAccessor t, string? firstError) => firstError switch
     {
@@ -127,9 +127,59 @@ static class TransferPresentation
         "pin" => t.Message(new("App", "BroadcastFailurePin")),
         "pin-rejected" => t.Message(new("App", "BatchPinRejected")),
         "rate-limited" => t.Message(new("App", "RateLimited")),
-        "failed" => t.Message(new("App", "TransferFailed")),
+        "peer-busy" or "declined" or "failed" => t.Message(new("App", "TransferFailed")),
+        "cancelled" => t.Message(new("App", "TransferCancelled")),
         _ => firstError,
     };
+
+    /// <summary>
+    /// 批汇总通知正文（toast 截断策略）：成功 N/失败 M 状态行＋失败明细前
+    /// 3 台（「设备名: 原因」）＋「等 N 台」——完整清单在发送页汇总区
+    /// （OutgoingBatchSummaryStore）。纯函数供单测钉死截断口径。
+    /// </summary>
+    public static string BatchFailureBody(
+        IntlAccessor t,
+        string status,
+        IReadOnlyList<OutgoingBatchFailure> failures)
+    {
+        var builder = new System.Text.StringBuilder(status);
+        foreach (var failure in failures.Take(3))
+            builder.Append('\n').Append(
+                t.Message(new("App", "SendBroadcastFailureDetail"),
+                    ("device", failure.DisplayName),
+                    ("reason", BatchFirstFailureText(t, failure.FailureCode) ?? string.Empty)));
+        if (failures.Count > 3)
+            builder.Append('\n').Append(
+                t.Message(new("App", "SendBroadcastFailureMore"), ("count", failures.Count - 3)));
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 发送历史行失败线文案：短码走 <see cref="BatchFirstFailureText"/> 同族
+    /// 本地化；failed 携带消息正文（终态时已本地化）优先直出。
+    /// </summary>
+    public static string? OutgoingFailureText(IntlAccessor t, OutgoingHistoryEntry entry) => entry.FailureCode switch
+    {
+        null => null,
+        "failed" => string.IsNullOrWhiteSpace(entry.FailureMessage)
+            ? t.Message(new("App", "TransferFailed"))
+            : entry.FailureMessage,
+        var code => BatchFirstFailureText(t, code),
+    };
+
+    /// <summary>
+    /// 接收完成标签键（纯函数供单测）：文本会话＝TextReceived；剪贴板图片
+    /// 同步会话（判定＝剪贴板同步来源会话——与写回编排同判据，非通用落盘
+    /// 会话）或零落盘项（全判据多文件会话/单文件剪贴板形态）＝
+    /// WrittenToClipboard（交付面是剪贴板，落盘副本仅为写回暂存，不出现
+    /// 「已保存」）；其余通用落盘＝ContentSaved。
+    /// </summary>
+    internal static string CompletedLabelKey(bool showText, bool clipboardImageSyncSession, int persistedCount) =>
+        showText
+            ? "TextReceived"
+            : clipboardImageSyncSession || persistedCount == 0
+                ? "WrittenToClipboard"
+                : "ContentSaved";
 
     public static string ProgressMessage(
         IntlAccessor t,

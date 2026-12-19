@@ -570,14 +570,14 @@ sealed class IncomingTransferOverlay : Component<IncomingTransferOverlayProps>
                     IncomingTransferResult.Completed value => (
                         TransferState.Completed,
                         value.Items.Sum(static item => item.BytesTransferred),
-                        showText
-                            ? t.Message(new("App", "TextReceived"))
-                            // 零落盘项（全判据多文件会话与单文件剪贴板形态，
-                            // 剪贴板同步单发承载）：完成标签取剪贴板口径，
-                            // 不出现「已保存」。
-                            : persistedItems.Count == 0
-                                ? t.Message(new("App", "WrittenToClipboard"))
-                                : t.Message(new("App", "ContentSaved")),
+                        // 完成标签（CompletedLabelKey 单源）：剪贴板图片同步会话
+                        // （判定=剪贴板同步来源会话，与下方写回编排同判据——带落盘
+                        // 副本也只是写回暂存）或零落盘项取剪贴板口径；文本会话
+                        // TextReceived；其余通用落盘「已保存」。
+                        t.Message(new("App", CompletedLabelKey(
+                            showText,
+                            clipboardForm && IsClipboardImageTransfer(request.Items),
+                            persistedItems.Count))),
                         // 剪贴板文本短路形态无落盘副本：内容在 Preview；其余文本经
                         // 上传落盘，Preview 为随行摘要、读落盘副本兜底。
                         showText ? request.Items.FirstOrDefault(static item => !string.IsNullOrEmpty(item.Preview))?.Preview

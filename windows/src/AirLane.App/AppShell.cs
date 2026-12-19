@@ -153,6 +153,14 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
                 return () => FavoriteDeviceStore.Changed -= listener;
             },
             static () => FavoriteDeviceStore.Revision);
+        // 本地别名变更驱动设备卡显示名链重渲染（收藏名同机制：导航代数键）。
+        var aliasRevision = context.UseExternalStore(
+            listener =>
+            {
+                Services.Devices.DeviceAliasStore.Changed += listener;
+                return () => Services.Devices.DeviceAliasStore.Changed -= listener;
+            },
+            static () => Services.Devices.DeviceAliasStore.Revision);
         var incomingReception = context.UseExternalStore(
             listener =>
             {
@@ -291,6 +299,16 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
             AppCliRuntime.HasReceiveClient,
             windowController.Restore);
 
+        // Web 分享口令持久化通道（设置页 apply 同式免重启——口令变更走
+        // node.SetWebSharePin 活口，不动主服务）。
+        void ApplyWebSharePin(string? pin)
+        {
+            var next = settingsRef.Current with { WebSharePin = pin };
+            AppSettingsService.Save(next);
+            settingsRef.Current = next;
+            updateSettings(_ => next);
+        }
+
         var paneStatus = Component<NetworkStatusPane, NetworkStatusPaneProps>(new(
             isNavigationPaneOpen,
             useTopNavigation,
@@ -322,7 +340,11 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
                         new(
                             settings.DownloadDirectory,
                             activations.NavigationHistoryId,
-                            activations.ConsumeNavigationHistory)),
+                            activations.ConsumeNavigationHistory,
+                            Node: nodeSession.Node,
+                            Runtime: runtime,
+                            SetTransferOverlay: setOutgoingTransfer,
+                            VerifyChecksumsOnSend: settings.VerifyChecksumsOnSend)),
                     AppRoute.Send => Component<SendPage, SendPageProps>(new(
                         runtime,
                         nodeSession.Node,
@@ -379,12 +401,14 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
                         nodeSession.Node,
                         runtime,
                         settings,
-                        WebShareMode.Send)),
+                        WebShareMode.Send,
+                        UpdateWebSharePin: ApplyWebSharePin)),
                     AppRoute.WebReceive => Component<WebSharePage, WebSharePageProps>(new(
                         nodeSession.Node,
                         runtime,
                         settings,
-                        WebShareMode.Receive)),
+                        WebShareMode.Receive,
+                        UpdateWebSharePin: ApplyWebSharePin)),
                     AppRoute.DeviceDetails when detailsDevice is not null =>
                         Component<DeviceDetailsPage, DeviceDetailsPageProps>(new(
                                 runtime,
@@ -400,7 +424,7 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
                 : AppNavigation.IsDetail(navigation.CurrentRoute)
                     ? NavigationTransition.DrillIn()
                     : NavigationTransition.Slide(),
-        }).WithKey($"navigation:{Props.Locale}:{favoriteRevision}");
+        }).WithKey($"navigation:{Props.Locale}:{favoriteRevision}:{aliasRevision}");
 
         var navigationView = ((NavigationView(
                         [

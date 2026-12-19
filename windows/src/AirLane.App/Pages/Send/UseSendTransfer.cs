@@ -71,6 +71,11 @@ static class SendTransferHooks
         /// 「记住此设备」的落库候选（弹窗提交携带）：仅重试 2xx 成功终态才
         /// SetPin 落库；重试仍 401/失败/取消不落库（null＝本会话无记忆意图）。
         /// </param>
+        /// <param name="sourcePaths">
+        /// 选择层源路径按位表（与 items 同序，null 位=该项无源路径）：历史
+        /// 收账与批汇总重发输入的捕获面——流式项（文件对话框选入）的补位，
+        /// SendFileItem 的路径权威不受影响。
+        /// </param>
         Task<OutgoingTransferResult> SubmitSessionAsync(
             Guid transferId,
             LocalSendDevice device,
@@ -79,7 +84,8 @@ static class SendTransferHooks
             string? pin,
             bool allowPinPrompt,
             bool notifyPerDevice,
-            string? pinToRemember = null)
+            string? pinToRemember = null,
+            IReadOnlyList<string?>? sourcePaths = null)
         {
             var completion = new TaskCompletionSource<OutgoingTransferResult>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -109,7 +115,7 @@ static class SendTransferHooks
                         .ConfigureAwait(true);
 
                     await CompleteSessionAsync(
-                            transferId, device, items, summary, totalBytes, result, allowPinPrompt, notifyPerDevice, cancellation.Token, completion, pinToRemember)
+                            transferId, device, items, summary, totalBytes, result, allowPinPrompt, notifyPerDevice, cancellation.Token, completion, pinToRemember, sourcePaths)
                         .ConfigureAwait(true);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
@@ -117,7 +123,7 @@ static class SendTransferHooks
                     var result = new OutgoingTransferResult.Failed(
                         transferId, [], new("failed", exception.Message, null));
                     await CompleteSessionAsync(
-                            transferId, device, items, summary, totalBytes, result, allowPinPrompt, notifyPerDevice, cancellation.Token, completion, pinToRemember)
+                            transferId, device, items, summary, totalBytes, result, allowPinPrompt, notifyPerDevice, cancellation.Token, completion, pinToRemember, sourcePaths)
                         .ConfigureAwait(true);
                 }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested
@@ -126,7 +132,7 @@ static class SendTransferHooks
                     // 会话取消（用户/队列）或 node 停止换会话：取消终态（现状行为）。
                     var result = new OutgoingTransferResult.Cancelled(transferId, []);
                     await CompleteSessionAsync(
-                            transferId, device, items, summary, totalBytes, result, allowPinPrompt, notifyPerDevice, cancellation.Token, completion, pinToRemember)
+                            transferId, device, items, summary, totalBytes, result, allowPinPrompt, notifyPerDevice, cancellation.Token, completion, pinToRemember, sourcePaths)
                         .ConfigureAwait(true);
                 }
                 catch (OperationCanceledException exception)
@@ -136,7 +142,7 @@ static class SendTransferHooks
                     var result = new OutgoingTransferResult.Failed(
                         transferId, [], new("failed", exception.Message, null));
                     await CompleteSessionAsync(
-                            transferId, device, items, summary, totalBytes, result, allowPinPrompt, notifyPerDevice, cancellation.Token, completion, pinToRemember)
+                            transferId, device, items, summary, totalBytes, result, allowPinPrompt, notifyPerDevice, cancellation.Token, completion, pinToRemember, sourcePaths)
                         .ConfigureAwait(true);
                 }
                 finally
@@ -280,7 +286,8 @@ static class SendTransferHooks
             bool notifyPerDevice,
             CancellationToken cancellationToken,
             TaskCompletionSource<OutgoingTransferResult> completion,
-            string? pinToRemember)
+            string? pinToRemember,
+            IReadOnlyList<string?>? sourcePaths)
         {
             var isForeground = focus.ShouldPublishToFocus(transferId);
 
@@ -338,7 +345,8 @@ static class SendTransferHooks
                                     _ = ResolveRetryAsync(
                                         SubmitSessionAsync(
                                             retryId, device, items, totalBytes, enteredPin, allowPinPrompt: true, notifyPerDevice,
-                                            pinToRemember: remember ? enteredPin : null),
+                                            pinToRemember: remember ? enteredPin : null,
+                                            sourcePaths: sourcePaths),
                                         completion);
                                 },
                                 () =>
@@ -438,6 +446,12 @@ static class SendTransferHooks
                             "send-failed");
                     break;
             }
+
+            // 发送历史收账（记录点=终态统一处理，批次与单发主路径同点——单发
+            // 不走 OutgoingBatchRunner 也在此入史；取消终态不入史）：对端指纹、
+            // 文件集（含源路径——选择层按位表补流式项）与失败短码为历史行与
+            // 共享重发的持久化输入。
+            OutgoingHistoryStore.TryRecord(device, items, totalBytes, finalResult, sourcePaths);
         }
 
         /// <summary>PIN 重试的最终结果回接原会话 completion（批次汇总按真实结论计数）。</summary>
@@ -510,7 +524,8 @@ static class SendTransferHooks
             AppDiagnostics.LogOperation(
                 $"Outgoing transfer started ({items.Length} items, {totalBytes} B)");
             var result = await SubmitSessionAsync(
-                    transferId, device, items, totalBytes, pin, allowPinPrompt: true, notifyPerDevice: true)
+                    transferId, device, items, totalBytes, pin, allowPinPrompt: true, notifyPerDevice: true,
+                    sourcePaths: SourcePathsOf(batch))
                 .ConfigureAwait(true);
             if (result is not OutgoingTransferResult.Completed)
                 return;
@@ -566,7 +581,8 @@ static class SendTransferHooks
                     totalBytes,
                     pin: null,
                     allowPinPrompt: false,
-                    notifyPerDevice: false),
+                    notifyPerDevice: false,
+                    sourcePaths: SourcePathsOf(batch)),
                 exception => exception.Message).ConfigureAwait(true);
 
             // 批次收尾（通知/内容清理）动 UI 状态：async 延续默认落池线程
@@ -604,15 +620,25 @@ static class SendTransferHooks
                 }
                 else
                 {
-                    // 失败首因进批汇总通知（短码本地化，消息正文组装时已本地化）：
-                    // gate 超时、执行异常等台的具体原因随汇总可见，不再只报计数。
-                    var firstFailure = BatchFirstFailureText(t, outcome.FirstError);
+                    // 失败全清单：通知正文走 toast 截断（前 3 台＋「等 N 台」，
+                    // BatchFailureBody 纯函数钉死口径），完整清单发布到发送页
+                    // 汇总区（OutgoingBatchSummaryStore，逐行挂共享重发）。
+                    var summary = new OutgoingBatchSummary(
+                        outcome.TotalCount,
+                        outcome.SucceededCount,
+                        (OutgoingBatchSummaryRow[])
+                        [
+                            .. outcome.Failures.Select(failure => new OutgoingBatchSummaryRow(
+                                failure.DisplayName,
+                                failure.Fingerprint,
+                                BatchFirstFailureText(t, failure.FailureCode) ?? failure.FailureCode))
+                        ],
+                        (string[])[.. batch.Where(static item => !string.IsNullOrWhiteSpace(item.LocalPath))
+                            .Select(static item => item.LocalPath!)]);
+                    OutgoingBatchSummaryStore.Publish(summary);
                     if (transfersNotified)
                     {
-                        var body = firstFailure is null
-                            ? status
-                            : status + "\n" + t.Message(
-                                new("App", "SendBroadcastFirstFailure"), ("reason", firstFailure));
+                        var body = BatchFailureBody(t, status, outcome.Failures);
                         // 首因=保存的 PIN 被拒：批汇总补引导文案指向设置页更新，与
                         // 单台失败通知同条件（作废前置捕获过保存值才是「保存的
                         // PIN 被拒」——作废后 GetPin 已空，改判 rejectedSavedPin
@@ -639,6 +665,15 @@ static class SendTransferHooks
             if (dispatcher is null || !dispatcher.TryEnqueue(() => action()))
                 action();
         }
+
+        /// <summary>
+        /// 选择层源路径按位表（SelectedSendItem.LocalPath，与派生 items 同序）：
+        /// 历史收账与 PIN 重试转发的捕获输入——流式项（文件对话框选入）在
+        /// SendItem 层无路径，源路径只存在于选择层；SendFileItem 的路径权威
+        /// 不受按位表影响（BuildEntry 先认 SendFileItem）。
+        /// </summary>
+        static string?[] SourcePathsOf(IReadOnlyList<SelectedSendItem> batch) =>
+            [.. batch.Select(static item => item.LocalPath)];
 
         void ClearSentItems(IReadOnlyList<SelectedSendItem> batch)
         {

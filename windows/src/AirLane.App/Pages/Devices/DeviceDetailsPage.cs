@@ -35,16 +35,27 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
                 return () => TrustedDeviceStore.Changed -= listener;
             },
             static () => TrustedDeviceStore.Entries);
+        // 别名表订阅同构：本地别名变更驱动显示名链重渲染（查表走订阅快照）。
+        var aliases = UseExternalStore(
+            listener =>
+            {
+                DeviceAliasStore.Changed += listener;
+                return () => DeviceAliasStore.Changed -= listener;
+            },
+            static () => DeviceAliasStore.Entries);
         var currentDevice =
             Props.Runtime.Devices.FirstOrDefault(candidate => candidate.Fingerprint == Props.Device.Fingerprint) ??
             Props.Device;
         var favorite = favorites.GetValueOrDefault(currentDevice.Fingerprint);
-        var displayName = favorite?.Name ?? currentDevice.Alias;
+        // 显示名链（与设备卡同单源）：收藏名（优先）→本地别名→对端 alias 回落。
+        var alias = aliases.GetValueOrDefault(currentDevice.Fingerprint);
+        var displayName = DeviceAliasStore.DisplayName(favorite?.Name, alias, currentDevice.Alias);
         var isTrusted = TrustedDeviceStore.Contains(currentDevice.Fingerprint);
         var (showVerification, setShowVerification) = UseState(false);
         var (favoriteDraft, setFavoriteDraft) = UseState<FavoriteDevice?>(null);
         var (showRemoveFavorite, setShowRemoveFavorite) = UseState(false);
         var (showRemoveTrust, setShowRemoveTrust) = UseState(false);
+        var (aliasDialogOpen, setAliasDialogOpen) = UseState(false);
         var activity = Props.Runtime.DeviceActivity.GetValueOrDefault(currentDevice.Fingerprint)
                        ?? [];
         var page = FlexColumn(
@@ -90,6 +101,10 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
                             },
                             accent: isTrusted),
                         ActionButton(
+                            AppIcons.Rename,
+                            t.Message(new("App", alias is null ? "SetAliasAction" : "EditAliasAction")),
+                            () => setAliasDialogOpen(true)),
+                        ActionButton(
                             AppIcons.Verify,
                             t.Message(new("App", "VerifyAction")),
                             () => setShowVerification(true)))
@@ -101,6 +116,15 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
                     Props.Runtime.Identity?.Fingerprint,
                     showVerification,
                     () => setShowVerification(false))),
+                aliasDialogOpen
+                    ? Component<DeviceAliasDialog, DeviceAliasDialogProps>(new(
+                            currentDevice,
+                            alias,
+                            next => DeviceAliasStore.Upsert(currentDevice.Fingerprint, next),
+                            () => DeviceAliasStore.Remove(currentDevice.Fingerprint),
+                            () => setAliasDialogOpen(false)))
+                        .WithKey($"alias:{currentDevice.Fingerprint}")
+                    : null,
                 favoriteDraft is null
                     ? null
                     : Component<FavoriteDeviceDialog, FavoriteDeviceDialogProps>(new(

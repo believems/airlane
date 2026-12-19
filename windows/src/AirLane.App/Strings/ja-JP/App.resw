@@ -60,6 +60,11 @@
   <data name="LastSeen" xml:space="preserve"><value>最終検出</value></data>
   <data name="FingerprintLabel" xml:space="preserve"><value>フィンガープリント</value></data>
   <data name="FavoriteAction" xml:space="preserve"><value>お気に入りに追加</value></data>
+  <data name="ClearAliasAction" xml:space="preserve"><value>名前を削除</value></data>
+  <data name="DeviceAliasName" xml:space="preserve"><value>別名</value></data>
+  <data name="EditAliasAction" xml:space="preserve"><value>名前を編集</value></data>
+  <data name="SetAliasAction" xml:space="preserve"><value>名前を設定</value></data>
+  <data name="SetAliasTitle" xml:space="preserve"><value>デバイスの別名</value></data>
   <data name="FavoriteIndicator" xml:space="preserve"><value>お気に入り済み</value></data>
   <data name="RemoveFavoriteAction" xml:space="preserve"><value>お気に入りから削除</value></data>
   <data name="VerifyAction" xml:space="preserve"><value>確認</value></data>
@@ -118,6 +123,11 @@
   <data name="JumpListHistoryGroup" xml:space="preserve"><value>履歴</value></data>
   <data name="HistoryOpenReceiveHistory" xml:space="preserve"><value>受信履歴</value></data>
   <data name="HistoryShowInFolder" xml:space="preserve"><value>フォルダーで表示</value></data>
+  <data name="HistoryOutgoingSubtitle" xml:space="preserve"><value>{date} · {size} · {peer}</value></data>
+  <data name="HistoryReceivedTab" xml:space="preserve"><value>受信</value></data>
+  <data name="HistorySendEmpty" xml:space="preserve"><value>送信履歴はまだありません。送信セッションは自動的にここに記録されます</value></data>
+  <data name="HistorySentItems" xml:space="preserve"><value>{count} 個の項目</value></data>
+  <data name="HistorySentTab" xml:space="preserve"><value>送信</value></data>
   <data name="HistorySubtitle" xml:space="preserve"><value>{date} · {size} · {sender}</value></data>
   <data name="HistoryTitle" xml:space="preserve"><value>受信履歴</value></data>
   <data name="IdentityLoading" xml:space="preserve"><value>デバイス識別情報を読み込み中…</value></data>
@@ -286,6 +296,10 @@
   <data name="QuickActionsInvalidPrefix" xml:space="preserve"><value>接頭辞に使用できない文字が含まれています</value></data>
   <data name="UndoIncomingFileRename" xml:space="preserve"><value>名前の変更を元に戻す</value></data>
   <data name="Retry" xml:space="preserve"><value>再試行</value></data>
+  <data name="RetrySendToDevice" xml:space="preserve"><value>{device} へ再送信</value></data>
+  <data name="RetryDeviceOffline" xml:space="preserve"><value>デバイスがオンラインではありません: {device}</value></data>
+  <data name="RetryFileMissing" xml:space="preserve"><value>送信元ファイルが存在しません: {path}</value></data>
+  <data name="RetryNoFiles" xml:space="preserve"><value>再送信できるファイルがありません</value></data>
   <data name="SameNetworkHint" xml:space="preserve"><value>両方のデバイスが同じローカルネットワークに接続されているか確認してください</value></data>
   <data name="Save" xml:space="preserve"><value>保存</value></data>
   <data name="SearchingDevices" xml:space="preserve"><value>近くのデバイスを検索中</value></data>
@@ -308,6 +322,8 @@
   <data name="SendTargetSelectionEmpty" xml:space="preserve"><value>送信するデバイスを選択してください</value></data>
   <data name="SendBroadcastComplete" xml:space="preserve"><value>{count} 台のデバイスに送信しました</value></data>
   <data name="SendBroadcastProgress" xml:space="preserve"><value>{device} に送信中（{index}/{count}）</value></data>
+  <data name="SendBroadcastFailureDetail" xml:space="preserve"><value>{device}: {reason}</value></data>
+  <data name="SendBroadcastFailureMore" xml:space="preserve"><value>他 {count} 台</value></data>
   <data name="SendCancelled" xml:space="preserve"><value>送信をキャンセルしました</value></data>
   <data name="SendFailed" xml:space="preserve"><value>送信に失敗しました</value></data>
   <data name="SendHint" xml:space="preserve"><value>送信内容を選んでから、受信先のデバイスを選択</value></data>
@@ -524,7 +540,6 @@
   <data name="TargetDevice" xml:space="preserve"><value>送信先のデバイス</value></data>
   <data name="TargetRequiresPin" xml:space="preserve"><value>受信先のデバイスには PIN が必要です</value></data>
   <data name="PinGateTimeout" xml:space="preserve"><value>PIN 入力の待機がタイムアウトしました</value></data>
-  <data name="SendBroadcastFirstFailure" xml:space="preserve"><value>最初の失敗:{reason}</value></data>
   <data name="BroadcastFailurePin" xml:space="preserve"><value>送信先が PIN を要求しています</value></data>
   <data name="Text" xml:space="preserve"><value>テキスト</value></data>
   <data name="TextAvailableAfterAccept" xml:space="preserve"><value>承認すると全文を表示</value></data>
@@ -551,6 +566,10 @@
   <data name="WebShareNoLinkAvailable" xml:space="preserve"><value>共有できるリンクがありません</value></data>
   <data name="WebShareOpenLink" xml:space="preserve"><value>ブラウザーでこのリンクを開いてください:</value></data>
   <data name="WebSharePinHint" xml:space="preserve"><value>PIN: {pin}</value></data>
+  <data name="WebSharePinLinkNotice" xml:space="preserve"><value>リンクにアクセストークンが含まれるようになりました。旧リンクでは PIN の入力が必要です</value></data>
+  <data name="WebSharePinOffAction" xml:space="preserve"><value>PIN をオフにする</value></data>
+  <data name="WebSharePinOffBody" xml:space="preserve"><value>オフにすると、リンクを手に入れた人は PIN なしで共有内容にアクセスできます。</value></data>
+  <data name="WebSharePinOffTitle" xml:space="preserve"><value>アクセス PIN をオフにする</value></data>
   <data name="WebSharePinTitle" xml:space="preserve"><value>PIN</value></data>
   <data name="WebSharePinLength" xml:space="preserve"><value>PIN の文字数</value></data>
   <data name="WebSharePinRegenerate" xml:space="preserve"><value>PIN を再生成</value></data>

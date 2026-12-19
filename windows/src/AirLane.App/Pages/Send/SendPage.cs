@@ -9,6 +9,7 @@ using static Microsoft.UI.Reactor.Factories;
 using static AirLane.Controls.AnimatedReflowPanelElement;
 using static AirLane.Components.Transfers.TransferOverlayVisuals;
 using static AirLane.Pages.Send.SelectedSendItemOperations;
+using Microsoft.UI.Reactor.Localization;
 using static AirLane.Pages.Send.SendPageVisuals;
 using static AirLane.Services.Devices.SendDeviceResolver;
 
@@ -71,6 +72,15 @@ sealed class SendPage : Component<SendPageProps>
                 return () => Services.Transfers.OutgoingTransferListStore.Changed -= listener;
             },
             static () => Services.Transfers.OutgoingTransferListStore.Rows);
+        // 批次汇总区（单槽呈现态）：最近一次含失败批次的完整失败清单，逐行
+        // 挂共享重发（RetryOutgoingTransfer 经本页发送控制器标准链提交）。
+        var batchSummary = context.UseExternalStore(
+            listener =>
+            {
+                Services.Transfers.OutgoingBatchSummaryStore.Changed += listener;
+                return () => Services.Transfers.OutgoingBatchSummaryStore.Changed -= listener;
+            },
+            static () => Services.Transfers.OutgoingBatchSummaryStore.Current);
         var shareSource = context.UseRef<WindowsShareSource?>();
         var transfer = context.UseSendTransfer(
             Props.Node,
@@ -274,6 +284,14 @@ sealed class SendPage : Component<SendPageProps>
                     Component<Components.Transfers.OutgoingTransfersCard, Components.Transfers.OutgoingTransfersCardProps>(
                         new(transferRows)))
                 .WithKey("outgoing-transfers"));
+        }
+
+        if (batchSummary is { } summary)
+        {
+            contentSlots.Add(Border(
+                    Component<Components.Transfers.OutgoingBatchSummaryCard, Components.Transfers.OutgoingBatchSummaryCardProps>(
+                        new(summary, BatchSummaryStatusText(t, summary), row => RetryBatchRowAsync(row, summary.SourcePaths))))
+                .WithKey("outgoing-batch-summary"));
         }
 
         contentSlots.Add(Border(nearbyDevicesCard).WithKey("nearby-devices"));
@@ -589,6 +607,42 @@ sealed class SendPage : Component<SendPageProps>
                 t.Message(new("App", "ShareFileFailed")));
             if (!await source.ShareFileAsync(path, item.DisplayName).ConfigureAwait(true))
                 setPickerMessage(t.Message(new("App", "ShareFileFailed")));
+        }
+
+        static string BatchSummaryStatusText(IntlAccessor t, Services.Transfers.OutgoingBatchSummary summary)
+        {
+            var kind = Services.Transfers.SendBroadcastSummary.Classify(summary.TotalCount, summary.SucceededCount);
+            return kind switch
+            {
+                Services.Transfers.BroadcastOutcomeKind.AllSucceeded => t.Message(
+                    new("App", "SendBroadcastComplete"), ("count", summary.TotalCount)),
+                Services.Transfers.BroadcastOutcomeKind.PartiallySucceeded => t.Message(
+                    new("App", "SendBroadcastPartial"),
+                    ("success", summary.SucceededCount),
+                    ("count", summary.TotalCount)),
+                _ => t.Message(new("App", "SendBroadcastFailed")),
+            };
+        }
+
+        // 批次失败行共享重发：解析（设备在线+文件存在守卫）→标准发送链提交
+        // （PIN 门走页内 overlay 契约）；失败回执（离线/缺失）走单台失败通知
+        // 通道。行重试即出列，重试结果由传输行/通知/历史承载。
+        async Task RetryBatchRowAsync(
+            Services.Transfers.OutgoingBatchSummaryRow row,
+            IReadOnlyList<string> sourcePaths)
+        {
+            var resolution = Services.Transfers.RetryOutgoingTransfer.Resolve(
+                Props.Runtime.Devices, row.Fingerprint, sourcePaths, t);
+            if (resolution is Services.Transfers.OutgoingRetryResolution.Ready ready)
+            {
+                Services.Transfers.OutgoingBatchSummaryStore.RemoveRow(row.Fingerprint);
+                await transfer.StartItemsAsync(ready.Device, null, null, ready.Items).ConfigureAwait(true);
+            }
+            else if (resolution is Services.Transfers.OutgoingRetryResolution.Failed { Reason: { } reason }
+                     && NotificationGate.CanShow(AppSettingsStore.Load(), NotificationCategory.Transfers))
+            {
+                AppNotificationService.Show(t.Message(new("App", "SendTitle")), reason, "send-failed");
+            }
         }
     });
 }

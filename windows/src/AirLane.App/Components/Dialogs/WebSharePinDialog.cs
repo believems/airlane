@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
@@ -75,9 +74,6 @@ sealed class WebSharePinDialog : Component<WebSharePinDialogProps>
         });
     }
 
-    private static string GeneratePin(int length)
-    {
-        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-        return RandomNumberGenerator.GetString(alphabet, length);
-    }
+    private static string GeneratePin(int length) =>
+        Services.WebShare.WebSharePinGenerator.Generate(length);
 }

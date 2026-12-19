@@ -19,6 +19,7 @@ sealed class WebSharePage : Component<WebSharePageProps>
         var (autoAccept, setAutoAccept) = UseState(false);
         var (pin, setPin) = UseState<string?>(null);
         var (pinDialogOpen, setPinDialogOpen) = UseState(false);
+        var (pinOffConfirm, setPinOffConfirm) = UseState(false);
         var (qrUrl, setQrUrl) = UseState<string?>(null);
         var (zoomUrl, setZoomUrl) = UseState<string?>(null);
         var (copyFeedbackVersions, updateCopyFeedbackVersions) =
@@ -28,10 +29,31 @@ sealed class WebSharePage : Component<WebSharePageProps>
         var alive = UseRef(true);
         var node = Props.Node;
         var window = UseWindow();
+        // 口令生命周期（持久化）：未设而启用→自动生成落盘（存量用户首次升级
+        // 同路径）；解析完成前不启动分享（免无门裸奔窗口）。
+        var pinReady = pin is not null;
+        UseEffect(() =>
+        {
+            if (pin is not null)
+                return;
+            var initial = Props.Settings.WebSharePin ?? Services.WebShare.WebSharePinGenerator.Generate(6);
+            setPin(initial);
+            if (Props.Settings.WebSharePin is null)
+                Props.UpdateWebSharePin?.Invoke(initial);
+        }, pin is null, Props.Settings.WebSharePin is null);
         var applyPin = UseMemo<Action<string>>(() => next =>
         {
             setPin(next);
             Props.Node?.SetWebSharePin(next);
+            Props.UpdateWebSharePin?.Invoke(next);
+        });
+        var clearPin = UseCallback(() =>
+        {
+            // 显式关闭（二次确认后）：清口令字段回裸奔（旧 token 随之失效为
+            // 普通根路径语义）。
+            setPin(null);
+            Props.Node?.SetWebSharePin(null);
+            Props.UpdateWebSharePin?.Invoke(null);
         });
         var closePinDialog = UseCallback(() => setPinDialogOpen(false));
         var closeQrDialog = UseCallback(() => setQrUrl(null));
@@ -56,7 +78,7 @@ sealed class WebSharePage : Component<WebSharePageProps>
         UseEffect(() =>
         {
             if (node is null || Props.Runtime.NodeState != LocalSendNodeState.Running ||
-                (Props.Mode == WebShareMode.Send && items.Count == 0))
+                (Props.Mode == WebShareMode.Send && items.Count == 0) || !pinReady)
                 return () => { };
 
             _ = Props.Mode == WebShareMode.Send
@@ -94,15 +116,21 @@ sealed class WebSharePage : Component<WebSharePageProps>
                     // Expected when leaving the page or restarting the web-share service.
                 }
             }
-        }, node, Props.Runtime.NodeState, Props.Mode);
+        }, node is null, Props.Runtime.NodeState, Props.Mode, pinReady);
 
         // Web 分享走独立明文 HTTP 服务（协议约定 53319）：与主服务端口/加密档无关，
         // 浏览器访问免自签证书警告。多个私有 IPv4 全列出，无地址时退回环地址。
+        // 口令启用时分享链接产 /t/<token> 路径形态（API ?pin= 输入形态保守不动，
+        // 由访客页 JS 装回 API 请求）；未启用保持根路径明文形态。
+        var webPort = LocalSendOptions.DefaultWebSharePort;
+        string LinkFor(string address) => pin is null
+            ? $"http://{address}:{webPort}/"
+            : $"http://{address}:{webPort}/t/{Uri.EscapeDataString(pin)}";
         var urls = AppNetworkAddresses.ListWebShareIpv4(Props.Settings)
-            .Select(static address => $"http://{address}:{LocalSendOptions.DefaultWebSharePort}/")
+            .Select(address => LinkFor(address))
             .ToArray();
         if (urls.Length == 0)
-            urls = [$"http://127.0.0.1:{LocalSendOptions.DefaultWebSharePort}/"];
+            urls = [LinkFor("127.0.0.1")];
 
         Element requestBody = share.Requests switch
         {
@@ -158,17 +186,25 @@ sealed class WebSharePage : Component<WebSharePageProps>
                                 }
                                 else
                                 {
-                                    setPin(null);
-                                    node?.SetWebSharePin(null);
+                                    // 显式关闭走二次确认（警示回裸奔），确认后清口令。
+                                    setPinOffConfirm(true);
                                 }
                             },
                             t.Message(new("App", "WebShareRequirePin"))),
                         pin is null
                             ? null
-                            : TextBlock(t.Message(new("App", "WebSharePinHint"), ("pin", pin)))
-                                .Foreground(Theme.SystemCaution),
+                            : VStack(4,
+                                TextBlock(t.Message(new("App", "WebSharePinHint"), ("pin", pin)))
+                                    .Foreground(Theme.SystemCaution),
+                                // 存量迁移提醒（口令启用即常显）：链接含访问令牌，
+                                // 旧明文链接不再直接可用（访客需输口令或用新链接）。
+                                Caption(t.Message(new("App", "WebSharePinLinkNotice")))
+                                    .Foreground(Theme.SecondaryText)
+                                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.WrapWholeWords)),
                         Component<WebSharePinDialog, WebSharePinDialogProps>(new(
                             pinDialogOpen, applyPin, closePinDialog)),
+                        Component<WebSharePinOffDialog, WebSharePinOffDialogProps>(new(
+                            pinOffConfirm, clearPin, () => setPinOffConfirm(false))),
                         Component<WebShareQrDialog, WebShareQrDialogProps>(new(
                             qrUrl, closeQrDialog)),
                         Component<WebShareZoomDialog, WebShareZoomDialogProps>(new(

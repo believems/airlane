@@ -207,7 +207,7 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
                 DeviceRow(
                         device,
                         t,
-                        RowTransferState(outgoing, device.Fingerprint),
+                        outgoing,
                         string.Equals(dropTargetFingerprint, device.Fingerprint, StringComparison.Ordinal),
                         isSending,
                         xamlDropActive,
@@ -221,7 +221,7 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
     private static Element DeviceRow(
         LocalSendDevice device,
         IntlAccessor t,
-        TrayDeviceTransferState transferState,
+        OutgoingTransferViewState? outgoing,
         bool isDropTarget,
         bool isSending,
         bool xamlDropActive,
@@ -244,7 +244,7 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
                         .Margin(left: 12, right: 8)
                         .VAlign(VerticalAlignment.Center)
                         .Grid(column: 1),
-                    DeviceRowIndicator(transferState, t, device.Alias)
+                    DeviceRowIndicator(outgoing, t, device)
                         .VAlign(VerticalAlignment.Center)
                         .Grid(column: 2)),
                 () =>
@@ -301,17 +301,16 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
     }
 
     // Mirrors the macOS menu device item: the row tail shows a live status
-    // indicator (idle-online dot, in-flight spinner, delivered checkmark)
-    // beside the compact icon + name + subtitle layout.
+    // indicator (idle-online dot, in-flight progress, delivered checkmark)
+    // beside the compact icon + name + subtitle layout. 发送态行尾升真进度
+    // （百分比+微型进度条，数据源=Snapshot.Outgoing 连续重发布）；顶部
+    // TransferCard 已是 determinate 真进度不重造。
     private static Element DeviceRowIndicator(
-        TrayDeviceTransferState state,
+        OutgoingTransferViewState? outgoing,
         IntlAccessor t,
-        string alias) => state switch
+        LocalSendDevice device) => RowTransferState(outgoing, device.Fingerprint) switch
     {
-        TrayDeviceTransferState.Sending => ProgressIndeterminate()
-            .Width(16)
-            .Height(16)
-            .AutomationName(t.Message(new("App", "SendingToDevice"), ("device", alias))),
+        TrayDeviceTransferState.Sending => RowSendingTail(outgoing, t, device),
         TrayDeviceTransferState.Sent => TextBlock(AppIcons.Success)
             .FontFamily(AppFonts.Symbols)
             .FontSize(14)
@@ -319,6 +318,42 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
             .AccessibilityHidden(),
         _ => StatusDot(Theme.SystemSuccess),
     };
+
+    private static Element RowSendingTail(OutgoingTransferViewState? outgoing, IntlAccessor t, LocalSendDevice device)
+    {
+        var (determinate, percent) = RowTailProgress(outgoing, device.Fingerprint);
+        if (!determinate)
+            return ProgressIndeterminate()
+                .Width(16)
+                .Height(16)
+                .AutomationName(t.Message(new("App", "SendingToDevice"), ("device", device.Alias)));
+        var rounded = (int)Math.Round(percent);
+        // 百分比+微型进度条：行尾 16px 转圈的真进度升级（0-100 钳制）。
+        return VStack(2,
+                Caption($"{rounded}%")
+                    .Foreground(Theme.SecondaryText),
+                Progress(percent)
+                    .Width(48)
+                    .MinHeight(3)
+                    .AutomationName(t.Message(new("App", "SendingToDevice"), ("device", device.Alias))))
+            .HAlign(HorizontalAlignment.Right);
+    }
+
+    /// <summary>
+    /// 发送行行尾进度（纯函数供单测）：determinate=出站会话在途且 TotalBytes&gt;0
+    /// 且 Transferring 态（0-100 百分比，进度流逐帧重算）；Preparing/
+    /// WaitingForAcceptance（含 PIN 等待）或 TotalBytes&lt;=0=indeterminate——与
+    /// 顶部卡 ResolveTransfer 的 indeterminate 边界同口径维持。
+    /// </summary>
+    internal static (bool Determinate, double Percent) RowTailProgress(
+        OutgoingTransferViewState? outgoing,
+        string fingerprint)
+    {
+        if (outgoing is not { TotalBytes: > 0, State: TransferState.Transferring } active
+            || !string.Equals(active.Receiver.Fingerprint, fingerprint, StringComparison.Ordinal))
+            return (false, 0);
+        return (true, Math.Clamp(active.BytesTransferred * 100d / active.TotalBytes, 0, 100));
+    }
 
     private static TrayDeviceTransferState RowTransferState(
         OutgoingTransferViewState? outgoing,

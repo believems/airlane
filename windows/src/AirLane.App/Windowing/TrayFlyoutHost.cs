@@ -26,6 +26,20 @@ static partial class TrayFlyoutHost
     private static DateTime _shownUtc;
     private static DispatcherQueueTimer? _pendingShowAnimation;
 
+    // 发送保持开状态机（发送激活期抑制失焦收起；显式收起置 latch；终态释放
+    // 尊重 IsPinned）：出站激活沿由 TrayFlyoutStore 重发布驱动（AppShell 进度
+    // 流连续重发布，沿判在状态机内）。
+    private static readonly Services.Tray.TrayFlyoutSendHoldState SendHold = new();
+
+    static TrayFlyoutHost() => Services.Tray.TrayFlyoutStore.Changed += OnStoreChanged;
+
+    private static void OnStoreChanged()
+    {
+        var outgoing = Services.Tray.TrayFlyoutStore.Snapshot.Outgoing;
+        // 出站激活=非终态在途（Pending/AwaitingPin；null=无会话、Finished=终态）。
+        SendHold.OnOutgoingChanged(outgoing is not null && outgoing is not OutgoingTransferViewState.Finished);
+    }
+
     public static bool IsOpen => TryFind() is { IsVisible: true };
 
     public static bool IsPinned { get; private set; }
@@ -177,6 +191,9 @@ static partial class TrayFlyoutHost
     private static void Dismiss(ReactorWindow window)
     {
         StopPendingShowAnimation();
+        // 显式收起（托盘 Toggle/面板动作）：发送激活期内置 latch，失焦保持开
+        // 取消（用户已表态不再围观，不随进度流弹回）。
+        SendHold.OnExplicitDismiss();
         _hiddenUtc = DateTime.UtcNow;
         if (window.IsVisible && (!AnimationsEnabled() || !TryStartHideAnimation(window)))
             window.Hide();
@@ -371,6 +388,10 @@ static partial class TrayFlyoutHost
         if (sender is not ReactorWindow window || !window.IsVisible)
             return;
         if (IsPinned)
+            return;
+        // 发送激活期保持开（sticky）：行内真进度不因点别处收起；用户显式收起
+        // 置 latch 后恢复常规（终态释放尊重 IsPinned）。
+        if (SendHold.HoldsOpen)
             return;
         if (DateTime.UtcNow - _shownUtc < TimeSpan.FromMilliseconds(250))
             return;

@@ -93,6 +93,8 @@ sealed record AppSettings(
     public bool NotificationsWebShareEnabled { get; init; } = true;
     public bool ClipboardSyncEnabled { get; init; }
     public IReadOnlyList<string> ClipboardSyncTargetFingerprints { get; init; } = [];
+    /// <summary>Web 分享访问口令（null=未配置：启用 Web 分享时自动生成落盘；显式关闭口令清空——明文字段，分享页明文展示）。</summary>
+    public string? WebSharePin { get; init; }
     public bool ClipboardImageSyncEnabled { get; init; }
     public bool ScreenshotSyncEnabled { get; init; }
     public string? ScreenshotSyncTargetFingerprint { get; init; }

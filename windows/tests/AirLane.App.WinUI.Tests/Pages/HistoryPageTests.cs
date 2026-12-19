@@ -204,6 +204,79 @@ public sealed class HistoryPageTests
         Assert.AreEqual(0, newStore.SubscriberCount);
     }
 
+    [UITestMethod]
+    public async Task DirectionTabsShowBothSidesAndDispatchSentRowCommands()
+    {
+        await using var directory = new TemporaryDirectory();
+        var received = Entry(directory.Path, "received.txt");
+        var receiveStore = new MemoryHistoryStore(received);
+        var source = Path.Combine(directory.Path, "sent-file.txt");
+        File.WriteAllText(source, "sent bytes");
+        var sentFile = SentEntry("sent-file.txt", source);
+        var sentText = SentTextEntry("sent text preview");
+        var sentStore = new MemoryOutgoingHistoryStore(sentFile, sentText);
+        await using var page = new PageFixture(directory.Path, receiveStore, outgoingStore: sentStore);
+        try
+        {
+            // 默认接收 tab：接收行可见，发送条目不出现。
+            await UntilAsync(() => page.RowButtons.Count == 1);
+            Assert.IsTrue(page.Texts.Contains("received.txt"));
+            Assert.IsFalse(page.Texts.Contains("sent-file.txt"));
+
+            // 切发送 tab：会话级条目（文件+文本）同列呈现，接收行退出。
+            await page.SelectDirectionAsync(HistoryDirection.Sent);
+            await UntilAsync(() => page.RowButtons.Count == 2);
+            Assert.IsTrue(page.Texts.Contains("sent-file.txt"));
+            Assert.IsTrue(page.Texts.Contains("sent text preview"));
+            Assert.IsFalse(page.Texts.Contains("received.txt"));
+
+            // 发送行命令面按 tab 分派：显示位置（源存在=可用）+删除；无 Open/Info。
+            await WithMenuAsync(page.RowButton(sentFile.DisplayTitle), items =>
+            {
+                Assert.IsFalse(items.Any(item => item.Text is "Open file" or "Info"),
+                    "发送行不挂接收专属命令。");
+                Assert.IsTrue(items.Single(item => item.Text == "Show in folder").IsEnabled);
+                var delete = items.Single(item => item.Text == "Remove from history");
+                Assert.IsTrue(delete.IsEnabled);
+                Invoke(delete);
+            });
+            await UntilAsync(() => page.RowButtons.Count == 1);
+            Assert.AreSequenceEqual(new[] { sentFile.Id }, sentStore.Removed);
+            Assert.AreEqual(0, receiveStore.Removed.Count, "发送 tab 的删除不触接收 store。");
+
+            // 文本发送会话无源路径：显示位置禁用（可辨认不可重发面）。
+            await WithMenuAsync(page.RowButton(sentText.DisplayTitle), items =>
+                Assert.IsFalse(items.Single(item => item.Text == "Show in folder").IsEnabled));
+        }
+        finally { await page.DisposeAsync(); }
+    }
+
+    [UITestMethod]
+    public async Task SentTabShowsItsOwnEmptyStateAndClearsOnlyTheSentStore()
+    {
+        await using var directory = new TemporaryDirectory();
+        var received = Entry(directory.Path, "received.txt");
+        var receiveStore = new MemoryHistoryStore(received);
+        var sentStore = new MemoryOutgoingHistoryStore();
+        await using var page = new PageFixture(directory.Path, receiveStore, outgoingStore: sentStore);
+        try
+        {
+            await page.SelectDirectionAsync(HistoryDirection.Sent);
+            await UntilAsync(() => page.Texts.Contains("No send history yet; send sessions are listed here automatically")
+                && !page.ClearButton.IsEnabled);
+
+            sentStore.Replace(SentEntry("later.txt", Path.Combine(directory.Path, "later.txt")));
+            await UntilAsync(() => page.RowButtons.Count == 1 && page.ClearButton.IsEnabled);
+            Invoke(page.ClearButton);
+            await UntilAsync(() => page.OpenDialog is { } dialog && dialog.Title is string { Length: > 0 });
+            await ClickDialogButtonAsync(page.OpenDialog!, "PrimaryButton");
+            await UntilAsync(() => sentStore.ClearCount == 1 && page.RowButtons.Count == 0);
+            Assert.AreEqual(0, receiveStore.ClearCount, "清空动作按 tab 分派，不触接收 store。");
+            Assert.AreEqual(1, receiveStore.Entries.Count);
+        }
+        finally { await page.DisposeAsync(); }
+    }
+
     // Only the store boundary is substituted. Rendering, keyed list reconciliation,
     // commands, menus and dialogs come from the production HistoryPage. UIA Invoke
     // exercises native control wiring, not OS mouse/keyboard or shell launching.
@@ -222,9 +295,10 @@ public sealed class HistoryPageTests
         public ContentDialog? OpenDialog => Host.XamlRoot is not { } root ? null
             : VisualTreeHelper.GetOpenPopupsForXamlRoot(root)
                 .SelectMany(popup => Descendants<ContentDialog>(popup.Child)).SingleOrDefault();
-        public Button RowButton(ReceiveHistoryEntry entry) => RowButtons.Single(button => AutomationProperties.GetName(button) == "Actions for " + entry.DisplayTitle);
+        public Button RowButton(ReceiveHistoryEntry entry) => RowButton(entry.DisplayTitle);
+        public Button RowButton(string title) => RowButtons.Single(button => AutomationProperties.GetName(button) == "Actions for " + title);
 
-        public PageFixture(string directory, IReceiveHistoryStore store, Guid? navigationId = null)
+        public PageFixture(string directory, IReceiveHistoryStore store, Guid? navigationId = null, IOutgoingHistoryStore? outgoingStore = null)
         {
             TestApplication.TestWindow.Content = Host;
             Host.Mount(context =>
@@ -237,8 +311,17 @@ public sealed class HistoryPageTests
                     {
                         Consumed.Add(id);
                         setNavigationId(null);
-                    }, currentStore)), global::AirLane.AppShell.Resources, defaultLocale: "en-US");
+                    }, currentStore, outgoingStore)), global::AirLane.AppShell.Resources, defaultLocale: "en-US");
             });
+        }
+
+        /// <summary>切方向 tab：真 Segmented 控件编程式选档（SelectionChanged 事件管线与用户点击同链）。</summary>
+        public async Task SelectDirectionAsync(HistoryDirection direction)
+        {
+            await UntilAsync(() => Descendants<CommunityToolkit.WinUI.Controls.SegmentedItem>(Host).Count() >= 2);
+            var segmented = Descendants<CommunityToolkit.WinUI.Controls.Segmented>(Host).Single();
+            segmented.SelectedIndex = (int)direction;
+            await Task.Yield();
         }
 
         public void ReplaceStore(IReceiveHistoryStore store)
@@ -278,6 +361,33 @@ public sealed class HistoryPageTests
         public void Remove(Guid id) { Removed.Add(id); Replace(Entries.Where(entry => entry.Id != id).ToArray()); }
         public void Clear() { ClearCount++; Replace(); }
     }
+
+    private sealed class MemoryOutgoingHistoryStore(params OutgoingHistoryEntry[] entries) : IOutgoingHistoryStore
+    {
+        private Action? _changed;
+        public IReadOnlyList<OutgoingHistoryEntry> Entries { get; private set; } = entries;
+        public int SubscriberCount => _changed?.GetInvocationList().Length ?? 0;
+        public List<Guid> Removed { get; } = [];
+        public int ClearCount { get; private set; }
+        public event Action? Changed { add => _changed += value; remove => _changed -= value; }
+        public void Replace(params OutgoingHistoryEntry[] next) { Entries = next; _changed?.Invoke(); }
+        public void Remove(Guid id) { Removed.Add(id); Replace(Entries.Where(entry => entry.Id != id).ToArray()); }
+        public void Clear() { ClearCount++; Replace(); }
+    }
+
+    private static OutgoingHistoryEntry SentEntry(string name, string sourcePath, string? failureCode = null) =>
+        new(Guid.NewGuid(), "Owned peer", "FP-PEER", (OutgoingHistoryFile[])[new(name, sourcePath)], 123,
+            new DateTimeOffset(2026, 10, 11, 10, 30, 0, TimeSpan.Zero))
+        {
+            FailureCode = failureCode,
+        };
+
+    private static OutgoingHistoryEntry SentTextEntry(string preview) =>
+        new(Guid.NewGuid(), "Owned peer", "FP-PEER", [], preview.Length,
+            new DateTimeOffset(2026, 10, 11, 10, 30, 0, TimeSpan.Zero))
+        {
+            PreviewText = preview,
+        };
 
     private static ReceiveHistoryEntry Entry(string directory, string name) =>
         new(Guid.NewGuid(), name, Path.Combine(directory, name), 123, "Owned sender", new DateTimeOffset(2026, 10, 11, 10, 30, 0, TimeSpan.Zero));

@@ -58,6 +58,9 @@ internal sealed class PinMemoryFixture : IAsyncDisposable
         TrustedDeviceStore.FilePathOverride = Path.Combine(directory.Path, "trusted-devices.json");
         AppSettingsStore.FilePathOverride = Path.Combine(directory.Path, "settings.json");
         AppDiagnostics.LogDirectoryOverride = Path.Combine(directory.Path, "logs");
+        // 发送历史（记录点=UseSendTransfer 终态统一处理）随会话重定向：不重
+        // 定向会把测试条目漏进真实用户数据档。
+        Services.History.OutgoingHistoryStore.FilePathOverride = Path.Combine(directory.Path, "outgoing-history.json");
 
         var peer = new PinHttpPeer();
         peer.Start();
@@ -151,6 +154,7 @@ internal sealed class PinMemoryFixture : IAsyncDisposable
         TrustedDeviceStore.FilePathOverride = null;
         AppSettingsStore.FilePathOverride = null;
         AppDiagnostics.LogDirectoryOverride = null;
+        Services.History.OutgoingHistoryStore.FilePathOverride = null;
         await _directory.DisposeAsync();
     }
 }
