@@ -43,7 +43,11 @@ sealed class IncomingTransferCoordinator(
                 TrustedDeviceStore.Contains(request.Sender.Fingerprint));
             if (access == ReceiveAccessDecision.Reject)
             {
-                // 门卫拒绝保持静默：拒绝提示本身会放大 off/trusted_only 档的通知噪声。
+                // off 档是用户明确全关保持静默；trusted_only 档的非信任拒收发每设备
+                // 每会话一次的提示（Notifier 内节流与 Transfers 分类门控）。
+                if (TrustedOnlyRejectionNotifier.IsTrustedOnlyRejection(access, settings.ReceiveAccess))
+                    TrustedOnlyRejectionNotifier.NotifyOnce(
+                        getIntl, settings, request.Sender.Fingerprint, request.Sender.Alias);
                 _ = DeclineSilentlyAsync(node, request, cancellationToken);
                 continue;
             }

@@ -227,6 +227,12 @@
   <data name="SendItemRenamed" xml:space="preserve"><value>이름 변경됨 · {kind} · {size}</value></data>
   <data name="Share" xml:space="preserve"><value>공유</value></data>
   <data name="TrustDevicePrompt" xml:space="preserve"><value>이 기기 신뢰</value></data>
+  <data name="TrustAction" xml:space="preserve"><value>이 기기 신뢰</value></data>
+  <data name="RemoveTrustAction" xml:space="preserve"><value>신뢰 제거</value></data>
+  <data name="RemoveTrustConfirmTitle" xml:space="preserve"><value>기기 신뢰 제거</value></data>
+  <data name="RemoveTrustConfirmBody" xml:space="preserve"><value>"{device}" 신뢰를 제거하면 이 기기는 더 이상 자동으로 신뢰되지 않습니다. 저장된 PIN은 유지되며 설정의 "PIN이 저장된 기기"에서 관리할 수 있습니다.</value></data>
+  <data name="TrustedOnlyRejectionTitle" xml:space="preserve"><value>전송 거부됨</value></data>
+  <data name="TrustedOnlyRejectionMessage" xml:space="preserve"><value>"{device}"이(가) 신뢰 목록에 없어 이 전송을 거부했습니다. 기기 세부 정보 페이지에서 신뢰로 추가할 수 있습니다.</value></data>
   <data name="Undo" xml:space="preserve"><value>실행 취소</value></data>
   <data name="Redo" xml:space="preserve"><value>다시 실행</value></data>
   <data name="ShareFileFailed" xml:space="preserve"><value>Windows에서 이 파일을 공유하지 못했습니다</value></data>

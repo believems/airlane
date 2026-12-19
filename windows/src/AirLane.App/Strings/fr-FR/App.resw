@@ -227,6 +227,12 @@
   <data name="SendItemRenamed" xml:space="preserve"><value>Renommé · {kind} · {size}</value></data>
   <data name="Share" xml:space="preserve"><value>Partager</value></data>
   <data name="TrustDevicePrompt" xml:space="preserve"><value>Faire confiance à cet appareil</value></data>
+  <data name="TrustAction" xml:space="preserve"><value>Faire confiance à cet appareil</value></data>
+  <data name="RemoveTrustAction" xml:space="preserve"><value>Retirer la confiance</value></data>
+  <data name="RemoveTrustConfirmTitle" xml:space="preserve"><value>Retirer la confiance</value></data>
+  <data name="RemoveTrustConfirmBody" xml:space="preserve"><value>Après le retrait de la confiance pour « {device} », il ne sera plus approuvé automatiquement. Son PIN mémorisé sera conservé et pourra être géré dans les paramètres sous « Appareils avec un PIN mémorisé ».</value></data>
+  <data name="TrustedOnlyRejectionTitle" xml:space="preserve"><value>Transfert refusé</value></data>
+  <data name="TrustedOnlyRejectionMessage" xml:space="preserve"><value>« {device} » ne figure pas dans la liste des appareils approuvés ; le transfert a été refusé. Ajoutez-le aux appareils approuvés depuis sa page de détails.</value></data>
   <data name="Undo" xml:space="preserve"><value>Annuler</value></data>
   <data name="Redo" xml:space="preserve"><value>Rétablir</value></data>
   <data name="ShareFileFailed" xml:space="preserve"><value>Impossible de partager ce fichier avec Windows</value></data>

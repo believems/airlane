@@ -231,6 +231,12 @@
   <data name="SendItemRenamed" xml:space="preserve"><value>Renamed · {kind} · {size}</value></data>
   <data name="Share" xml:space="preserve"><value>Share</value></data>
   <data name="TrustDevicePrompt" xml:space="preserve"><value>Trust this device</value></data>
+  <data name="TrustAction" xml:space="preserve"><value>Trust this device</value></data>
+  <data name="RemoveTrustAction" xml:space="preserve"><value>Remove trust</value></data>
+  <data name="RemoveTrustConfirmTitle" xml:space="preserve"><value>Remove device trust</value></data>
+  <data name="RemoveTrustConfirmBody" xml:space="preserve"><value>After removing trust for "{device}", it will no longer be trusted automatically. Its remembered PIN will be kept and can be managed in Settings under "Devices with remembered PIN".</value></data>
+  <data name="TrustedOnlyRejectionTitle" xml:space="preserve"><value>Transfer declined</value></data>
+  <data name="TrustedOnlyRejectionMessage" xml:space="preserve"><value>"{device}" is not in the trusted devices list; the transfer was declined. Add it as trusted from its device details page.</value></data>
   <data name="Undo" xml:space="preserve"><value>Undo</value></data>
   <data name="Redo" xml:space="preserve"><value>Redo</value></data>
   <data name="ShareFileFailed" xml:space="preserve"><value>Could not share this file with Windows</value></data>

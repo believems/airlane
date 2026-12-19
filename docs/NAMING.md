@@ -247,3 +247,9 @@ docs/superpowers/specs/2026-12-14-intel-usability-design.md 六表 +
 | `SettingsServerRunningPort` / `SettingsServerRunningPortAlternate` | resw 键 | 设置页服务器状态行实际口展示（备选生效时 Alternate 区分标注） |
 | `NetworkStartFailedGuidance` | resw 键 | 启动失败 InfoBar 处置指引（关占用进程/重启/防火墙规则，含 Defender 首次监听授权弹窗属预期说明） |
 | `DragDropUacOffGuidance` | resw 键 | UAC 关闭环境拖拽已知限制的应用内引导（发送页顶部/设置页发送节 Warning InfoBar，docs/drag-drop-uac-limitation.md） |
+| `TrustedOnlyRejectionNotifier` | 服务 | TrustedOnly 档拒收非信任设备的通知节流器（会话级指纹去重＋Transfers 分类门控） |
+| `IsTrustedOnlyRejection` | 函数（public static） | 拒收判据纯函数（Reject 且 TrustedOnly，off/ask 不触发） |
+| `RemoveTrustConfirmDialog` | 组件 | 详情页取消信任确认对话框（正文说明 PIN 记忆保留与管理入口） |
+| `BalloonTipService` | 服务 | 托盘气泡通知通道（应用通知不可用时的降级链） |
+| `PeerPinNotice` | 服务 | 自动链路 PIN 拒收提示（10 分钟窗口节流） |
+| `NotificationGate` | 服务 | 通知四分类集中门控（母闸＋子开关纯函数） |

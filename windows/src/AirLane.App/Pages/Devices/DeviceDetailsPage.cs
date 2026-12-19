@@ -4,6 +4,7 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Localization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
+using AirLane.Services.Devices;
 using static Microsoft.UI.Reactor.Factories;
 using static AirLane.Components.Devices.DeviceVisuals;
 
@@ -26,14 +27,24 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
                 return () => FavoriteDeviceStore.Changed -= listener;
             },
             static () => FavoriteDeviceStore.Entries);
+        // 订阅驱动 Changed 重渲染；查表走 Contains 归一化入口。
+        var trustedDevices = UseExternalStore(
+            listener =>
+            {
+                TrustedDeviceStore.Changed += listener;
+                return () => TrustedDeviceStore.Changed -= listener;
+            },
+            static () => TrustedDeviceStore.Entries);
         var currentDevice =
             Props.Runtime.Devices.FirstOrDefault(candidate => candidate.Fingerprint == Props.Device.Fingerprint) ??
             Props.Device;
         var favorite = favorites.GetValueOrDefault(currentDevice.Fingerprint);
         var displayName = favorite?.Name ?? currentDevice.Alias;
+        var isTrusted = TrustedDeviceStore.Contains(currentDevice.Fingerprint);
         var (showVerification, setShowVerification) = UseState(false);
         var (favoriteDraft, setFavoriteDraft) = UseState<FavoriteDevice?>(null);
         var (showRemoveFavorite, setShowRemoveFavorite) = UseState(false);
+        var (showRemoveTrust, setShowRemoveTrust) = UseState(false);
         var activity = Props.Runtime.DeviceActivity.GetValueOrDefault(currentDevice.Fingerprint)
                        ?? [];
         var page = FlexColumn(
@@ -60,6 +71,25 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
                             },
                             accent: favorite is not null),
                         ActionButton(
+                            AppIcons.Contact,
+                            t.Message(isTrusted
+                                ? new("App", "RemoveTrustAction")
+                                : new("App", "TrustAction")),
+                            () =>
+                            {
+                                if (!isTrusted)
+                                    TrustedDeviceStore.Trust(new TrustedDevice(
+                                        currentDevice.Fingerprint,
+                                        currentDevice.Alias,
+                                        currentDevice.DeviceType)
+                                    {
+                                        TrustedAt = DateTimeOffset.Now,
+                                    });
+                                else
+                                    setShowRemoveTrust(true);
+                            },
+                            accent: isTrusted),
+                        ActionButton(
                             AppIcons.Verify,
                             t.Message(new("App", "VerifyAction")),
                             () => setShowVerification(true)))
@@ -82,7 +112,12 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
                     displayName,
                     showRemoveFavorite,
                     () => FavoriteDeviceStore.Remove(currentDevice.Fingerprint),
-                    () => setShowRemoveFavorite(false)))) with
+                    () => setShowRemoveFavorite(false))),
+                Component<RemoveTrustConfirmDialog, RemoveTrustConfirmDialogProps>(new(
+                        displayName,
+                        showRemoveTrust,
+                        () => TrustedDeviceStore.Remove(currentDevice.Fingerprint),
+                        () => setShowRemoveTrust(false)))) with
         {
             RowGap = 20,
         };

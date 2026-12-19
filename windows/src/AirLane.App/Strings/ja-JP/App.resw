@@ -227,6 +227,12 @@
   <data name="SendItemRenamed" xml:space="preserve"><value>名前を変更済み · {kind} · {size}</value></data>
   <data name="Share" xml:space="preserve"><value>共有</value></data>
   <data name="TrustDevicePrompt" xml:space="preserve"><value>このデバイスを信頼</value></data>
+  <data name="TrustAction" xml:space="preserve"><value>このデバイスを信頼</value></data>
+  <data name="RemoveTrustAction" xml:space="preserve"><value>信頼を解除</value></data>
+  <data name="RemoveTrustConfirmTitle" xml:space="preserve"><value>デバイスの信頼を解除</value></data>
+  <data name="RemoveTrustConfirmBody" xml:space="preserve"><value>「{device}」の信頼を解除すると、このデバイスは自動的に信頼されなくなります。記憶された PIN は保持され、設定の「PIN を記憶したデバイス」で管理できます。</value></data>
+  <data name="TrustedOnlyRejectionTitle" xml:space="preserve"><value>転送を拒否しました</value></data>
+  <data name="TrustedOnlyRejectionMessage" xml:space="preserve"><value>「{device}」は信頼済みデバイス一覧にないため、この転送を拒否しました。デバイスの詳細ページから信頼に追加できます。</value></data>
   <data name="Undo" xml:space="preserve"><value>元に戻す</value></data>
   <data name="Redo" xml:space="preserve"><value>やり直す</value></data>
   <data name="ShareFileFailed" xml:space="preserve"><value>Windows でこのファイルを共有できませんでした</value></data>
