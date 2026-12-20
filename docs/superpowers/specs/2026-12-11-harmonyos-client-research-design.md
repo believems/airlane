@@ -560,8 +560,10 @@ v2 协议无剪贴板专用信令——剪贴板内容走普通文件传输，�
   枚举（@ohos.net.connection 形态本轮 B 线未查，§4.3）→标「待文档验证+
   待 PoC 定形态」；v0 不承诺，裁决入留裁决清单
 - **鸿蒙自身传输端口候选设计（留裁决）**：选项一=默认 53317（协议规范
-  值，对齐 AirLane Windows `DefaultPort=53317` 先例
-  `LocalSendOptions.cs:9`/`DeviceAddress.cs:7`）+可配置，advertised 权威，
+  值+总纲 IL1ZZ5「HTTPS 53317」；AirLane 双端传输口经 12-14 端口对齐批
+  IL2JXX 统一为 53318——macOS `NetworkPorts.swift:5` 与 Windows
+  `LocalSendOptions.cs:13` 同值，鸿蒙不随迁保持规范值，端口差由
+  advertised 权威+候选数组兜底覆盖）+可配置，advertised 权威，
   不需加入他端候选数组（就是规范值）；选项二=独立分叉端口（如 53320，
   需双端候选数组同步维护，动机仅「同机与官方 LocalSend 客户端共存」）。
   小M 倾向选项一（同机共存属边角场景，配置项可解；分叉成本是全网协议
