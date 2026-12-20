@@ -289,3 +289,14 @@ docs/superpowers/specs/2026-12-14-intel-usability-design.md 六表 +
 | `TrayFlyoutSendHoldState` | 服务（纯状态机） | 托盘 flyout 发送保持开状态机（发送激活期 sticky 抑制失焦收起；显式收起置 latch 且进度流重发布不冲掉；终态释放尊重 IsPinned 独立位） |
 | `TrayFlyoutPanel.RowTailProgress` | 纯函数 | flyout 设备行行尾真进度解析（determinate=Transferring+TotalBytes>0 的 0-100 百分比；Preparing/Waiting/PIN 等待或零字节=indeterminate——与顶部卡 ResolveTransfer 边界同口径） |
 | `TransferPresentation.CompletedLabelKey` | 纯函数 | 接收完成标签键单源（剪贴板图片同步会话按来源会话判定取剪贴板口径——与写回编排同判据；零落盘项同口径；文本/通用落盘不变） |
+
+## 托盘恢复修复批命名
+
+托盘恢复修复批（裸二次启动还原主窗＋Explorer 重启托盘重挂）新增命名，
+全部为技术标识（英文直白），无航空隐喻词。
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `TaskbarCreatedForwarder` | Windows · 转发器类 | TaskbarCreated 广播转发器（应用层隐藏顶层窗代收广播并重投给 Reactor 的 message-only 托盘回调窗——Explorer 重启后托盘重挂的 Reactor 外部 workaround，包本体不动） | — |
+| `AppIntegrationIds.WindowRestoreEvent` | 跨进程契约 | 裸二次启动的窗口还原信号（`Local\AirLane.WindowRestore` 命名事件；有参激活仍走命令文件通道，语义不变） | — |
+| `ShareTargetActivationBroker.RequestWindowRestore` / `TryConsumeWindowRestore` | 服务方法 | 窗口还原请求的登记与恰好一次消费（壳层激活排水消费后还原前置主窗） | — |

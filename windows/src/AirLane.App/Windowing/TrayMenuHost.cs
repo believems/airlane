@@ -29,6 +29,10 @@ sealed partial class TrayMenuHost : IDisposable
     public TrayMenuHost(IntlAccessor intl)
     {
         _intl = intl;
+        // Explorer 重启会重建任务栏；Reactor 的托盘回调窗收不到
+        // TaskbarCreated 广播（message-only 窗不参与广播投递），由这个
+        // 应用层监听窗代收转发，托盘图标才会被重新注册。
+        TaskbarCreatedForwarder.EnsureStarted();
         _window = ReactorApp.OpenWindow(new WindowSpec
         {
             Key = WindowKey.Of("tray-menu-host"),

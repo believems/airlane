@@ -15,6 +15,7 @@ public static class AppIntegrationIds
     public const string PrimaryInstanceKey = "AirLane.Primary";
     public const string PrimaryInstanceMutex = @"Local\AirLane.App.Primary";
     public const string ActivationCommandEvent = @"Local\AirLane.ActivationCommand";
+    public const string WindowRestoreEvent = @"Local\AirLane.WindowRestore";
     public const string ShareIngestedEvent = @"Local\AirLane.ShareIngested";
     public const string ExplorerShareEvent = @"Local\AirLane.ExplorerShare";
     public const string RunningMutex = @"Local\AirLane.App.Running";

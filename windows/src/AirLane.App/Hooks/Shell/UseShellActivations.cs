@@ -152,6 +152,11 @@ static class ShellActivationHooks
             drainingActivations.Current = true;
             try
             {
+                // 裸二次启动（无 URI/命令可重放）只携带「激活本应用」语义：
+                // 先消费还原请求，再处理可能并列到达的具体激活载荷。
+                if (ShareTargetActivationBroker.TryConsumeWindowRestore())
+                    restoreWindow();
+
                 while (AppCommandActivation.TryDequeue(out var invocation))
                     _ = invocation!();
 

@@ -15,7 +15,14 @@ static class AppCommandActivation
 
     public static void EnqueueLaunch(string? arguments)
     {
-        if (string.IsNullOrWhiteSpace(arguments)) return;
+        if (string.IsNullOrWhiteSpace(arguments))
+        {
+            // 无参启动激活＝对已运行实例的裸二次启动：无可重放内容，语义是
+            // 「激活本应用」。登记还原请求；摄取路径随后激发的 ActivationReceived
+            // 会调度壳层激活排水（UseShellActivations）消费该请求并还原主窗。
+            ShareTargetActivationBroker.RequestWindowRestore();
+            return;
+        }
         if (AppDeepLinks.TryHandle(arguments)) return;
         var runtime = new AppCliRuntime(CliBridge.Get);
         var model = new CliCommandLine(integrated: true, runtime: runtime,

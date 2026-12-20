@@ -15,6 +15,7 @@ static class ShareTargetActivationBroker
     private const string InstanceKey = AppIntegrationIds.PrimaryInstanceKey;
     private const string PrimaryGateName = AppIntegrationIds.PrimaryInstanceMutex;
     private const string ActivationSignalName = AppIntegrationIds.ActivationCommandEvent;
+    private const string WindowRestoreSignalName = AppIntegrationIds.WindowRestoreEvent;
     private const string ActivationCommandFilePattern = "activation-command-*.txt";
     private const string LegacyActivationCommandFileName = "activation-command.txt";
     private const string IngestedEventName = AppIntegrationIds.ShareIngestedEvent;
@@ -35,10 +36,22 @@ static class ShareTargetActivationBroker
     private static Mutex? _primaryGate;
     private static EventWaitHandle? _activationSignal;
     private static RegisteredWaitHandle? _activationWait;
+    private static EventWaitHandle? _windowRestoreSignal;
+    private static RegisteredWaitHandle? _windowRestoreWait;
+    private static int _pendingWindowRestore;
 
     public static event EventHandler? ActivationReceived;
 
     public static bool HasPendingActivations => !PendingPayloads.IsEmpty;
+
+    /// <summary>
+    /// 记录一次「激活本应用」请求：由不带 URI/命令可重放的启动激活发起
+    /// （对已运行实例的裸二次启动）。由壳层激活排水（UseShellActivations）
+    /// 恰好消费一次，还原并前置主窗。
+    /// </summary>
+    public static void RequestWindowRestore() => Volatile.Write(ref _pendingWindowRestore, 1);
+
+    internal static bool TryConsumeWindowRestore() => Interlocked.Exchange(ref _pendingWindowRestore, 0) == 1;
 
     public static async Task<bool> RedirectToPrimaryInstanceAsync(Action? beforePrimaryActivationRead = null)
     {
@@ -101,6 +114,10 @@ static class ShareTargetActivationBroker
         _activationWait = null;
         _activationSignal?.Dispose();
         _activationSignal = null;
+        _windowRestoreWait?.Unregister(null);
+        _windowRestoreWait = null;
+        _windowRestoreSignal?.Dispose();
+        _windowRestoreSignal = null;
         _primaryGate?.Dispose();
         _primaryGate = null;
     }
@@ -149,10 +166,20 @@ static class ShareTargetActivationBroker
                 var commandPath = Path.Combine(AppPlatform.DataDirectory, $"{commandBase}.txt");
                 File.WriteAllLines(stagingPath, arguments);
                 File.Move(stagingPath, commandPath, overwrite: true);
-            }
 
-            using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationSignalName))
-                signal.Set();
+                using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationSignalName))
+                    signal.Set();
+            }
+            else
+            {
+                // A bare relaunch has no arguments to replay: the activation
+                // means "bring the running app to the front". A dedicated
+                // named event carries that signal across the process
+                // boundary; the primary's watcher turns it into a window
+                // restore request.
+                using (var restore = new EventWaitHandle(false, EventResetMode.AutoReset, WindowRestoreSignalName))
+                    restore.Set();
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -174,6 +201,20 @@ static class ShareTargetActivationBroker
         _activationWait = ThreadPool.RegisterWaitForSingleObject(
             _activationSignal,
             static (_, _) => DrainActivationCommands(),
+            null,
+            -1,
+            executeOnlyOnce: false);
+        _windowRestoreSignal = new EventWaitHandle(false, EventResetMode.AutoReset, WindowRestoreSignalName);
+        _windowRestoreWait = ThreadPool.RegisterWaitForSingleObject(
+            _windowRestoreSignal,
+            static (_, _) =>
+            {
+                // A bare relaunch of this already-running instance asked to
+                // activate the app: record the restore request and route it
+                // to the shell activation drain, which restores the window.
+                RequestWindowRestore();
+                ActivationReceived?.Invoke(null, EventArgs.Empty);
+            },
             null,
             -1,
             executeOnlyOnce: false);
