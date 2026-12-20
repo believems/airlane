@@ -300,3 +300,13 @@ docs/superpowers/specs/2026-12-14-intel-usability-design.md 六表 +
 | `TaskbarCreatedForwarder` | Windows · 转发器类 | TaskbarCreated 广播转发器（应用层隐藏顶层窗代收广播并重投给 Reactor 的 message-only 托盘回调窗——Explorer 重启后托盘重挂的 Reactor 外部 workaround，包本体不动） | — |
 | `AppIntegrationIds.WindowRestoreEvent` | 跨进程契约 | 裸二次启动的窗口还原信号（`Local\AirLane.WindowRestore` 命名事件；有参激活仍走命令文件通道，语义不变） | — |
 | `ShareTargetActivationBroker.RequestWindowRestore` / `TryConsumeWindowRestore` | 服务方法 | 窗口还原请求的登记与恰好一次消费（壳层激活排水消费后还原前置主窗） | — |
+
+## 托盘 flyout 失焦修复批命名
+
+托盘 flyout 失焦修复批（展示动画后台线程化＋失焦哨补链）新增命名，全部为
+技术标识（英文直白），无航空隐喻词。
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `TrayFlyoutHost._windowAnimationEpoch` | 私有字段 | HWND 滑行动画代际号（新动画即刻取代在飞旧动画，旧循环下一帧自退——后台线程动画的互斥件） | — |
+| `TrayFlyoutActivationWatcher` | Windows · 前台哨类 | 托盘 flyout 的前台哨（EVENT_SYSTEM_FOREGROUND WinEvent 钩：前台落到 flyout 之外任意窗口即经窗口调度器延迟派发失焦回调——AttachThreadInput 抢前台使 active 态冻结于 flyout、WM_ACTIVATE 不再来、WinUI/Reactor 激活事件双双失明，此为点外部收起链的应用层补链；守卫链复用 TrayFlyoutHost.OnDeactivated；单 flyout 单槽、Closed 摘钩幂等） | — |

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Reactor;
@@ -25,6 +27,9 @@ static partial class TrayFlyoutHost
     private static DateTime _hiddenUtc;
     private static DateTime _shownUtc;
     private static DispatcherQueueTimer? _pendingShowAnimation;
+    // HWND 滑行动画的代际号：新动画（再开/收起）即刻取代在飞旧动画，
+    // 旧循环下一帧自退，杜绝两条循环并发抢挪同一窗口。
+    private static long _windowAnimationEpoch;
 
     // 发送保持开状态机（发送激活期抑制失焦收起；显式收起置 latch；终态释放
     // 尊重 IsPinned）：出站激活沿由 TrayFlyoutStore 重发布驱动（AppShell 进度
@@ -128,17 +133,27 @@ static partial class TrayFlyoutHost
             // UAC-off 时窗口级 WM_DROPFILES 兜底随窗口销毁摘除（Dismiss
             // 只是 Hide，subclass 保留供下次 Show 继续用）。
             WmDropFilesTarget.TryDetach(window.NativeWindow);
+            TrayFlyoutActivationWatcher.TryDetach(window.NativeWindow);
         };
         // UAC-off（XAML 拖拽面失效）时挂窗口级 WM_DROPFILES 兜底：drop
         // 路由到主壳 sink 入发送列表（主窗隐藏则拉起）。TryAttach 自带
         // 窗口线程调度，托盘线程开 flyout 亦安全。
         if (UacPolicy.NativeDropFallbackActive)
             WmDropFilesTarget.TryAttach(window.NativeWindow);
+        // 前台哨：Deactivated 事件对激活转移失明（active 态冻结于 flyout），
+        // EVENT_SYSTEM_FOREGROUND 直看补「点外部收起」链；回调复用
+        // OnDeactivated 守卫链。
+        TrayFlyoutActivationWatcher.TryAttach(
+            window.NativeWindow, () => OnDeactivated(window, EventArgs.Empty));
         Show(window, animate);
     }
 
     private static void Show(ReactorWindow window, bool? animate = null)
     {
+        // 起播戳先行：展示序列中途可能泵入失焦回调（前台哨经调度器派发），
+        // 旧戳会让 250ms 守卫失效、面板刚 Show 即被收起——戳必须在任何
+        // 窗口可见化之前落位，守卫才覆盖整个展示序列。
+        _shownUtc = DateTime.UtcNow;
         StopPendingShowAnimation();
         var shouldAnimate = animate ?? AnimationsEnabled();
         window.Hide();
@@ -150,7 +165,6 @@ static partial class TrayFlyoutHost
         }
 
         FocusFlyout(window);
-        _shownUtc = DateTime.UtcNow;
     }
 
     // 锚托盘图标矩形上方：物理像素直接落位（免 SetPosition 按窗口当前 DPI
@@ -311,6 +325,13 @@ static partial class TrayFlyoutHost
             ? ElementCompositionPreview.GetElementVisual(content)
             : null;
 
+    /// <summary>
+    /// 在后台线程逐帧推进 HWND 滑行（DwmFlush 与合成器同步）。滑动循环
+    /// 绝不能占住 UI 线程：忙等期间消息泵停转，激活/失焦消息全部排队到
+    /// 动画结束才处理——失焦守卫（250ms）拦不住这些迟到消息，面板落地
+    /// 即被排队失焦引爆自收；XAML 首帧提交同样被堵，用户全程看白窗。
+    /// 跨线程 SetWindowPos 的窗口消息由持续泵动的 UI 线程消化，无死锁面。
+    /// </summary>
     private static void StartWindowAnimation(
         nint hwnd,
         int x,
@@ -319,7 +340,8 @@ static partial class TrayFlyoutHost
         TimeSpan duration,
         bool entering)
     {
-        AnimateWindowPosition(hwnd, x, startY, finalY, duration, entering);
+        var epoch = Interlocked.Increment(ref _windowAnimationEpoch);
+        Task.Run(() => AnimateWindowPosition(hwnd, x, startY, finalY, duration, entering, epoch));
     }
 
     private static void AnimateWindowPosition(
@@ -328,10 +350,11 @@ static partial class TrayFlyoutHost
         int startY,
         int finalY,
         TimeSpan duration,
-        bool entering)
+        bool entering,
+        long epoch)
     {
         var started = Stopwatch.GetTimestamp();
-        while (IsWindow(hwnd))
+        while (IsWindow(hwnd) && epoch == Volatile.Read(ref _windowAnimationEpoch))
         {
             var progress = Math.Clamp(
                 Stopwatch.GetElapsedTime(started).TotalMilliseconds / duration.TotalMilliseconds,
