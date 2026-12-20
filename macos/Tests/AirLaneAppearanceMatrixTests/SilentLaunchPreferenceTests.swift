@@ -161,6 +161,7 @@ final class AirLaneSilentLaunchPreferenceTests {
             mediaDestination: "",
             screenshotWatchFolder: "",
             screenshotWatcherStatus: "",
+            screenshotExcludeNamePatterns: [],
             historyLimitPerDirection: 0,
             manualPeers: [],
             trustedPeers: [],

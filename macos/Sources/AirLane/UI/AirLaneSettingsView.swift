@@ -1696,15 +1696,23 @@ struct AirLaneSettingsView: View {
     private func selectCategory(_ category: AirLaneSettingsCategory) {
         guard category != selectedCategory else { return }
 
-        // F3 换页重建窗时序：选中先落（@AppStorage 持久化
-        // airlane.console.selectedCategory.v2）——重建的新窗构建时
-        // selectedCategoryRawValue 已是新页，直接渲染最终页无闪烁；
-        // 通知后投（同步链内发起重建，旧树来不及渲染新页即销毁）。
+        // 换页呈现按架构分派（IL4FDE，同特效智能默认
+        // AirLaneVisualEffectsPreference #if arch(arm64) 先例）：选中
+        // 先落（@AppStorage 持久化 airlane.console.selectedCategory.v2）
+        // 恒执行于门外。Intel slice 追发 F3 换页重建窗通知（同步链内
+        // 发起重建，旧树来不及渲染新页即销毁；重建的新窗构建时
+        // selectedCategoryRawValue 已是新页，直接渲染最终页无闪烁）
+        // ——根治老M 机 macOS 13 换页停摆；ARM slice 不发通知走
+        // SwiftUI 状态直切（@AppStorage 已落触发重渲染+现有
+        // settingsPageEntrance 入场动画）即原生平滑——BOSS 本机 ARM
+        // 无停摆不需要重建。
         selectedCategoryRawValue = category.rawValue
+#if !arch(arm64)
         NotificationCenter.default.post(
             name: .airLaneSettingsPageWillChange,
             object: nil
         )
+#endif
     }
 
     private func selectTransferHistoryFilter(_ filter: AirLaneTransferHistoryFilter) {

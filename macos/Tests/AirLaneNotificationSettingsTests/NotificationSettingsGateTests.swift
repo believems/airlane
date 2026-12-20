@@ -240,6 +240,7 @@ final class AirLaneNotificationSettingsTests {
             mediaDestination: "~/Downloads",
             screenshotWatchFolder: "~/Downloads",
             screenshotWatcherStatus: "Off",
+            screenshotExcludeNamePatterns: [],
             historyLimitPerDirection: 30,
             manualPeers: [],
             trustedPeers: [],

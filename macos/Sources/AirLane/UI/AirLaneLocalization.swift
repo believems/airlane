@@ -227,6 +227,21 @@ enum AirLaneLocalization {
             guard !state.isEmpty else { return nil }
             return "HTTP · \(localized(state.capitalized))"
         }
+        // 组键迁移丢弃摘要（控制台活动详情）：计数与键列表两端动态，
+        // 键列表是技术键形态（favorite:/target:/history: 前缀+键值）原样
+        // 保留；计数部分须全数字，防误吞。
+        let migrationDropTail = " device setting(s) had no matching device and were discarded: "
+        if let tailRange = value.range(of: migrationDropTail) {
+            let countPart = value[..<tailRange.lowerBound]
+            if !countPart.isEmpty, countPart.allSatisfy(\.isNumber) {
+                return "\(countPart) 项设备设置因未匹配到设备而被丢弃：\(value[tailRange.upperBound...])"
+            }
+        }
+        // 截图排除命中详情（控制台活动详情）：文件名与模式两端动态，
+        // 首个 " matched " 分隔（两端均为数据原样保留）。
+        if let matchedRange = value.range(of: " matched ") {
+            return "\(value[..<matchedRange.lowerBound]) 命中模式 \(value[matchedRange.upperBound...])"
+        }
         return nil
     }
 
@@ -612,6 +627,9 @@ enum AirLaneLocalization {
         "Remove exclusion pattern": "移除排除模式",
         "Add exclusion pattern": "添加排除模式",
         "Add pattern, e.g. Screenshot*": "添加模式，如 Screenshot*",
+        "Screenshot Exclusions": "截图排除模式",
+        "Filename patterns (glob: * and ?) that skip automatic sending. Patterns match the whole filename.": "文件名模式（glob，支持 * 与 ?）：命中的截图跳过自动发送。模式匹配整个文件名。",
+        "No patterns — every screenshot is sent.": "暂无模式——所有截图都会发送。",
         "Auto Accept": "自动接受",
         "Approve browser requests without confirmation.": "无需确认即批准浏览器请求。",
         "Require PIN": "需要 PIN",
@@ -631,6 +649,18 @@ enum AirLaneLocalization {
         "Unknown": "未知",
         "Unknown device": "未知设备",
         "Browser": "浏览器",
+        "Device Name": "设备名称",
+        "The name other devices see when discovering this Mac.": "其他设备发现此 Mac 时看到的名称。",
+        "Save device name": "保存设备名称",
+        "Local alias": "本地别名",
+        "Save local alias": "保存本地别名",
+        "Renamed": "已重命名",
+        "Rename device": "重命名设备",
+        "Device settings migrated": "设备设置已迁移",
+        "Device keys with no matching device were discarded:": "以下设备键因未匹配到设备而被丢弃：",
+        "Dismiss": "知道了",
+        "Device keys migrated": "设备键已迁移",
+        "Screenshot skipped by rule": "截图已按规则跳过",
         "Show QR code": "显示二维码",
         "Scan to open": "扫码打开",
         "Close": "关闭",
