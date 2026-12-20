@@ -34,6 +34,9 @@ public sealed class WebShareTokenTests
             var html = await page.Content.ReadAsStringAsync();
             Assert.Contains("prepare-download", html, StringComparison.Ordinal);
             Assert.Contains(Pin, html, StringComparison.Ordinal, "命中 token 的页面内嵌口令（JS 装回 API 请求，免表单）。");
+            // 内嵌形态钉守：JS 字面量必须是合法字符串（引号＋转义，Utf8JsonWriter
+            // 口径）——裸值会让 JS 引用未定义变量、错误转义会破坏装回。
+            Assert.Contains($"const pinKnown = \"{Pin}\";", html, StringComparison.Ordinal);
 
             // 表单形态不出现（免输路径直达文件清单）。
             var session = await PrepareAsync(client, webPort, Pin);

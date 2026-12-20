@@ -1,4 +1,6 @@
+using System.IO;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 
 namespace LocalSendDotNet;
@@ -18,8 +20,22 @@ internal static class WebShareHtml
             : RenderDownload(title, pinRequired, pinKnown, ui);
     }
 
-    private static string PinKnownScript(string? pinKnown) =>
-        pinKnown is null ? "null" : JsonSerializer.Serialize(pinKnown);
+    /// <summary>
+    /// 口令的页内 JSON 字面量（null＝null、字符串＝引号＋转义）：与
+    /// <see cref="WebShareStrings.ToJson"/> 同用 Utf8JsonWriter（NativeAOT/
+    /// trim 安全——反射序列化在 ilc 过 IL2026/IL3050），转义口径与既有行为
+    /// 逐位一致（默认 JavaScriptEncoder，含 HTML 敏感字符 \u 转义）。
+    /// </summary>
+    private static string PinKnownScript(string? pinKnown)
+    {
+        if (pinKnown is null)
+            return "null";
+        using var stream = new MemoryStream();
+        using var writer = new Utf8JsonWriter(stream);
+        writer.WriteStringValue(pinKnown);
+        writer.Flush();
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
 
     private static string RenderDownload(string title, bool pinRequired, string? pinKnown, WebShareStrings ui) => $$"""
         <!DOCTYPE html>
