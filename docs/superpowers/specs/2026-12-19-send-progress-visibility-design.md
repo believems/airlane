@@ -90,6 +90,14 @@ store.actions 转发 main.swift:1059-1063 传 false——窗已开）；交叉
 
 不做：主窗带前台/菜单卡引导/速度与百分比数字/通知 action 按钮。
 
+### 3.1-联动修订（2026-12-19，IL4CYC v4 拍板紧凑 HUD）
+
+BOSS 拍板 Mac 纯进度呈现改**紧凑 HUD 胶囊**（IL4CYC v4 稿）——本节 3.1
+的 presenter 驱动对象从 dropZone 大窗改 **TransferHUDWindow**（拖放预览
+期仍用大窗，落放进入传输后切 HUD）；四件套（token 判据/透传/回调计时器/
+重入单槽）语义不变，仅呈现载体换 HUD；grace 自动隐接收也启用（HUD 不
+常驻目标）。详见 2026-12-19-mac-incoming-dismiss-design.md v4。
+
 ### 3.2 Mac：角标扩出站（决策 31）
 
 - `badgeCount`（main.swift:6828-6832）谓词扩：`direction == .incoming

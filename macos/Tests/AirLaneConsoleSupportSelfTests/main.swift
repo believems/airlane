@@ -391,7 +391,6 @@ func makeStatusMenuGroup(
     title: String = "Phone",
     subtitle: String = "iPhone 15",
     deviceType: String = "mobile",
-    isConflict: Bool = false,
     primaryID: String,
     candidates: [StatusMenuDeviceCandidate]
 ) -> StatusMenuDeviceGroup {
@@ -400,7 +399,6 @@ func makeStatusMenuGroup(
         title: title,
         subtitle: subtitle,
         deviceType: deviceType,
-        isConflict: isConflict,
         primaryID: primaryID,
         candidates: candidates
     )
@@ -635,14 +633,13 @@ func testDeviceCardOrderingAndGroupSeparators() throws {
     )
 }
 
-func testConflictGroupExpansion() throws {
+func testMultiCandidateGroupExpansion() throws {
     let snapshot = makeStatusMenuSnapshot(
         selectedGroupKeys: ["grp-conf"],
         deviceGroups: [
             makeStatusMenuGroup(
                 key: "grp-conf",
                 subtitle: "2 devices",
-                isConflict: true,
                 primaryID: "dev-a",
                 candidates: [
                     makeStatusMenuCandidate(id: "dev-a", actionKey: "act-a", subtitle: "iPhone 15"),
@@ -653,7 +650,7 @@ func testConflictGroupExpansion() throws {
     )
     let rows = StatusMenuRowPlan.rows(for: snapshot)
     let deviceRows = statusMenuDeviceRows(rows)
-    try expect(deviceRows.count == 2, "a conflict group must expand to one row per candidate")
+    try expect(deviceRows.count == 2, "a multi-candidate group must expand to one row per candidate")
     try expect(deviceRows.allSatisfy { $0.title == "Phone" }, "expanded rows keep the group title")
     try expect(deviceRows[0].subtitle == "iPhone 15", "the first expanded row takes its candidate subtitle")
     try expect(deviceRows[1].subtitle == "iPhone 14", "the second expanded row takes its candidate subtitle")
@@ -664,6 +661,19 @@ func testConflictGroupExpansion() throws {
     try expect(deviceRows[1].state == .idle, "the sibling candidate stays idle")
     let conflictHeaderCount = try statusMenuSectionHeaderCount(rows)
     try expect(conflictHeaderCount == 2, "the header count counts expanded rows")
+
+    // 单候选组不分行（多候选判据按候选数，不依赖额外状态位）。
+    let singleSnapshot = makeStatusMenuSnapshot(
+        deviceGroups: [
+            makeStatusMenuGroup(
+                key: "grp-single",
+                primaryID: "dev-a",
+                candidates: [makeStatusMenuCandidate(id: "dev-a", actionKey: "act-a")]
+            )
+        ]
+    )
+    let singleRows = statusMenuDeviceRows(StatusMenuRowPlan.rows(for: singleSnapshot))
+    try expect(singleRows.count == 1, "a single-candidate group renders exactly one row")
 }
 
 func testSearchingRowAppearsOnlyWhenCardIsEmpty() throws {
@@ -1338,7 +1348,7 @@ let tests: [(String, () async throws -> Void)] = [
     ("statusMenuWebShareActiveReplacesWebReceiveRow", testWebShareActiveReplacesWebReceiveRow),
     ("statusMenuWebShareAddressRowBetweenStatusAndStop", testWebShareAddressRowBetweenStatusAndStop),
     ("statusMenuDeviceCardOrderingAndGroupSeparators", testDeviceCardOrderingAndGroupSeparators),
-    ("statusMenuConflictGroupExpansion", testConflictGroupExpansion),
+    ("statusMenuMultiCandidateGroupExpansion", testMultiCandidateGroupExpansion),
     ("statusMenuSearchingRowAppearsOnlyWhenCardIsEmpty", testSearchingRowAppearsOnlyWhenCardIsEmpty),
     ("statusMenuConnectingAndOfflineRowStates", testConnectingAndOfflineRowStates),
     ("statusMenuCanForgetMatrix", testCanForgetMatrix),

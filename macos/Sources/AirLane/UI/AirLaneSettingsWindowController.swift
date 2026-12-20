@@ -1,5 +1,6 @@
 import Cocoa
 import AirLaneConsoleSupport
+import AirLaneRuntimeCore
 import Combine
 import Darwin
 import SwiftUI
@@ -58,6 +59,9 @@ struct AirLaneSettingsDeviceSummary: Identifiable, Hashable {
     let isSelected: Bool
     let isManual: Bool
     let isOnline: Bool
+    /// 设备的本地别名（nil=未设，title 即对端名）：改名行回显与编辑
+    /// 入口共用。
+    let localAlias: String?
 }
 
 enum AirLaneConsoleHealthTone: String, Hashable {
@@ -97,10 +101,33 @@ struct AirLaneTransferSummary: Identifiable, Hashable {
     let canCancel: Bool
     let canRetry: Bool
     let hasAvailableFiles: Bool
+    /// 历史检索投影（HistoryFilter 匹配面）：全量文件名与全量路径（发送
+    /// 取源路径、接收取保存路径）+数值字节量（排序键）。行渲染不消费，
+    /// 仅供设置窗 transfersActivity 搜索过滤。
+    let fileNames: [String]
+    let searchFilePaths: [String]
+    let totalBytes: Int64
 
     var timeLabel: String {
         AirLaneRelativeTimeFormatter.label(since: startedAt)
     }
+}
+
+/// 检索投影适配（与类型同文件声明 Sendable）：设置窗摘要与存储记录共
+/// 用 HistoryFilter 单一纯函数（direction 字符串由 TransferDirection
+/// .rawValue 生成，解码失败仅理论可能，回退 outgoing 保投影完备）。
+extension AirLaneTransferSummary: TransferHistorySearchEntry {
+    var historySearchID: String { id }
+    var historySearchDirection: TransferDirection {
+        TransferDirection(rawValue: direction) ?? .outgoing
+    }
+    var historySearchTitle: String { fileTitle }
+    var historySearchFileNames: [String] { fileNames }
+    var historySearchPeerAlias: String { peerTitle }
+    var historySearchFilePaths: [String] { searchFilePaths }
+    var historySearchPreview: String? { previewText }
+    var historySearchTime: Date { startedAt }
+    var historySearchSize: Int64 { totalBytes }
 }
 
 struct AirLaneManualPeerSummary: Identifiable, Hashable {
@@ -228,6 +255,9 @@ struct AirLaneSettingsSnapshot: Equatable {
     var mediaDestination: String
     var screenshotWatchFolder: String
     var screenshotWatcherStatus: String
+    /// 截图同步排除模式列表（glob，`*`/`?`）：自动化区编辑列表的数
+    /// 源；空列表＝维持全发。
+    var screenshotExcludeNamePatterns: [String]
     var historyLimitPerDirection: Int
     var manualPeers: [AirLaneManualPeerSummary]
     var trustedPeers: [AirLaneTrustedPeerSummary]
@@ -236,6 +266,12 @@ struct AirLaneSettingsSnapshot: Equatable {
     /// false（分区显示状态行禁列清单）。
     var rememberedPins: [AirLaneRememberedPinSummary]
     var isPeerPinStorageAvailable: Bool
+    /// 本机自别名（effectiveSelfAlias 快照——设置页 Identity「设备名
+    /// 称」输入行的回显值；对端可见）。
+    var deviceSelfAlias: String = ""
+    /// 组键迁移丢弃的一次性摘要（键名列表；空=无待呈摘要；用户确认
+    /// 后清除）。
+    var deviceMigrationNotice: [String] = []
     var webShare: AirLaneWebShareSummary
     /// 传输监听终态失败文案（webShare.listenError 同范式）：设置页网络
     /// 节警告行呈现；nil＝无失败。
@@ -256,6 +292,9 @@ final class AirLaneSettingsStore: ObservableObject {
     struct Actions {
         let setClipboardSyncEnabled: (Bool) -> Void
         let setScreenshotSyncEnabled: (Bool) -> Void
+        /// 截图同步排除模式整表回写（glob 模式列表；写入经配置归一化
+        /// 幂等去空）。
+        let setScreenshotExcludeNamePatterns: ([String]) -> Void
         let setLaunchAtLoginEnabled: (Bool) -> Void
         let setCompatibilityModeEnabled: (Bool) -> Void
         let setLanguage: (String) -> Void
@@ -298,6 +337,12 @@ final class AirLaneSettingsStore: ObservableObject {
         let revokeTrustedPeer: (String) -> Void
         let clearRememberedPin: (String) -> Void
         let removeManualPeer: (String) -> Void
+        /// 设置自别名（设备名称输入行提交）：空串清除自别名回退电脑名。
+        let setDeviceSelfAlias: (String) -> Void
+        /// 设备本地别名编辑（键=设备组键；空串清除别名回退对端名）。
+        let setDeviceAlias: (String, String) -> Void
+        /// 迁移摘要确认（一次性摘要清除）。
+        let dismissDeviceMigrationNotice: () -> Void
         let selectDownloadDestination: () -> Void
         let selectMediaDestination: () -> Void
         let cancelTransfer: (String) -> Void

@@ -17,6 +17,9 @@ final class WebShareServer: @unchecked Sendable {
     private let service: WebShareService
     private let alias: String
     private let port: UInt16
+    /// 服务日志出口：默认走全局 logTransfer；自测注入捕获以断言 /t/
+    /// 路径令牌段的脱敏形态（口令本体不落日志）。
+    private let log: @Sendable (String) -> Void
     private var listener: WebShareListener?
     private weak var transferServer: HTTPTransferServer?
 
@@ -24,10 +27,16 @@ final class WebShareServer: @unchecked Sendable {
     /// through the console activity channel.
     var onStartFailed: (@Sendable (Error) -> Void)?
 
-    init(service: WebShareService, alias: String, port: UInt16 = NetworkPorts.webSharePort) {
+    init(
+        service: WebShareService,
+        alias: String,
+        port: UInt16 = NetworkPorts.webSharePort,
+        log: @escaping @Sendable (String) -> Void = logTransfer
+    ) {
         self.service = service
         self.alias = alias
         self.port = port
+        self.log = log
     }
 
     /// Redirects browser uploads into the receive pipeline of the transfer
@@ -53,13 +62,13 @@ final class WebShareServer: @unchecked Sendable {
             throw error
         }
         self.listener = listener
-        logTransfer("🌐 Web share server listening on port \(port) via BSD sockets.")
+        log("🌐 Web share server listening on port \(port) via BSD sockets.")
     }
 
     func stop() {
         listener?.stop()
         listener = nil
-        logTransfer("🌐 Web share server stopped.")
+        log("🌐 Web share server stopped.")
     }
 
     var isListening: Bool {
@@ -100,7 +109,7 @@ final class WebShareServer: @unchecked Sendable {
 
                 guard let header = headerData,
                       let requestInfo = HTTPRequestParser.parseHeader(header) else {
-                    logTransfer("⚠️ [WebShare] Malformed HTTP header from \(connection.remoteDescription).")
+                    log("⚠️ [WebShare] Malformed HTTP header from \(connection.remoteDescription).")
                     connection.close()
                     return
                 }
@@ -179,7 +188,7 @@ final class WebShareServer: @unchecked Sendable {
                 connection.close()
                 return
             } catch {
-                logTransfer("🔌 [WebShare] Connection \(connection.remoteDescription) ended: \(error.localizedDescription)")
+                log("🔌 [WebShare] Connection \(connection.remoteDescription) ended: \(error.localizedDescription)")
                 connection.close()
                 return
             }
@@ -196,12 +205,14 @@ final class WebShareServer: @unchecked Sendable {
         body: Data,
         remoteIP: String
     ) async -> WebShareResponse {
-        logTransfer("📥 [WebShare] \(method) \(path)")
+        log("📥 [WebShare] \(method) \(Self.redactedPathForLogging(path))")
 
         switch path {
         case "/":
             guard method == "GET" else { return .notFound() }
             return await handleIndex()
+        case let tokenPath where tokenPath.hasPrefix("/t/"):
+            return await handleTokenIndex(path: tokenPath, method: method, remoteIP: remoteIP)
         case "/api/localsend/v2/prepare-download":
             guard method == "POST" else { return .notFound() }
             return await handlePrepareDownload(
@@ -226,20 +237,55 @@ final class WebShareServer: @unchecked Sendable {
                 pin: queryParams["pin"]
             )
         default:
-            logTransfer("⚠️ [WebShare] Unknown route: \(path)")
+            log("⚠️ [WebShare] Unknown route: \(Self.redactedPathForLogging(path))")
             return .notFound()
         }
+    }
+
+    /// 路由日志的路径脱敏：`/t/` 前缀的路径令牌段整段打码为
+    /// `/t/<redacted>`（口令本体即令牌，不落日志）；其余路径原样输出。
+    static func redactedPathForLogging(_ path: String) -> String {
+        path.hasPrefix("/t/") ? "/t/<redacted>" : path
+    }
+
+    /// /t/{token} 路径令牌门（决策 27）：路由只匹配单段非空 token（空
+    /// 段与多段路径 404，非 GET 同 404——与参考实现的段路由不匹配形
+    /// 态一致）；token 经一次百分号解码后走 `authorizeBrowserToken` 同
+    /// 门验证——命中出内嵌口令页（JS 装回 API 请求，免表单）、错 token
+    /// 以表单形态出页供当场改输、锁定窗口 429；口令未启用视同根路径
+    /// （任意旧 token 出无门页）。
+    private func handleTokenIndex(path: String, method: String, remoteIP: String) async -> WebShareResponse {
+        let state = await service.snapshot()
+        guard state.active, method == "GET" else { return .notFound() }
+        let rawToken = String(path.dropFirst(3))
+        guard !rawToken.isEmpty, !rawToken.contains("/") else { return .notFound() }
+        let token = rawToken.removingPercentEncoding ?? rawToken
+        guard !token.isEmpty else { return .notFound() }
+
+        let verdict = await service.authorizeBrowserToken(address: remoteIP, token: token)
+        if verdict.authorized {
+            return indexResponse(state: state, pinKnown: state.pin != nil ? token : nil)
+        }
+        if verdict.rateLimited {
+            return WebShareResponse(statusCode: 429, body: Data("Too Many Requests".utf8))
+        }
+        return indexResponse(state: state, pinKnown: nil)
     }
 
     private func handleIndex() async -> WebShareResponse {
         let state = await service.snapshot()
         guard state.active else { return .notFound() }
+        return indexResponse(state: state, pinKnown: nil)
+    }
+
+    private func indexResponse(state: WebShareState, pinKnown: String?) -> WebShareResponse {
         let strings = WebSharePageStrings.forCurrentUILanguage()
         let html = WebShareHtml.render(
             title: alias,
             pinRequired: state.pin != nil,
             mode: state.mode,
-            strings: strings
+            strings: strings,
+            pinKnown: pinKnown
         )
         return WebShareResponse(statusCode: 200, contentType: "text/html; charset=utf-8", body: Data(html.utf8))
     }
@@ -269,7 +315,7 @@ final class WebShareServer: @unchecked Sendable {
             let data = (try? JSONEncoder().encode(payload)) ?? Data()
             return WebShareResponse(statusCode: 200, contentType: "application/json", body: data)
         } catch let failure as WebSharePinFailure {
-            return Self.pinFailureResponse(failure)
+            return pinFailureResponse(failure)
         } catch {
             return .internalServerError()
         }
@@ -295,7 +341,7 @@ final class WebShareServer: @unchecked Sendable {
                 return .notFound()
             }
 
-            logTransfer("📤 [WebShare] Sending \(offered.file.fileName) to session \(sessionId).")
+            log("📤 [WebShare] Sending \(offered.file.fileName) to session \(sessionId).")
             let encodedName = offered.file.fileName.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? offered.file.fileName
             let quotedName = offered.file.fileName.replacingOccurrences(of: "\"", with: "%22")
             return WebShareResponse(
@@ -309,7 +355,7 @@ final class WebShareServer: @unchecked Sendable {
                 fileSize: offered.file.size
             )
         } catch let failure as WebSharePinFailure {
-            return Self.pinFailureResponse(failure)
+            return pinFailureResponse(failure)
         } catch {
             return .internalServerError()
         }
@@ -373,7 +419,7 @@ final class WebShareServer: @unchecked Sendable {
                 body: raw.body
             )
         } catch let failure as WebSharePinFailure {
-            return Self.pinFailureResponse(failure)
+            return pinFailureResponse(failure)
         } catch {
             return .internalServerError()
         }
@@ -395,7 +441,16 @@ final class WebShareServer: @unchecked Sendable {
             readChunk: { maxLength in try connection.receive(maxLength: maxLength) },
             readLine: { buffer in try Self.readLine(from: connection, buffer: &buffer) }
         )
-        return WebShareResponse(statusCode: raw.statusCode, contentType: "application/json", body: raw.body)
+        var response = WebShareResponse(statusCode: raw.statusCode, contentType: "application/json", body: raw.body)
+        // 上传早失败（claim 校验 403/参数缺失 400/尺寸不符 400 等——在
+        // 请求体消费前返回）不保证耗尽已声明请求体：keep-alive 连接上
+        // 的残留体会使同连接的后续请求解析错位（客户端连接池复用即触
+        // 发）。非 2xx 一律断连兜底——响应先落线再关连接，客户端换新
+        // 连接重试，语义不变；成功路径体已流式读尽，维持 keep-alive。
+        if !(200...299).contains(response.statusCode) {
+            response.forceClose = true
+        }
+        return response
     }
 
     // MARK: - Streaming
@@ -423,13 +478,13 @@ final class WebShareServer: @unchecked Sendable {
 
     // MARK: - Helpers
 
-    private static func pinFailureResponse(_ failure: WebSharePinFailure) -> WebShareResponse {
+    private func pinFailureResponse(_ failure: WebSharePinFailure) -> WebShareResponse {
         switch failure {
         case .unauthorized:
-            logTransfer("🔐 [WebShare] PIN rejected for a browser request.")
+            log("🔐 [WebShare] PIN rejected for a browser request.")
             return WebShareResponse(statusCode: 401, body: Data())
         case .rateLimited:
-            logTransfer("🔒 [WebShare] Browser PIN attempts rate limited.")
+            log("🔒 [WebShare] Browser PIN attempts rate limited.")
             return WebShareResponse(statusCode: 429, body: Data())
         }
     }

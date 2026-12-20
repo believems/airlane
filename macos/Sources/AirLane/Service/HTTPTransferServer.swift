@@ -123,7 +123,10 @@ private struct CompletedReceiverSession: Sendable {
 
 actor HTTPTransferServer {
     private let fingerprint: String
-    private let alias = Host.current().localizedName ?? "Mac Headless"
+    /// 对端可见的本机设备名（/api/v2/info 与 register 响应的 alias 字段
+    /// ——协议自由取值字段）：装配层注入（配置自别名>电脑名），设置窗
+    /// 改名经 `setAlias` 即时生效。
+    private var alias: String
     private let deviceModel = "macOS"
     private let deviceType = DeviceType.desktop
     private var macAddress: String? { LocalNetworkIdentity.primaryHardwareAddress() }
@@ -219,13 +222,23 @@ actor HTTPTransferServer {
     init(
         port: UInt16 = NetworkPorts.transferPort,
         fingerprint: String,
+        alias: String? = nil,
         transferCoordinator: TransferCoordinator = TransferCoordinator()
     ) {
         self.port = port
         self.fingerprint = fingerprint
+        self.alias = alias ?? Host.current().localizedName ?? "Mac Headless"
         self.transferCoordinator = transferCoordinator
     }
-    
+
+    /// 本机设备名更新（设置窗改名路径）：后续 /info 与 register 响应即
+    /// 携带新值。
+    func setAlias(_ newAlias: String) {
+        let trimmed = newAlias.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        alias = trimmed
+    }
+
     // --- Actor Isolated Logic ---
     
     func triggerProgress(sessionID: String, _ progress: Double) {

@@ -11,8 +11,6 @@ private enum DropZoneMetrics {
     static let contentCornerRadius: CGFloat = 16
     static let contentInnerPadding: CGFloat = 10
     static let dragExitCleanupDelay: TimeInterval = 0.6
-    static let statusItemGap: CGFloat = 10
-    static let screenEdgePadding: CGFloat = 8
 }
 
 /// DropZone 面板收发方向呈现态：单槽状态标签的方向消歧口径——
@@ -639,6 +637,14 @@ class DropZoneWindow: NSPanel {
         dropView.isAcceptingDragSession
     }
 
+    /// 落放形态切换入口：显式清 drag session 接受态（didPerformDrop 时
+    /// 点 drag session 已 AppKit 收尾，清位后 hide 不再被接受态守卫拦
+    /// 截）。残留状态合同：只清 isAcceptingDragSession——isPerformingDrop
+    /// 与 transferDirection 保留（批次收尾由 HUD 接管呈现后复位）。
+    func cancelDragSession() {
+        dropView.cancelDragSession()
+    }
+
     var isHoveringDropTarget: Bool {
         dropView.isPreviewHovering || dropView.isAcceptingDragSession
     }
@@ -789,97 +795,15 @@ class DropZoneWindow: NSPanel {
         }
     }
     
-    private func clampWindowOrigin(_ origin: NSPoint, to visibleFrame: NSRect) -> NSPoint {
-        let minX = visibleFrame.minX + DropZoneMetrics.screenEdgePadding
-        let maxX = max(minX, visibleFrame.maxX - self.frame.width - DropZoneMetrics.screenEdgePadding)
-        let minY = visibleFrame.minY + DropZoneMetrics.screenEdgePadding
-        let maxY = max(minY, visibleFrame.maxY - self.frame.height - DropZoneMetrics.screenEdgePadding)
-        return NSPoint(
-            x: min(max(origin.x, minX), maxX),
-            y: min(max(origin.y, minY), maxY)
-        )
-    }
-
-    private func screenContaining(_ point: NSPoint) -> NSScreen? {
-        NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
-    }
-
-    private func isReasonableAnchorFrame(_ frame: NSRect, within screenFrame: NSRect) -> Bool {
-        guard frame.width > 0, frame.height > 0 else { return false }
-        guard frame.intersects(screenFrame.insetBy(dx: -80, dy: -80)) else { return false }
-        let topBandHeight = max(96.0, NSStatusBar.system.thickness * 3)
-        return frame.maxY >= screenFrame.maxY - topBandHeight
-    }
-
-    private func syntheticAnchorFrame(around point: NSPoint) -> NSRect {
-        NSRect(x: point.x - 11, y: point.y - 11, width: 22, height: 22)
-    }
-
+    // 锚定几何链（clampWindowOrigin/锚点解析）与 HUD 胶囊共享单源：
+    // FloatingPanelAnchoring——两形态同锚同钳，落放切换不跳位。
     private func resolveTargetOrigin(under statusItem: NSStatusItem) -> NSPoint? {
-        if let button = statusItem.button, let window = button.window {
-            let frameInWindow = button.convert(button.bounds, to: nil)
-            let buttonFrame = window.convertToScreen(frameInWindow)
-            let statusWindowFrame = window.frame
-            let anchorPoint = NSPoint(x: buttonFrame.midX, y: buttonFrame.midY)
-            let statusWindowMidPoint = NSPoint(x: statusWindowFrame.midX, y: statusWindowFrame.midY)
-            let screen = preferredAnchorPoint.flatMap(screenContaining)
-                ?? screenContaining(anchorPoint)
-                ?? screenContaining(statusWindowMidPoint)
-                ?? window.screen
-                ?? NSScreen.main
-            let screenFrame = screen?.frame ?? .zero
-            let visibleFrame = screen?.visibleFrame ?? screenFrame
-            let anchorFrame: NSRect
-            if isReasonableAnchorFrame(buttonFrame, within: screenFrame) {
-                anchorFrame = buttonFrame
-            } else if let preferredAnchorPoint,
-                      screenContaining(preferredAnchorPoint) === screen {
-                anchorFrame = syntheticAnchorFrame(around: preferredAnchorPoint)
-                FileLogger.log("📐 DropZoneWindow using preferredAnchorPoint because status item frame looks invalid: buttonFrame=\(buttonFrame.debugDescription), preferredAnchorPoint=\(preferredAnchorPoint)")
-            } else if isReasonableAnchorFrame(statusWindowFrame, within: screenFrame) {
-                anchorFrame = statusWindowFrame
-                FileLogger.log("📐 DropZoneWindow using status item window frame because converted buttonFrame looks invalid: buttonFrame=\(buttonFrame.debugDescription), windowFrame=\(statusWindowFrame.debugDescription)")
-            } else {
-                let fallbackPoint = preferredAnchorPoint ?? NSPoint(x: visibleFrame.midX, y: screenFrame.maxY - (NSStatusBar.system.thickness / 2))
-                anchorFrame = syntheticAnchorFrame(around: fallbackPoint)
-                FileLogger.log("📐 DropZoneWindow falling back to synthetic drag anchor because both buttonFrame and windowFrame look invalid: buttonFrame=\(buttonFrame.debugDescription), windowFrame=\(statusWindowFrame.debugDescription), preferredAnchorPoint=\(String(describing: preferredAnchorPoint)), visibleFrame=\(visibleFrame.debugDescription)")
-            }
-            let desiredOrigin = NSPoint(
-                x: anchorFrame.midX - (self.frame.width / 2),
-                y: anchorFrame.minY - self.frame.height - DropZoneMetrics.statusItemGap
-            )
-            let clampedOrigin = clampWindowOrigin(desiredOrigin, to: visibleFrame)
-            if abs(desiredOrigin.x - clampedOrigin.x) > 0.5 || abs(desiredOrigin.y - clampedOrigin.y) > 0.5 {
-                FileLogger.log("📐 DropZoneWindow clamped origin from (\(desiredOrigin.x), \(desiredOrigin.y)) to (\(clampedOrigin.x), \(clampedOrigin.y)); anchorFrame=\(anchorFrame.debugDescription), visibleFrame=\(visibleFrame.debugDescription)")
-            }
-            return clampedOrigin
-        }
-
-        if let preferredAnchorPoint {
-            let screen = screenContaining(preferredAnchorPoint) ?? NSScreen.main
-            let visibleFrame = screen?.visibleFrame ?? screen?.frame ?? .zero
-            let desiredOrigin = NSPoint(
-                x: preferredAnchorPoint.x - (self.frame.width / 2),
-                y: visibleFrame.maxY - self.frame.height - DropZoneMetrics.screenEdgePadding
-            )
-            let clampedOrigin = clampWindowOrigin(desiredOrigin, to: visibleFrame)
-            FileLogger.log("📐 DropZoneWindow using preferredAnchorPoint fallback: point=\(preferredAnchorPoint), origin=\(clampedOrigin)")
-            return clampedOrigin
-        }
-        
-        FileLogger.log("⚠️ DropZoneWindow: No status item frame found. Using fallback.")
-        if let screen = NSScreen.main {
-            let visibleFrame = screen.visibleFrame
-            let fallback = NSRect(x: visibleFrame.maxX - 40, y: visibleFrame.maxY - 10, width: 22, height: 22)
-            let desiredOrigin = NSPoint(
-                x: fallback.midX - (self.frame.width / 2),
-                y: fallback.minY - self.frame.height - DropZoneMetrics.statusItemGap
-            )
-            return clampWindowOrigin(desiredOrigin, to: visibleFrame)
-        }
-        
-        FileLogger.log("❌ DropZoneWindow: Could not determine target frame.")
-        return nil
+        FloatingPanelAnchoring.resolveTargetOrigin(
+            panelSize: self.frame.size,
+            preferredAnchorPoint: preferredAnchorPoint,
+            statusItem: statusItem,
+            owner: "DropZoneWindow"
+        )
     }
     
     /// Drag 开始时预热窗口：先完成定位和 orderFront，但保持不可见。

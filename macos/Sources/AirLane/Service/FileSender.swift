@@ -114,7 +114,10 @@ actor FileSender {
         }
     }
 
-    private let alias = Host.current().localizedName ?? "AirLane"
+    /// 对端可见的本机设备名（prepare-upload 请求 info 的 alias 字段——
+    /// 协议自由取值字段）：装配层注入（配置自别名>电脑名），设置窗改名
+    /// 经 `setAlias` 即时生效。
+    private var alias: String
     private let deviceModel = "macOS"
     private let deviceType = DeviceType.desktop
     private let myFingerprint: String
@@ -154,17 +157,27 @@ actor FileSender {
 
     init(
         fingerprint: String,
+        alias: String? = nil,
         localProtocol: ProtocolType = .https,
         transferCoordinator: TransferCoordinator = TransferCoordinator(),
         artifactStore: TransferArtifactStore? = nil,
         queue: OutboundTransferQueue = OutboundTransferQueue()
     ) {
         self.myFingerprint = fingerprint
+        self.alias = alias ?? Host.current().localizedName ?? "AirLane"
         self.localProtocol = localProtocol
         self.transferCoordinator = transferCoordinator
         self.artifactStore = artifactStore
         self.queue = queue
         self.appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+    }
+
+    /// 本机设备名更新（设置窗改名路径）：后续发送请求的 info 即携带新
+    /// 值。
+    func setAlias(_ newAlias: String) {
+        let trimmed = newAlias.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        alias = trimmed
     }
 
     /// 进度消费走 RuntimeEventHub 事件驱动（transferChanged 按 ID 路

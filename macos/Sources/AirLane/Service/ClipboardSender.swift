@@ -9,7 +9,12 @@ actor ClipboardSender {
     }
 
     @discardableResult
-    func sendText(_ text: String, to device: Device, pinPolicy: PinPromptPolicy = .prompt) async throws -> UUID? {
+    func sendText(
+        _ text: String,
+        to device: Device,
+        pinPolicy: PinPromptPolicy = .prompt,
+        batchScope: UUID? = nil
+    ) async throws -> UUID? {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
@@ -20,12 +25,18 @@ actor ClipboardSender {
             previewText: text,
             source: .clipboard,
             to: device,
-            pinPolicy: pinPolicy
+            pinPolicy: pinPolicy,
+            batchScope: batchScope
         )
     }
 
     @discardableResult
-    func sendImage(_ imageData: Data, to device: Device, pinPolicy: PinPromptPolicy = .prompt) async throws -> UUID {
+    func sendImage(
+        _ imageData: Data,
+        to device: Device,
+        pinPolicy: PinPromptPolicy = .prompt,
+        batchScope: UUID? = nil
+    ) async throws -> UUID {
         try await fileSender.sendData(
             imageData,
             fileName: "clipboard.png",
@@ -33,7 +44,8 @@ actor ClipboardSender {
             previewText: nil,
             source: .clipboardImage,
             to: device,
-            pinPolicy: pinPolicy
+            pinPolicy: pinPolicy,
+            batchScope: batchScope
         )
     }
 }

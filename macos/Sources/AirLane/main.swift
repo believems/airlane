@@ -14,7 +14,7 @@ import UserNotifications
 import Darwin
 
 @MainActor
-class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMenuDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMenuDelegate, OutboundBatchPresenterHost {
     var statusItem: NSStatusItem!
     private let appStartedAt = Date()
     
@@ -22,7 +22,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     // Persistent Fingerprint (Will be overwritten by real cert fingerprint)
     var fingerprint: String = UUID().uuidString
     
-    lazy var discoveryService = UDPDiscoveryService(fingerprint: fingerprint, protocolType: preferredLocalProtocol)
+    lazy var discoveryService = UDPDiscoveryService(
+        fingerprint: fingerprint,
+        alias: effectiveSelfAlias,
+        protocolType: preferredLocalProtocol
+    )
     let runtimeEvents = RuntimeEventHub()
     lazy var transferCoordinator = TransferCoordinator(events: runtimeEvents)
     let runtimeConfigurationStore = RuntimeConfigurationStore(
@@ -68,23 +72,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     private var runtimeEventTask: Task<Void, Never>?
     private var runtimeConfigurationSaveTask: Task<Void, Never>?
     var runtimeTransfersByID: [UUID: TransferRecord] = [:]
-    /// 活跃拖放批次句柄：批次任务存活期间，经 transferChanged 事件按
-    /// ID 收集的批内会话集合与最新有进度事件的焦点会话——驱动 dropZone
-    /// 批次聚合进度（进度消费为事件驱动按 ID 路由，规避单回调在多会话
-    /// 下后设者覆盖前者的互串缺陷）。
-    private var dropBatchSessionIDs: Set<UUID> = []
-    private var dropBatchFocusSessionID: UUID?
-    private var isDropBatchRunning = false
-    /// 当前拖放批次的批代 token：didPerformDrop 生成、批次收尾清空——
-    /// 非 nil ⟺ isDropBatchRunning。批内会话构造时透传该 token，DropZone
-    /// 面板挂点（接受/取消回调门、事件桥入批）以「source 为 dropZone 且
-    /// token 匹配当前批」判会话归属：批外 dropZone 会话（控制台重试，
-    /// token 为 nil）不再误入当前批——不误取消批次计时器、不误置接受
-    /// 位、不误弹 Cancelled、不污染聚合进度。
-    private var dropBatchScope: UUID?
-    /// 拖放批次接受位（批次专属）：8s 宽限计时只读本位，不读收发共用
-    /// 状态——接收会话进行不阻断拖放批次的面板后台化。
-    private var isDropBatchAccepted = false
+    /// 出站批次呈现生命周期 presenter：单槽批次句柄、8 秒宽限后台化与
+    /// 120 秒安全网计时器、接受/取消回调接线、聚合进度刷新与收尾三态
+    /// 呈现——拖放与菜单发起两入口共用；批次归属按批代 token 匹配，
+    /// 呈现载体（现役 dropZone 悬浮窗）经协议注入可替换。
+    let outboundBatchPresenter = OutboundBatchPresenter()
     private var runtimeHistory: [TransferRecord] = []
     private var runtimeLogTail: [String] = []
     private var transferServerHealth = TransferServerHealthSnapshot(
@@ -115,6 +107,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     private var activePowerAssertionReasons: Set<String> = []
     lazy var transferServer = HTTPTransferServer(
         fingerprint: fingerprint,
+        alias: effectiveSelfAlias,
         transferCoordinator: transferCoordinator
     )
     let webShareService = WebShareService()
@@ -128,6 +121,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     let outboundTransferQueue = OutboundTransferQueue()
     lazy var fileSender = FileSender(
         fingerprint: fingerprint,
+        alias: effectiveSelfAlias,
         localProtocol: preferredLocalProtocol,
         transferCoordinator: transferCoordinator,
         artifactStore: transferArtifactStore,
@@ -145,6 +139,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     
     // UI Components
     var dropZoneWindow: DropZoneWindow!
+    /// 传输进度紧凑 HUD 胶囊：出站批次（presenter 协议驱动）与接收会话
+    /// （HUD 专属会话接口，宽限/终态自隐独立路径）的纯进度呈现载体；
+    /// dropZone 大窗收缩为拖放预览载体（预览期 HUD 抑制、落放切换时序
+    /// 见 didPerformDrop）。
+    var transferHUDWindow: TransferHUDWindow!
     var isRequestingInBackground = false
     var isStatusMenuOpen = false
     var pendingStatusMenuRefresh = false
@@ -302,13 +301,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     }
     
     let broadcastSelectionKey = "broadcast"
+    /// 单选遗留键（复合键形态）：v1 设备 ID 迁移路径读取，v3 之后不再
+    /// 写入。
     private let selectedGroupKeyStorage = "selected_device_group_key_v2"
-    private let selectedGroupKeysStorage = "selected_device_group_keys_v3"
-    private let historyGroupKeysStorage = "history_device_group_keys_v2"
-    private let preferredGroupCandidateStorage = "preferred_device_ids_by_group_v2"
+    /// 多选集合事实源（键形态：HTTPS 对端=归一化指纹、HTTP 对端=复合
+    /// 键）。属性初始化读 v4；v4 缺失时读 v3 旧键装入，形态升级由启动
+    /// 迁移器按当前设备完成。
+    private let selectedGroupKeysStorage = "selected_device_group_keys_v4"
+    private let legacySelectedGroupKeysStorage = "selected_device_group_keys_v3"
+    /// 记忆设备历史键（与组键同族形态；v2 旧键由启动迁移器接管升级）。
+    private let historyGroupKeysStorage = "history_device_group_keys_v3"
+    private let legacyHistoryGroupKeysStorage = "history_device_group_keys_v2"
     private let localProtocolPreferenceStorage = "local_protocol_preference_v2"
     private let knownDiscoveryHostsStorage = "known_discovery_hosts_v1"
-    let deviceConflictOnlineWindow: TimeInterval = 90.0
+    /// 一次性迁移摘要标记：键迁移丢弃的收藏/多选/历史键列表，用户确认
+    /// 后清除；空/缺失=无待呈摘要。
+    private let deviceKeyMigrationNoticeStorage = "device_group_key_migration_notice_v1"
     let deviceOnlineTimeout: TimeInterval = 75.0
     private let offlineDeviceTimeout: TimeInterval = 120.0
     private let selectedTargetRecoveryInterval: TimeInterval = 30.0
@@ -316,16 +324,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     private let knownHostRetentionInterval: TimeInterval = 900.0
     // 上游 AirSend 的 Android 伴生仓（vendored fork 指向来源，非 AirLane 自有仓）
     private let androidCompanionRepository = "https://github.com/Avi7ii/AirSend"
-    
+
     var devices: [String: Device] = [:] {
         didSet {
             saveDevices()
-            dropStalePreferredDeviceIds()
             publishPreferredDiscoveryHostsIfActive()
             updateDiscoveryTimers()
             refreshSettingsWindowIfNeeded()
         }
     }
+
+    /// 键形态迁移（UserDefaults 面）的丢弃收集：配置面迁移完成后合并
+    /// 落一次性摘要与持久活动。
+    private var pendingDeviceKeyMigrationDrops: [String] = []
     
     // Legacy keys kept for one compatibility cycle.
     private var legacyHistoryDeviceIds: Set<String> {
@@ -347,14 +358,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             UserDefaults.standard.set(Array(newValue), forKey: historyGroupKeysStorage)
         }
     }
-    
-    var preferredDeviceIdsByGroup: [String: String] = {
-        UserDefaults.standard.dictionary(forKey: "preferred_device_ids_by_group_v2") as? [String: String] ?? [:]
-    }() {
-        didSet {
-            UserDefaults.standard.set(preferredDeviceIdsByGroup, forKey: preferredGroupCandidateStorage)
-        }
-    }
 
     private var knownDiscoveryHosts: [String] {
         get {
@@ -365,24 +368,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             publishPreferredDiscoveryHostsIfActive()
         }
     }
-    
-    // Selection state: 多选集合（v3 键，"broadcast" 是合法成员）。启动时
-    // 经 DeviceSelectionMigration 迁移：v3 数组非空原样读取；否则旧 v2
-    // 单选键包单元素集合，命中即回写 v3 并清 v2 键；两者皆无保持广播
-    // 默认（等价现状 ?? "broadcast"）。
+
+    // Selection state: 多选集合（键形态：HTTPS 对端=归一化指纹、HTTP
+    // 对端=复合键，"broadcast" 是合法成员）。启动时属性初始化读 v4；
+    // v4 缺失时读 v3 旧键（复合键形态）装入——键形态升级（复合键→指纹
+    // 键）需要当前设备事实，由启动迁移器 migrateDeviceGroupKeys 完成
+    // （v1 设备 ID 与 v2 单选键的更早迁移同样在启动路径先行接管）。
     var selectedDeviceGroupKeys: Set<String> = {
-        // 属性初始化早于 self 可用，键名用字面量（与原 v2 读法一致）。
+        // 属性初始化早于 self 可用，键名用字面量。
         let defaults = UserDefaults.standard
+        let v4Value = defaults.stringArray(forKey: "selected_device_group_keys_v4")
         let v3Value = defaults.stringArray(forKey: "selected_device_group_keys_v3")
         let legacyValue = defaults.string(forKey: "selected_device_group_key_v2")
-        let migrated = DeviceSelectionMigration.migratedKeys(v3Value: v3Value, legacyValue: legacyValue)
-        let v3IsAuthoritative = !(v3Value ?? []).isEmpty
-        let legacyMigrationHit = !v3IsAuthoritative && legacyValue != nil
-        if legacyMigrationHit {
-            // 迁移命中：回写 v3 数组并清 v2 键——v2 键不再写入。
-            defaults.set(migrated, forKey: "selected_device_group_keys_v3")
-            defaults.removeObject(forKey: "selected_device_group_key_v2")
-        }
+        let migrated = DeviceSelectionMigration.migratedKeys(
+            v4Value: v4Value,
+            v3Value: v3Value,
+            legacyValue: legacyValue
+        )
         return migrated.isEmpty ? ["broadcast"] : Set(migrated)
     }() {
         didSet {
@@ -432,18 +434,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             refreshOpenMenuRowStates()
         }
     }
-    
-    func normalizeGroupComponent(_ raw: String?) -> String {
-        let value = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if value.isEmpty {
-            return "unknown"
-        }
-        let collapsed = value.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-        return collapsed
-    }
-    
+
     func shortFingerprint(_ id: String) -> String {
         String(id.suffix(6))
+    }
+
+    /// 对端可见的本机设备名：配置自别名（deviceSelfAlias）> 电脑名。
+    /// announce/register（协议自由取值字段）、Web 分享页与发送请求的
+    /// 设备名统一取此源，设置窗改名即时生效（各服务经 setAlias 注入）。
+    var effectiveSelfAlias: String {
+        let configured = runtimeConfiguration.deviceSelfAlias?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let configured, !configured.isEmpty {
+            return configured
+        }
+        return Host.current().localizedName ?? "AirLane"
     }
 
     private func mergeKnownDiscoveryHosts(_ hosts: [String]) {
@@ -562,11 +567,32 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         return normalized
     }
     
+    /// 设备显示名单源链：本地别名 > 伴生模块规范名 > 对端 alias。本地
+    /// 别名按设备组键（HTTPS 对端=归一化指纹、HTTP 对端=复合键）存于
+    /// `runtimeConfiguration.deviceAliases`——对端改名不改键，本地别名
+    /// 跨改名稳定；纯显示层，不参与协议宣告。设备行、菜单、历史 peer
+    /// 名全走此链。
     func displayName(for device: Device) -> String {
-        if isAndroidModuleDevice(device) {
-            return normalizedAndroidModuleModelName(device.deviceModel)
-        }
-        return device.alias
+        let fallbackAlias = isAndroidModuleDevice(device)
+            ? normalizedAndroidModuleModelName(device.deviceModel)
+            : device.alias
+        return DeviceDisplayName.resolve(
+            aliasTable: runtimeConfiguration.deviceAliases,
+            groupKey: deviceGroupKey(for: device),
+            peerAlias: fallbackAlias
+        )
+    }
+
+    /// 历史与传输记录的 peer 显示名：与 `displayName(for:)` 同一别名表
+    /// 的指纹键查档（HTTPS 对端即组键形态；记录缺指纹或 HTTP 对端复合
+    /// 键形态无法从记录重建时回退对端 alias）。菜单快照传输卡与设置窗
+    /// 历史行共用（跨文件 extension 消费）。
+    func displayName(forPeer peer: PeerIdentity) -> String {
+        DeviceDisplayName.resolve(
+            aliasTable: runtimeConfiguration.deviceAliases,
+            groupKey: PeerFingerprintNormalization.normalized(peer.fingerprint ?? peer.id),
+            peerAlias: peer.alias
+        )
     }
     
     /// 规范化后的原始设备类型：图标匹配等与展示语言无关的消费方使用。
@@ -619,7 +645,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 peerCount: group.candidates.count,
                 isSelected: selectedDeviceGroupKey == group.key,
                 isManual: group.candidates.contains(where: isConfiguredManualDevice),
-                isOnline: isDeviceOnline(primary)
+                isOnline: isDeviceOnline(primary),
+                localAlias: runtimeConfiguration.deviceAliases[group.key]
             )
         }
     }
@@ -678,7 +705,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             id: record.id.uuidString,
             direction: record.direction.rawValue,
             source: record.source.rawValue,
-            peerTitle: record.peer.alias,
+            peerTitle: displayName(forPeer: record.peer),
             fileTitle: fileTitle,
             detail: record.files.prefix(3).map(\.name).joined(separator: ", "),
             fileKind: fileKind,
@@ -691,7 +718,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             failureMessage: record.failure?.message,
             canCancel: !record.status.isTerminal,
             canRetry: record.isRetryable,
-            hasAvailableFiles: !transferURLs(for: record).isEmpty
+            hasAvailableFiles: !transferURLs(for: record).isEmpty,
+            fileNames: record.files.map(\.name),
+            searchFilePaths: record.files.compactMap { $0.sourcePath ?? $0.savedPath },
+            totalBytes: record.totalBytes
         )
     }
 
@@ -961,6 +991,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             mediaDestination: configuredMediaDirectory.path,
             screenshotWatchFolder: ScreenshotWatcher.defaultCaptureDirectory().path,
             screenshotWatcherStatus: screenshotStatus,
+            screenshotExcludeNamePatterns: runtimeConfiguration.screenshotSyncFilters.excludeNamePatterns,
             historyLimitPerDirection: runtimeConfiguration.historyLimitPerDirection,
             manualPeers: runtimeConfiguration.manualPeers.map {
                 AirLaneManualPeerSummary(
@@ -973,6 +1004,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             trustedPeers: makeTrustedPeerSummaries(from: groups),
             rememberedPins: rememberedPinSummaries,
             isPeerPinStorageAvailable: isPeerPinStorageAvailable,
+            deviceSelfAlias: effectiveSelfAlias,
+            deviceMigrationNotice: deviceKeyMigrationNotice,
             webShare: makeWebShareSummary(),
             transferListenError: transferListenFailureKind?.guidanceKey,
             diagnostics: makeDiagnosticSummaries(),
@@ -1028,6 +1061,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 setScreenshotSyncEnabled: { [weak self] enabled in
                     self?.setScreenshotFileSyncEnabled(enabled)
                 },
+                setScreenshotExcludeNamePatterns: { [weak self] patterns in
+                    self?.setScreenshotExcludeNamePatterns(patterns)
+                },
                 setLaunchAtLoginEnabled: { [weak self] enabled in
                     self?.setLaunchAtLoginEnabled(enabled)
                 },
@@ -1057,10 +1093,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                     self?.setSilentLaunchEnabled(enabled)
                 },
                 sendClipboardNow: { [weak self] in
-                    self?.sendClipboard()
+                    self?.performSendClipboard(showsFloatingProgress: false)
                 },
                 chooseFilesToSend: { [weak self] in
-                    self?.chooseFilesToSend()
+                    self?.performChooseFilesToSend(showsFloatingProgress: false)
                 },
                 rescan: { [weak self] in
                     self?.performManualRescan(reopenMenu: false)
@@ -1162,6 +1198,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 },
                 removeManualPeer: { [weak self] id in
                     self?.removeManualPeer(id: id)
+                },
+                setDeviceSelfAlias: { [weak self] alias in
+                    self?.setDeviceSelfAlias(alias)
+                },
+                setDeviceAlias: { [weak self] groupKey, alias in
+                    self?.setDeviceAlias(groupKey: groupKey, alias: alias)
+                },
+                dismissDeviceMigrationNotice: { [weak self] in
+                    self?.dismissDeviceMigrationNotice()
                 },
                 selectDownloadDestination: { [weak self] in
                     self?.selectDestination(kind: .downloads)
@@ -1467,12 +1512,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     }
     
     private func rememberSuccessfulDevice(_ device: Device) {
-        let key = deviceGroupKey(for: device)
         touchDeviceLastSeen(device.id)
-        if preferredDeviceIdsByGroup[key] != device.id {
-            preferredDeviceIdsByGroup[key] = device.id
-            updateMenu()
-        }
         // 该设备任一发送成功：清除自动链路 PIN 拒绝提醒的去抖键，下次
         // 失败可再提醒一次（含手动发送成功——对端可能已换回旧 PIN，
         // 成功即证明链路可用的最稳重置点）。
@@ -1496,28 +1536,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         devices[deviceId] = refreshed
     }
     
-    private func dropStalePreferredDeviceIds() {
-        let validIds = Set(devices.keys)
-        let pruned = preferredDeviceIdsByGroup.filter { validIds.contains($0.value) }
-        if pruned.count != preferredDeviceIdsByGroup.count {
-            preferredDeviceIdsByGroup = pruned
-        }
-    }
-    
+    /// v1 设备 ID 键（`history_device_ids`/`selected_device_id`）的接管
+    /// 迁移：设备字典按指纹键控，遗留设备 ID 仍在字典内即可转组键。当前
+    /// 形态键（v3 历史、v4 多选、v2 单选）已有数据时早退——此时用 v1 兜
+    /// 底值重建会向集合倒灌陈旧意图；v2/v3 存量键的形态升级由
+    /// `migrateDeviceGroupKeysToCurrentFormIfNeeded` 接管，不受本早退影响
+    /// （早退只挡 v1 设备 ID 重建路径）。
     private func migrateSelectionAndHistoryToV2IfNeeded() {
         let defaults = UserDefaults.standard
-        let hasV2History = defaults.object(forKey: historyGroupKeysStorage) != nil
+        let hasCompositeHistory = defaults.object(forKey: historyGroupKeysStorage) != nil
+            || defaults.object(forKey: legacyHistoryGroupKeysStorage) != nil
         let hasV2Selection = defaults.object(forKey: selectedGroupKeyStorage) != nil
-        // v3 键已是事实源（属性初始化已迁移读取）：selection 覆盖跳过，
-        // 只允许 v1→v2 的历史迁移补全，防止旧 v2/v1 兜底值倒灌集合。
-        let hasV3Selection = !(defaults.stringArray(forKey: selectedGroupKeysStorage) ?? []).isEmpty
-        if hasV2History && (hasV2Selection || hasV3Selection) {
+        let hasV3Selection = !(defaults.stringArray(forKey: legacySelectedGroupKeysStorage) ?? []).isEmpty
+        let hasV4Selection = !(defaults.stringArray(forKey: selectedGroupKeysStorage) ?? []).isEmpty
+        if hasCompositeHistory && (hasV2Selection || hasV3Selection || hasV4Selection) {
             return
         }
 
         let legacySelection = defaults.string(forKey: "selected_device_id") ?? broadcastSelectionKey
         let legacyHistory = legacyHistoryDeviceIds
-        var migratedHistory = hasV2History ? historyDeviceGroupKeys : Set<String>()
+        var migratedHistory = hasCompositeHistory ? historyDeviceGroupKeys : Set<String>()
 
         for legacyId in legacyHistory {
             if let device = devices[legacyId] {
@@ -1539,9 +1577,116 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
 
         historyDeviceGroupKeys = migratedHistory
-        if !hasV3Selection {
+        if !hasV4Selection && !hasV3Selection {
             selectedDeviceGroupKey = migratedSelection
         }
+    }
+
+    /// 组键形态迁移（复合键→当前键形态）：v2/v3 存量键的指纹级升级。
+    /// 幂等：键已是指纹形态原样保留（重复启动零重复迁移、零丢弃）；HTTP
+    /// 对端的复合键即当前键形态（匹配当前设备恒等映射）。匹配不上当前
+    /// 设备的旧键如实丢弃——丢弃键记入待呈摘要与持久活动（与配置内键
+    /// 的丢弃面在 `bootstrapRuntimePersistence` 合并落档）。
+    private func migrateDeviceGroupKeysToCurrentFormIfNeeded() {
+        let defaults = UserDefaults.standard
+        let sources = devices.values.map { device in
+            DeviceGroupKeyMigrationSource(
+                fingerprint: device.id,
+                alias: device.alias,
+                deviceModel: device.deviceModel,
+                deviceType: device.deviceType,
+                https: device.https,
+                lastSeen: device.lastSeen
+            )
+        }
+
+        // 历史集合：v2 旧键并入当前 v3 集合后整体迁移。
+        var historyKeys = historyDeviceGroupKeys
+        let legacyHistoryKeys = Set(defaults.stringArray(forKey: legacyHistoryGroupKeysStorage) ?? [])
+        historyKeys.formUnion(legacyHistoryKeys)
+        // 多选集合：v3 旧键并入（v4 缺失时属性初始化已装入 v3 值；v4 已
+        // 有而 v3 残留时并入兜底），broadcast 键不参与迁移。
+        var selectionKeys = selectedDeviceGroupKeys.filter { $0 != broadcastSelectionKey }
+        selectionKeys.formUnion(Set(defaults.stringArray(forKey: legacySelectedGroupKeysStorage) ?? []))
+
+        let historyOutcome = DeviceGroupKeyMigration.migrate(Array(historyKeys), sources: sources)
+        let selectionOutcome = DeviceGroupKeyMigration.migrate(Array(selectionKeys), sources: sources)
+
+        // 写回按当前存储值（v3 getter，不含 v2 并集）比对：恒等迁移
+        // （键值不变）也要落 v3 键名——比对并集会把「键值相同但存储
+        // 键名待升级」误判为无需写入，v2 旧键被清后历史即丢失。
+        let migratedHistoryKeys = Set(historyOutcome.keys)
+        if migratedHistoryKeys != historyDeviceGroupKeys {
+            historyDeviceGroupKeys = migratedHistoryKeys
+        }
+        var migratedSelection = Set(selectionOutcome.keys)
+        if selectedDeviceGroupKeys.contains(broadcastSelectionKey) {
+            migratedSelection.insert(broadcastSelectionKey)
+        }
+        if migratedSelection != selectedDeviceGroupKeys {
+            selectedDeviceGroupKeys = migratedSelection
+        }
+
+        if !legacyHistoryKeys.isEmpty {
+            defaults.removeObject(forKey: legacyHistoryGroupKeysStorage)
+        }
+        if !(defaults.stringArray(forKey: legacySelectedGroupKeysStorage) ?? []).isEmpty {
+            defaults.removeObject(forKey: legacySelectedGroupKeysStorage)
+        }
+
+        pendingDeviceKeyMigrationDrops.append(
+            contentsOf: historyOutcome.dropped.map { "history: \($0)" }
+        )
+        pendingDeviceKeyMigrationDrops.append(
+            contentsOf: selectionOutcome.dropped.map { "selection: \($0)" }
+        )
+    }
+
+    /// 配置内设备键（favoriteDevices/preferredTargetID）的迁移面：配置装
+    /// 载后按当前设备完成形态升级；丢弃键与 UserDefaults 面丢弃合并生成
+    /// 一次性设置窗摘要与持久活动。
+    private func migrateConfigurationDeviceKeys(_ configuration: inout AirLaneRuntimeConfiguration) {
+        let sources = devices.values.map { device in
+            DeviceGroupKeyMigrationSource(
+                fingerprint: device.id,
+                alias: device.alias,
+                deviceModel: device.deviceModel,
+                deviceType: device.deviceType,
+                https: device.https,
+                lastSeen: device.lastSeen
+            )
+        }
+        let favoriteOutcome = DeviceGroupKeyMigration.migrate(
+            configuration.favoriteDevices,
+            sources: sources
+        )
+        var dropped = favoriteOutcome.dropped.map { "favorite: \($0)" }
+        configuration.favoriteDevices = favoriteOutcome.keys
+        if let preferredTargetID = configuration.preferredTargetID,
+           preferredTargetID != broadcastSelectionKey {
+            let preferredOutcome = DeviceGroupKeyMigration.migrate([preferredTargetID], sources: sources)
+            if let migrated = preferredOutcome.keys.first {
+                configuration.preferredTargetID = migrated
+            } else {
+                configuration.preferredTargetID = nil
+                dropped.append("target: \(preferredTargetID)")
+            }
+        }
+
+        let allDrops = pendingDeviceKeyMigrationDrops + dropped
+        guard !allDrops.isEmpty else { return }
+        UserDefaults.standard.set(allDrops, forKey: deviceKeyMigrationNoticeStorage)
+        recordConsoleActivity(
+            title: "Device keys migrated",
+            detail: "\(allDrops.count) device setting(s) had no matching device and were discarded: \(allDrops.joined(separator: "; "))",
+            symbolName: "arrow.triangle.2.circlepath",
+            tone: .warning
+        )
+    }
+
+    /// 一次性迁移摘要的待呈列表（设置窗设备区读取，用户确认后清除）。
+    var deviceKeyMigrationNotice: [String] {
+        UserDefaults.standard.stringArray(forKey: deviceKeyMigrationNoticeStorage) ?? []
     }
     
     func updateWindowStatus() {
@@ -1733,15 +1878,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         let orphanedGroupKeys = removedGroupKeys.subtracting(remainingGroupKeys)
         if !orphanedGroupKeys.isEmpty {
             historyDeviceGroupKeys.subtract(orphanedGroupKeys)
-            for groupKey in orphanedGroupKeys {
-                preferredDeviceIdsByGroup.removeValue(forKey: groupKey)
-            }
             if orphanedGroupKeys.contains(selectedDeviceGroupKey) {
                 selectedDeviceGroupKey = broadcastSelectionKey
             }
         }
 
-        dropStalePreferredDeviceIds()
         saveDevices()
         updateMenu()
         updateWindowStatus()
@@ -1752,16 +1893,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         self.devices.removeAll()
         self.historyDeviceGroupKeys.removeAll()
         self.legacyHistoryDeviceIds.removeAll()
-        self.preferredDeviceIdsByGroup.removeAll()
         self.selectedDeviceGroupKey = broadcastSelectionKey
-        
+
         UserDefaults.standard.removeObject(forKey: "saved_devices")
         UserDefaults.standard.removeObject(forKey: "history_device_ids")
         UserDefaults.standard.removeObject(forKey: "selected_device_id")
         UserDefaults.standard.removeObject(forKey: historyGroupKeysStorage)
         UserDefaults.standard.removeObject(forKey: selectedGroupKeyStorage)
-        UserDefaults.standard.removeObject(forKey: preferredGroupCandidateStorage)
+        UserDefaults.standard.removeObject(forKey: legacyHistoryGroupKeysStorage)
+        UserDefaults.standard.removeObject(forKey: legacySelectedGroupKeysStorage)
+        UserDefaults.standard.removeObject(forKey: "preferred_device_ids_by_group_v2")
         UserDefaults.standard.removeObject(forKey: knownDiscoveryHostsStorage)
+        UserDefaults.standard.removeObject(forKey: deviceKeyMigrationNoticeStorage)
 
         materializeManualPeers()
         
@@ -2193,7 +2336,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
 
                 FileLogger.log("🧭 [DragProximity] Drag left the compact handoff corridor; dismissing preview after \(Int(self.dragPreviewExitDelay * 1_000))ms.")
                 self.clearTransientDragState()
-                self.dropZoneWindow.hide()
+                self.dismissDropZonePreview()
             }
         }
         dragPreviewExitWorkItem = workItem
@@ -2303,7 +2446,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
               fallbackFrame.contains(releasePoint) || wasHoveringDropTarget else {
             FileLogger.log("🧭 [DragRelease] Mouse up outside drop fallback zone via \(trigger). Dismissing preview.")
             clearTransientDragState()
-            dropZoneWindow.hide()
+            dismissDropZonePreview()
             return
         }
 
@@ -2329,7 +2472,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 guard (stillNearFallback && self.currentDragAllowsFallbackRecovery) || wasHoveringDropTarget else {
                     FileLogger.log("🧭 [DragRelease] Grace period ended outside fallback zone. Dismissing preview.")
                     self.clearTransientDragState()
-                    self.dropZoneWindow.hide()
+                    self.dismissDropZonePreview()
                     return
                 }
 
@@ -2359,6 +2502,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             activeDragSessionID = nil
             resolvedDragSessionID = nil
         }
+    }
+
+    /// 拖放预览收尾（预览退场统一收口）：大窗退场后兑现预览期被抑制的
+    /// HUD 呈现——预览收尾是抑制解除的确定时点（落放切换/走廊退出/释
+    /// 放兜底三路共用）。
+    private func dismissDropZonePreview() {
+        dropZoneWindow.hide()
+        transferHUDWindow.presentDeferredPresentationIfNeeded()
+    }
+
+    /// dropZone 预览就绪复位（无批次驱动的落放收尾路径）：清残留的传
+    /// 输进行位——hide completion 的 !isPerformingDrop 复位链随即把大窗
+    /// 归位干净预览提示态（下一轮拖放零残留）。
+    private func restoreDropZonePreviewReadiness() {
+        dropZoneWindow.isPerformingDrop = false
     }
 
     private func beginDropZonePreview(
@@ -2426,7 +2584,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             launchAtLoginEnabled: isLaunchAtLoginEnabled,
             downloadDestination: downloadsDirectory,
             mediaDestination: downloadsDirectory,
-            transportPreference: preferredLocalProtocol == .http ? .httpCompatibility : .https
+            transportPreference: preferredLocalProtocol == .http ? .httpCompatibility : .https,
+            deviceSelfAlias: Host.current().localizedName
         )
     }
 
@@ -2467,8 +2626,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         await refreshRememberedPinSummaries()
         do {
             let outcome = try await runtimeConfigurationStore.load(defaults: migratedRuntimeConfiguration())
-            runtimeConfiguration = outcome.configuration
-            selectedDeviceGroupKey = outcome.configuration.preferredTargetID ?? broadcastSelectionKey
+            var loadedConfiguration = outcome.configuration
+            // 配置内设备键（favoriteDevices/preferredTargetID）的形态迁移：
+            // 与 UserDefaults 面（启动同步段）共用工件与幂等判据，丢弃面
+            // 在此合并落一次性摘要与持久活动。
+            migrateConfigurationDeviceKeys(&loadedConfiguration)
+            runtimeConfiguration = loadedConfiguration
+            // Web 分享口令启动装载（RuntimeConfiguration.webSharePin →
+            // 会话态；nil=显式关闭或未生成，启用分享时由
+            // ensureWebSharePinForStart 自动生成落盘）。
+            webSharePin = loadedConfiguration.webSharePin
+            if loadedConfiguration != outcome.configuration {
+                persistRuntimeConfiguration()
+            }
+            selectedDeviceGroupKey = loadedConfiguration.preferredTargetID ?? broadcastSelectionKey
             var configurationNeedsSave = false
             let unifiedClipboardSyncEnabled = outcome.configuration.clipboardSyncEnabled
                 || outcome.configuration.clipboardImageSyncEnabled
@@ -2620,34 +2791,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         runtimeTransfersByID[transfer.id] = transfer
         refreshRuntimeTransferUI(immediate: isNewTransfer || transfer.status.isTerminal)
 
-        // 拖放批次聚合驱动：批次进行期间新出现的出站 dropZone
+        // 出站批次聚合驱动（共享 presenter）：批次进行期间新出现的出站
         // 会话入批（执行单元注册即首事件到达）；批内会话每次变更重算聚
-        // 合进度更新 dropZone——按 ID 事件路由，多会话互不覆盖。入批判
-        // 据按批代 token 收紧：transferChanged 事件不带 token，新会话归
-        // 属经 fileSender 查询——会话记账（含 token）先于首事件发布，
-        // 查询必中；批外 dropZone 会话（控制台重试，token 为 nil）与已
-        // 收尾会话（记账已清，返回 nil 同判）不入聚合集合——聚合只统计
-        // 活跃会话，终态会话缺席无影响。token 比对在读回 MainActor 之后
-        // 取值，入批前重查批次进行位：查询挂起期间批次收尾/换代时按当
-        // 前批判——陈旧会话不落新批集合，已收尾批次（进行位翻否、聚合
-        // 集已清）不再入集。
-        if isDropBatchRunning, transfer.direction == .outgoing, transfer.source == .dropZone {
-            if isNewTransfer {
-                let sessionScope = await fileSender.sessionBatchScope(of: transfer.id)
-                if isDropBatchRunning, let sessionScope, sessionScope == dropBatchScope {
-                    dropBatchSessionIDs.insert(transfer.id)
-                }
-            }
-            if dropBatchSessionIDs.contains(transfer.id) {
-                if transfer.progress > 0 {
-                    dropBatchFocusSessionID = transfer.id
-                }
-                refreshDropBatchAggregatedProgress()
-            }
-        }
+        // 合进度更新悬浮载体——按 ID 事件路由，多会话互不覆盖。入批判
+        // 据按批代 token（source 不作判据）：批内会话构造时透传 token
+        // （拖放与菜单/剪贴板同管道），transferChanged 事件不带 token，
+        // 新会话归属经 fileSender 查询——会话记账（含 token）先于首事
+        // 件发布，查询必中；批外会话（自动同步链路、控制台重试，token
+        // 为 nil）与已收尾会话（记账已清，返回 nil 同判）不入聚合集合。
+        await outboundBatchPresenter.ingestOutgoingTransferEvent(transfer, isNewTransfer: isNewTransfer)
 
-        if transfer.direction == .incoming, dropZoneWindow.isPerformingDrop {
-            dropZoneWindow.setProgress(transfer.progress, direction: .receiving)
+        // 接收进度链（其一：runtimeEvents 桥）：逐事件直发 HUD——隐藏态
+        // 不 re-show（收起后进度只更新菜单行）。
+        if transfer.direction == .incoming, transferHUDWindow.isPerformingDrop {
+            transferHUDWindow.setProgress(transfer.progress, direction: .receiving)
         }
 
         let powerReason = "transfer:\(transfer.id.uuidString)"
@@ -2667,53 +2824,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                     logTransfer("⚠️ Failed to persist transfer history: \(error.localizedDescription)")
                 }
             }
-        }
-    }
-
-    /// 重算活跃拖放批次的聚合进度并更新 dropZone：聚合输入=
-    /// 批次 ID ∩ runtimeTransfersByID，TransferBatchProgress 纯函数求和
-    /// （活跃会话 transferredBytes/totalBytes）；聚合有效 → 进度条直发
-    /// （对齐接收侧逐事件直发，不参与 UI 刷新合并去抖）；聚合返回 nil
-    /// （任一活跃会话 totalBytes ≤ 0，或活跃会话数为 0——事件缺失/批次
-    /// 即将收尾）→ 降级单焦点行。
-    private func refreshDropBatchAggregatedProgress() {
-        guard isDropBatchRunning, dropZoneWindow.isPerformingDrop else { return }
-        let batchRecords = dropBatchSessionIDs.compactMap { runtimeTransfersByID[$0] }
-        if let aggregated = TransferBatchProgress.aggregate(records: batchRecords) {
-            if !dropZoneWindow.isShowingSuccess {
-                dropZoneWindow.setProgress(
-                    Double(aggregated.transferredBytes) / Double(aggregated.totalBytes),
-                    direction: .sending
-                )
-            }
-            return
-        }
-        presentDropBatchDegradedProgress(batchRecords: batchRecords)
-    }
-
-    /// 降级回退单焦点行：取批次内最新有进度事件的会
-    /// 话单独呈现进度（复用 DropZoneWindow 现有 RoundedProgressView/
-    /// percentLabel 单进度条呈现路径，不新造组件），其余以排队计数文案
-    /// （`Sending to \(n) devices...` 键，n=批内会话数）；尚无任何有进度
-    /// 会话（K 席位未启动、全员排队）时状态行显示 `Queued` 键、进度 0。
-    /// 方向守卫与 setProgress(_:direction:) 的面板方向路由同构：面板承
-    /// 载接收会话时降级文案不落状态行（`↓ Sending…` 错义），进度条由
-    /// 面板方向守卫自行丢弃。
-    private func presentDropBatchDegradedProgress(batchRecords: [TransferRecord]) {
-        guard isDropBatchRunning, dropZoneWindow.isPerformingDrop,
-              dropZoneWindow.transferDirection == .sending else { return }
-        let nonTerminal = batchRecords.filter { !$0.status.isTerminal }
-        let focusRecord = nonTerminal.first { $0.id == dropBatchFocusSessionID } ?? nonTerminal.last
-        if let focusRecord {
-            dropZoneWindow.setProgress(focusRecord.progress, direction: .sending)
-            let batchCount = max(dropBatchSessionIDs.count, 1)
-            dropZoneWindow.setStatusText(
-                AirLaneLocalization.localized("Sending to \\(n) devices...")
-                    .replacingOccurrences(of: "\\(n)", with: "\(batchCount)")
-            )
-        } else {
-            dropZoneWindow.setProgress(0, direction: .sending)
-            dropZoneWindow.setStatusText("Queued")
         }
     }
 
@@ -3358,13 +3468,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         )
     }
 
+    /// 接收会话呈现开始（HUD 胶囊）：复位陈旧终态、切接收方向、状态行、
+    /// 进度归零、呈现并启动接收侧宽限计时——接收 grace 独立路径：计时
+    /// 起点=本调用，每会话一个（终态/新会话取消），与发送批次 8 秒宽
+    /// 限件互不复用；收起/grace 按会话（新会话照常弹出）。
     private func showIncomingTransferStarted(_ request: TransferRequest) {
-        dropZoneWindow.resetFromSuccess()
-        dropZoneWindow.setTransferDirection(.receiving)
-        dropZoneWindow.setStatusText("Receiving from \(request.senderAlias)...")
-        dropZoneWindow.isPerformingDrop = true
-        dropZoneWindow.setProgress(0, direction: .receiving)
-        dropZoneWindow.show(under: statusItem)
+        transferHUDWindow.showIncomingTransferStarted(
+            statusText: "Receiving from \(request.senderAlias)...",
+            under: statusItem
+        )
     }
     
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -3408,12 +3520,39 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             self.updateMenu() // Refresh menu to include progress row
         }
 
+        // 传输 HUD 胶囊（纯进度呈现载体）：点击收起分口径——HUD 自隐后
+        // 接收回调只做菜单刷新（不置 isRequestingInBackground：该位驱动
+        // 发送请求等待行，接收置位会出错行）；发送回调维持
+        // onClickDuringTransfer 语义的侧效应（活动指示+菜单刷新）。
+        transferHUDWindow = TransferHUDWindow()
+        transferHUDWindow.presentationSuppressionCheck = { [weak self] in
+            guard let self else { return false }
+            return self.dropZoneWindow.isPreviewActive || self.dropZoneWindow.isAcceptingDragSession
+        }
+        transferHUDWindow.onReceivingTransferClick = { [weak self] in
+            guard let self else { return }
+            logTransfer("📲 Minimizing incoming transfer HUD to menu bar")
+            self.updateMenu() // 进度行兜底（收起后进度只更新菜单行）
+        }
+        transferHUDWindow.onSendingTransferClick = { [weak self] in
+            guard let self else { return }
+            logTransfer("📲 Minimizing transfer HUD to menu bar")
+            self.refreshStatusItemActivityIndicator()
+            self.updateMenu() // Refresh menu to include progress row
+        }
+
         dropZoneWindow.parkHidden(under: statusItem)
+        // 批次呈现生命周期接管：载体=HUD 胶囊（协议驱动，载体可替换）；
+        // 接受/取消回调注册一次常驻（FileSender 单回调槽），归属守卫在
+        // presenter 内按批代 token 匹配。
+        outboundBatchPresenter.attach(surface: transferHUDWindow, host: self)
+        Task { await outboundBatchPresenter.activateCallbacks() }
         startDragProximityMonitoring()
         UpdateService.shared.configureAutoUpdate(enabled: isAutoUpdateEnabled)
         
         loadDevices()
         migrateSelectionAndHistoryToV2IfNeeded()
+        migrateDeviceGroupKeysToCurrentFormIfNeeded()
         installApplicationMainMenu()
         setupMenu()
         setupNetworkLifecycleMonitoring()
@@ -3512,9 +3651,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             }
             switch payload {
             case .text(let text):
-                return try await self.sendTextWithFallback(text, to: group, pinPolicy: pinPolicy)
+                return try await self.sendTextWithFallback(
+                    text,
+                    to: group,
+                    pinPolicy: pinPolicy,
+                    batchScope: batchScope
+                )
             case .image(let imageData):
-                return try await self.sendImageWithFallback(imageData, to: group, pinPolicy: pinPolicy)
+                return try await self.sendImageWithFallback(
+                    imageData,
+                    to: group,
+                    pinPolicy: pinPolicy,
+                    batchScope: batchScope
+                )
             case .files(let urls):
                 return try await self.sendFilesWithFallback(
                     urls,
@@ -3547,18 +3696,170 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             .joined(separator: "\n")
     }
 
+    /// 全败面板文案（归码映射，拖放与菜单两入口共用）：批次结果只有
+    /// 归码无原始错误文案，按 failureCode 落用户向桶——网络类 →
+    /// Device Offline、拒绝/PIN → Declined by Peer、其余 →
+    /// Transfer Failed。
+    private func sendBatchFailureHeadline(_ summary: SendBatchSummary) -> String {
+        switch summary.failedTargets.first?.failureCode {
+        case "network_unavailable":
+            return "Device Offline"
+        case "peer_declined", "pin_rejected":
+            return "Declined by Peer"
+        default:
+            return "Transfer Failed"
+        }
+    }
+
+    /// 批次重入拒绝通知（单槽载体=单批）：批次进行期间任一入口（拖放
+    /// 或菜单）再发起被拒，通知提示等待当前批完成。分类门控（传输结
+    /// 果类，来源：批次重入拒绝的操作反馈——发送未启动，属发送结果
+    /// 域）。
+    private func notifyOutboundBatchBusy() {
+        guard runtimeConfiguration.isNotificationEnabled(.transferResult) else { return }
+        notificationService.postTransferFailed(
+            title: AirLaneLocalization.localized("A send is already in progress"),
+            body: AirLaneLocalization.localized("Please wait for the current batch to finish before starting another one.")
+        )
+    }
+
+    // MARK: 出站批次 presenter 宿主接线（OutboundBatchPresenterHost）
+
+    var outboundBatchAnchor: NSStatusItem {
+        statusItem
+    }
+
+    func outboundBatchRecords(for sessionIDs: Set<UUID>) -> [TransferRecord] {
+        sessionIDs.compactMap { runtimeTransfersByID[$0] }
+    }
+
+    func outboundSessionBatchScope(of transferID: UUID) async -> UUID? {
+        await fileSender.sessionBatchScope(of: transferID)
+    }
+
+    func cancelOutboundBatchTransfers(scope: UUID) async {
+        await fileSender.cancelBatchTransfers(scope: scope)
+    }
+
+    func registerOutboundBatchCallbacks(
+        onAccepted: @escaping @Sendable (UUID, TransferSource, UUID?) -> Void,
+        onCancelled: @escaping @Sendable (UUID, TransferSource, UUID?) -> Void
+    ) async {
+        await fileSender.setOnAccepted(onAccepted)
+        await fileSender.setOnCancelled(onCancelled)
+    }
+
+    func outboundBatchBackgrounded() {
+        isRequestingInBackground = true
+        refreshStatusItemActivityIndicator()
+        updateMenu()
+    }
+
+    func outboundBatchForegrounded() {
+        isRequestingInBackground = false
+        refreshStatusItemActivityIndicator()
+        updateMenu()
+    }
+
+    func refreshOutboundBatchMenu() {
+        updateMenu()
+    }
+
+    func recordOutboundBatchActivity(
+        title: String,
+        detail: String,
+        symbolName: String,
+        tone: AirLaneConsoleHealthTone
+    ) {
+        recordConsoleActivity(title: title, detail: detail, symbolName: symbolName, tone: tone)
+    }
+
+    /// 菜单发起批次的起批状态行（无请求等待相位，直落发送文案）：单目
+    /// 标呈现设备名、多目标走 `Sending to \(n) devices...` 键（与接受回
+    /// 调状态行同键，不另造键）。
+    private func outgoingBatchInitialStatusText(targets: [DeviceGroupViewModel]) -> String {
+        if targets.count > 1 {
+            return OutboundBatchPresenter.sendingToDevicesText(count: targets.count)
+        }
+        return "Sending to \(targets.first.map { displayTitle(for: $0) } ?? "device")..."
+    }
+
+    /// 菜单发起入口的悬浮批次起批结果。
+    private enum OutgoingMenuBatchStart {
+        /// 入口不弹悬浮窗（设置窗入口窗已开）：批次无归属 token，发送
+        /// 走无批次呈现（既有行为）。
+        case notPresented
+        /// 批次进行中被拒（单槽=单批，拒绝通知已发）。
+        case rejected
+        /// 已起批（直落发送文案、弹载体），scope 透传发送管道。
+        case presented(scope: UUID)
+
+        /// 发送管道的批代 token（不弹或被拒为 nil——会话无批次归属，
+        /// 不入聚合、不驱动批次回调）。
+        var scopeForSendPipeline: UUID? {
+            switch self {
+            case .notPresented, .rejected:
+                return nil
+            case .presented(let scope):
+                return scope
+            }
+        }
+    }
+
+    /// 菜单发起入口的悬浮批次接线（共享 presenter）：请求弹悬浮进度窗
+    /// 时起批并返回批代 token；批次进行中起批被拒走拒绝通知。
+    private func beginOutgoingMenuBatch(
+        showsFloatingProgress: Bool,
+        targets: [DeviceGroupViewModel]
+    ) -> OutgoingMenuBatchStart {
+        guard showsFloatingProgress else { return .notPresented }
+        guard let scope = outboundBatchPresenter.beginBatch(OutboundBatchPresenter.Start(
+            initialStatusText: outgoingBatchInitialStatusText(targets: targets),
+            targetCount: targets.count,
+            singleTargetDisplayName: targets.first.map { displayTitle(for: $0) },
+            presentsSurface: true
+        )) else {
+            notifyOutboundBatchBusy()
+            return .rejected
+        }
+        return .presented(scope: scope)
+    }
+
+    /// 菜单发起批次的收尾三态呈现（共享 presenter）：通知链路归各入口
+    /// 既有形态。
+    private func finishOutgoingMenuBatch(
+        batch: OutgoingMenuBatchStart,
+        result: SendBatchResult,
+        targetName: String
+    ) {
+        guard case .presented = batch else { return }
+        outboundBatchPresenter.finishBatch(OutboundBatchPresenter.Finish(
+            kind: result.summary.kind,
+            partialSummaryText: partialSuccessSummaryText(result.summary),
+            failureHeadlineText: sendBatchFailureHeadline(result.summary),
+            failureLinesText: sendBatchFailureLines(result.summary.failedTargets),
+            targetDisplayName: targetName
+        ))
+    }
+
     @discardableResult
     private func sendTextWithFallback(
         _ text: String,
         to group: DeviceGroupViewModel,
-        pinPolicy: PinPromptPolicy = .prompt
+        pinPolicy: PinPromptPolicy = .prompt,
+        batchScope: UUID? = nil
     ) async throws -> UUID {
         var lastError: Error?
         for candidate in group.candidates {
             do {
                 // 空文本守卫返回 nil：调用侧均已预检非空，防御路径下按
                 // 成功收尾（与旧行为一致），以合成 UUID 占位会话句柄。
-                let sessionID = try await clipboardSender.sendText(text, to: candidate, pinPolicy: pinPolicy) ?? UUID()
+                let sessionID = try await clipboardSender.sendText(
+                    text,
+                    to: candidate,
+                    pinPolicy: pinPolicy,
+                    batchScope: batchScope
+                ) ?? UUID()
                 rememberSuccessfulDevice(candidate)
                 recordConsoleActivity(
                     title: "Clipboard text sent",
@@ -3595,12 +3896,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     private func sendImageWithFallback(
         _ imageData: Data,
         to group: DeviceGroupViewModel,
-        pinPolicy: PinPromptPolicy = .prompt
+        pinPolicy: PinPromptPolicy = .prompt,
+        batchScope: UUID? = nil
     ) async throws -> UUID {
         var lastError: Error?
         for candidate in group.candidates {
             do {
-                let sessionID = try await clipboardSender.sendImage(imageData, to: candidate, pinPolicy: pinPolicy)
+                let sessionID = try await clipboardSender.sendImage(
+                    imageData,
+                    to: candidate,
+                    pinPolicy: pinPolicy,
+                    batchScope: batchScope
+                )
                 rememberSuccessfulDevice(candidate)
                 recordConsoleActivity(
                     title: "Clipboard image sent",
@@ -3688,240 +3995,97 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         FileLogger.log("📦 [Drop] didPerformDrop invoked with \(urls.count) file(s)")
         guard markCurrentDragSessionResolved(trigger: "didPerformDrop") else { return }
         clearTransientDragState(preserveResolutionState: true)
-        // 批次重入防护（单批呈现面定案）：isDropBatchRunning 进行期间，
-        // 单槽面板/批次句柄/宽限计时器只服务当前批——第二次拖放的会话
-        // 决议先完成记账再拒绝，不覆写单槽回调、不重置批次句柄（否则
-        // 第一批收尾清位会把第二批静默吞掉）。拒绝批次排队形态：批次
-        // 呈现面为单槽，排队需句柄全套数组化，收益仅延后启动，面板正
-        // 呈现当前批进度，拒绝无歧义。
-        guard !isDropBatchRunning else {
-            logTransfer("⚠️ Drop ignored: a drop batch is still running.")
+        // 落放形态切换（C1 时序）：didPerformDrop 入口=drag session 已
+        // AppKit 收尾（鼠标已释放、performDragOperation 已返回），显式清
+        // 接受态再退场大窗——否则 hide 被 isAcceptingDragSession 守卫
+        // BLOCKED。dropZone 残留状态合同：cancelDragSession 只清
+        // isAcceptingDragSession；isPerformingDrop+transferDirection 保留
+        //（hide completion 的 !isPerformingDrop 复位判断依赖——批次呈现
+        // 期内不复位），批次收尾由 HUD 接管呈现后复位。
+        dropZoneWindow.cancelDragSession()
+        dismissDropZonePreview()
+        // 批次重入防护（单批呈现面定案，拖放与菜单入口同判据）：批次进
+        // 行期间（任一入口发起），单槽载体/批次句柄/宽限计时器只服务当
+        // 前批——第二次拖放的会话决议先完成记账再拒绝，不覆写单槽回调、
+        // 不重置批次句柄（否则第一批收尾清位会把第二批静默吞掉）。拒绝
+        // 批次排队形态：批次呈现面为单槽，排队需句柄全套数组化，收益仅
+        // 延后启动，载体正呈现当前批进度，拒绝无歧义（拒绝反馈走通知）。
+        guard !outboundBatchPresenter.isBatchRunning else {
+            logTransfer("⚠️ Drop ignored: a batch is still running.")
+            notifyOutboundBatchBusy()
+            restoreDropZonePreviewReadiness()
             return
         }
         let validURLs = filterValidLocalDropURLs(urls)
         guard !validURLs.isEmpty else {
             logTransfer("⚠️ Drop ignored: payload is not a valid local file list.")
-            dropZoneWindow.resetFromSuccess()
-            dropZoneWindow.setTransferDirection(.sending)
-            dropZoneWindow.showError(message: "Drop files only")
-            dropZoneWindow.show(under: statusItem)
+            restoreDropZonePreviewReadiness()
+            transferHUDWindow.resetFromSuccess()
+            transferHUDWindow.setTransferDirection(.sending)
+            transferHUDWindow.showError(message: "Drop files only")
+            transferHUDWindow.show(under: statusItem)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                if self.dropZoneWindow.isShowingError {
-                    self.dropZoneWindow.hide()
+                if self.transferHUDWindow.isShowingError {
+                    self.transferHUDWindow.hide()
                 }
             }
             return
         }
-        
+
         let targets = targetGroupsForCurrentSelection()
-        
+
         guard !targets.isEmpty else {
             logTransfer("⚠️ Drop aborted: no target groups available for current selection.")
-            dropZoneWindow.resetFromSuccess()
-            dropZoneWindow.setTransferDirection(.sending)
-            dropZoneWindow.showError(message: "Device Offline")
-            dropZoneWindow.show(under: statusItem)
+            restoreDropZonePreviewReadiness()
+            transferHUDWindow.resetFromSuccess()
+            transferHUDWindow.setTransferDirection(.sending)
+            transferHUDWindow.showError(message: "Device Offline")
+            transferHUDWindow.show(under: statusItem)
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                if self.dropZoneWindow.isShowingError {
-                    self.dropZoneWindow.hide()
+                if self.transferHUDWindow.isShowingError {
+                    self.transferHUDWindow.hide()
                 }
             }
             return
         }
 
-        // 1. Initial Phase: Requesting
-        // 先复位陈旧终态：成功/错误动画残留（isShowingSuccess）会挡住
-        // 进度与终态呈现（setProgress/showSuccess 均守卫成功态），复位
-        // 后再进请求相位，与前批残留态解耦。
-        dropZoneWindow.resetFromSuccess()
-        dropZoneWindow.setTransferDirection(.sending)
-        dropZoneWindow.setStatusText("Requesting...")
-        dropZoneWindow.isPerformingDrop = true
-        self.isDropBatchAccepted = false
+        // 1. Initial Phase: Requesting（经共享 presenter 起批）
+        // 起批落请求等待相位（复位陈旧终态、切发送方向、Requesting 迁
+        // HUD 状态短文、传输进行位置位）、登记批次句柄、起 8 秒宽限与
+        // 120 秒安全网计时器，返回批代 token 透传发送管道作会话归属凭
+        // 据。大窗已按切换时序退场，HUD 由起批呈现（与菜单发起入口同
+        // 口径——两入口 HUD 初始文案对齐）。
+        guard let batchScope = outboundBatchPresenter.beginBatch(OutboundBatchPresenter.Start(
+            initialStatusText: "Requesting...",
+            targetCount: targets.count,
+            singleTargetDisplayName: targets.first.map { displayTitle(for: $0) },
+            presentsSurface: true
+        )) else {
+            // 目标决议与起批间隙批次被新入口占位——拒绝同口径。
+            logTransfer("⚠️ Drop ignored: a batch is still running.")
+            notifyOutboundBatchBusy()
+            restoreDropZonePreviewReadiness()
+            return
+        }
 
-        // 批次句柄：批次进行期间按 ID 收集会话（transferChanged
-        // 新传输事件到达即入批），驱动 dropZone 聚合进度；批次任务返回时
-        // 句柄随三态收尾清空。批代 token 是批内会话的归属凭据：随发送
-        // 管道透传进每个会话，面板挂点以 token 匹配当前批判归属（批次
-        // 重入已被拒绝，token 不匹配的 dropZone 会话只可能是批外重试）。
-        let batchScope = UUID()
-        isDropBatchRunning = true
-        dropBatchScope = batchScope
-        dropBatchSessionIDs = []
-        dropBatchFocusSessionID = nil
-
-        Task {
+        Task { @MainActor in
             let app = self
-
-            // 8s Grace period timer: if no response in 8s, hide to background
-            let autoHideTask = Task {
-                try? await Task.sleep(nanoseconds: 8 * 1_000_000_000)
-                if !Task.isCancelled {
-                    await MainActor.run {
-                        // If still requesting and haven't started actual sending.
-                        // 判定按批次相位（批次专属接受位 + 批次存活位），与面
-                        // 板 isPerformingDrop 解耦：接收刚收尾复位的窄窗
-                        // （showSuccess/showError 已清 isPerformingDrop、hide
-                        // 完成回调已把面板复位 idle）不再整体跳过——批次照常
-                        // 后台化（isRequestingInBackground 置位、菜单
-                        // Requesting 行就位），批请求相位面板不残留。hide 侧
-                        // 效应按面板方向收口：承载接收会话（receiving）时不
-                        // 藏接收呈现，sending/idle 残留面板照常收口隐藏。
-                        if !app.isDropBatchAccepted && app.isDropBatchRunning {
-                            logTransfer("⏱️ Grace period expired: Hiding to background...")
-                            if app.dropZoneWindow.transferDirection != .receiving {
-                                app.dropZoneWindow.hide()
-                            }
-                            app.isRequestingInBackground = true
-                            app.refreshStatusItemActivityIndicator()
-                            app.updateMenu() // Refresh menu to show "Requesting" item
-                        }
-                    }
-                }
-            }
-
-            // Safety net: Timeout for the entire handshake+transfer lifecycle
-            // Will be cancelled once transfer actually starts (onAccepted)
-            let timeoutTask = Task {
-                try? await Task.sleep(nanoseconds: 120 * 1_000_000_000)
-                if !Task.isCancelled {
-                    await MainActor.run {
-                        // 安全网与面板相位（isPerformingDrop/isShowingSuccess）
-                        // 解耦：接收成功动画清位 isPerformingDrop 的窄窗内照
-                        // 常触发，批内会话按批代 token 整批取消（只取消最后
-                        // 一笔会留下挂起会话使批次任务悬挂）。批次存活位是生
-                        // 命周期闸非面板相位——批次收尾竞态窗（计时已越过取
-                        // 消检查）由它拦截，不误清收尾后的成功/错误动画。
-                        guard self.isDropBatchRunning else { return }
-                        logTransfer("🚨 App: Transfer timeout (120s), closing.")
-                        Task {
-                            await self.fileSender.cancelBatchTransfers(scope: batchScope)
-                        }
-                        // 方向守卫与 8s 判定同构：安全网取消批次会话（本
-                        // 义），面板清位与 hide 仅落发送方向，接收进度呈现
-                        // 不被藏掉、接收的 isPerformingDrop 不被误清。
-                        if self.dropZoneWindow.transferDirection == .sending {
-                            self.isRequestingInBackground = false
-                            self.dropZoneWindow.isPerformingDrop = false
-                            self.dropZoneWindow.hide()
-                            self.refreshStatusItemActivityIndicator()
-                            self.updateMenu()
-                        }
-                    }
-                }
-            }
-            
-            await fileSender.setOnCancelled { transferID, source, batchScope in
-                logTransfer("🛑 [App] fileSender.onCancelled callback triggered (Async) for session \(transferID).")
-                DispatchQueue.main.async {
-                    // 会话归属守卫：回调常驻于 fileSender 且携带会话 ID、
-                    // source 与批代 token——非拖放批次的出站会话（剪贴板/
-                    // 截图自动同步、菜单发送）取消时不驱动 DropZone 面板、
-                    // 不误取消批次的计时器；归属判据=source == .dropZone、
-                    // 批次进行且 token 匹配当前批（token 非 nil 由批次进行
-                    // 期 dropBatchScope 非 nil 保证，nil==nil 空匹配被批次
-                    // 进行位前置拦截）——批外 dropZone 会话（控制台重试，
-                    // token 为 nil）被 token 不匹配排除，不误取消批次计
-                    // 时器、不误置接受位、不误弹 Cancelled。归属由回调同
-                    // 步自带、不依赖事件桥入批时序，接收呈现不被出站取消
-                    // 覆盖，完成反馈归各自通知/日志链路。
-                    guard app.isDropBatchRunning, source == .dropZone,
-                          batchScope != nil, batchScope == app.dropBatchScope else { return }
-                    app.isRequestingInBackground = false
-                    app.refreshStatusItemActivityIndicator()
-                    app.updateMenu()
-                    logTransfer("🛑 [App] fileSender.onCancelled handling on MainActor. PerformingDrop: \(app.dropZoneWindow.isPerformingDrop), ShowingSuccess: \(app.dropZoneWindow.isShowingSuccess)")
-                    // 收发分向守卫（取消路径对齐终态分支）：方向不匹配时取
-                    // 消不弹错误面板，反馈走日志链路，不覆盖接收呈现。
-                    if app.dropZoneWindow.isPerformingDrop && !app.dropZoneWindow.isShowingSuccess
-                        && app.dropZoneWindow.transferDirection == .sending {
-                        logTransfer("🚨 [App] Showing Cancelled error on DropZoneWindow.")
-                        app.dropZoneWindow.showError(message: "Cancelled")
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                            app.dropZoneWindow.hide()
-                        }
-                    } else {
-                         logTransfer("⚠️ [App] Ignored cancellation because window state doesn't match dropping state.")
-                    }
-                }
-            }
-
-            // A. Prepare Phase callbacks
-            await fileSender.setOnAccepted { transferID, source, batchScope in
-                Task { @MainActor in
-                    // 会话归属守卫：回调常驻于 fileSender 且携带会话 ID、
-                    // source 与批代 token——任何 source 的出站会话被对端接
-                    // 受都会触发这里；归属判据=source == .dropZone、批次进
-                    // 行且 token 匹配当前批（token 非 nil 由批次进行期
-                    // dropBatchScope 非 nil 保证），由回调同步自带、不依赖
-                    // 事件桥入批时序（事件桥与回调通道无共享 FIFO，集合成
-                    // 员判据在事件消费延迟超一次 prepare-upload 往返时会静
-                    // 默漏判，8s 误后台化+120s 误取消在途传输），非拖放批
-                    // 次与批外 dropZone 会话（控制台重试，token 为 nil）静
-                    // 默跳过，不抢占 DropZone 面板、不误取消拖放批次的宽
-                    // 限/超时计时器；完成反馈归各自通知链路。
-                    guard app.isDropBatchRunning, source == .dropZone,
-                          batchScope != nil, batchScope == app.dropBatchScope else { return }
-                    autoHideTask.cancel() // Cancel the 8s grace timer immediately on acceptance
-                    timeoutTask.cancel()  // Cancel the 120s safety net — transfer is active now
-
-                    app.isDropBatchAccepted = true
-                    app.isRequestingInBackground = false
-                    app.updateMenu() // Remove requesting item
-
-                    // 面板呈现（批次状态之外，受方向守卫）：面板承载接收会
-                    // 话（receiving）时不触碰——resetFromSuccess 会把方向复
-                    // 位 idle 并清 isPerformingDrop，setTransferDirection
-                    // (.sending) 再切向发送侧后，接收进度事件被 setProgress
-                    // 的方向守卫永久丢弃，接收呈现彻底丢失。idle 视为面板
-                    // 空闲：批次启动已切 sending，idle 只出现在接收会话收
-                    // 尾复位之后，发送相位照常落板。
-                    if app.dropZoneWindow.transferDirection != .receiving {
-                        app.dropZoneWindow.resetFromSuccess() // Clear "Requesting" state
-                        app.dropZoneWindow.setTransferDirection(.sending)
-                        // 发起状态行：单目标呈现设备名（既有形态）；多目标
-                        // 走 `Sending to \(n) devices...` 键（占位替换）。
-                        let statusText: String
-                        if targets.count > 1 {
-                            statusText = AirLaneLocalization
-                                .localized("Sending to \\(n) devices...")
-                                .replacingOccurrences(of: "\\(n)", with: "\(targets.count)")
-                        } else {
-                            statusText = "Sending to \(targets.first.map { app.displayTitle(for: $0) } ?? "device")..."
-                        }
-                        app.dropZoneWindow.setStatusText(statusText)
-                        app.dropZoneWindow.isPerformingDrop = true
-
-                        // Only show window if it was NOT hidden by the 3s timer
-                        // (User said "挂后台", so we respect the background state if it already went there)
-                        if app.dropZoneWindow.alphaValue > 0.1 {
-                            app.dropZoneWindow.show(under: app.statusItem)
-                        } else {
-                            logTransfer("📲 Transfer started in background mode.")
-                            app.refreshStatusItemActivityIndicator()
-                        }
-                    }
-                }
-            }
 
             // 进度呈现（事件驱动）：handleRuntimeEvent 按 ID 路由批内会话
             // 的 transferChanged 事件重算聚合（TransferBatchProgress）更新
-            // dropZone，不设发送侧进度单回调（多会话下后设者覆盖前者，
-            // 互串缺陷）；接收侧 transferServer.setOnProgress 是另一条链
-            // 路，不受影响。
+            // 悬浮载体（共享 presenter），不设发送侧进度单回调（多会话下
+            // 后设者覆盖前者，互串缺陷）；接收侧 transferServer.setOnProgress
+            // 是另一条链路，不受影响。
 
             // B. Perform actual send：文件 payload 经统一
             // 管道 sendToSelectedGroups——组执行单元并行（共享出站队列
-            // K=3，席位满排队），for-await 串行循环废除；批次句柄
-            // （launchedSessionIDs）与三态汇总随 SendBatchResult 返回，任务
-            // 17 消费聚合。
+            // K=3，席位满排队）；批次句柄（launchedSessionIDs）与三态汇
+            // 总随 SendBatchResult 返回，收尾消费聚合。
             let result = await self.sendToSelectedGroups(
                 payload: .files(validURLs),
                 source: .dropZone,
                 batchScope: batchScope
             )
-
-            timeoutTask.cancel()
 
             let targetName = targets.first.map { app.displayTitle(for: $0) } ?? "device"
             let totalDroppedBytes = validURLs.reduce(Int64(0)) {
@@ -3929,149 +4093,51 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             }
 
             // C. Completion Phase（三态：批次终态按 SendBatchSummary 汇总）
-            await MainActor.run {
-                // 批次句柄收尾：批次全部终态，聚合会话集清空；
-                // SendBatchResult.launchedSessionIDs（executor 正常返回=成
-                // 功会话集合）作为批次句柄的权威对账记录——失败会话不入聚
-                // 合，三态汇总已覆盖其呈现。
-                logTransfer(
-                    "📦 [Drop] Batch finished: \(result.summary.succeededCount)/\(result.summary.totalCount) targets, "
-                        + "sessions [\(result.launchedSessionIDs.map(\.uuidString).joined(separator: ", "))]"
+            // 批次句柄收尾：批次全部终态，聚合会话集清空；
+            // SendBatchResult.launchedSessionIDs（executor 正常返回=成功
+            // 会话集合）作为批次句柄的权威对账记录——失败会话不入聚合，
+            // 三态汇总已覆盖其呈现。
+            logTransfer(
+                "📦 [Drop] Batch finished: \(result.summary.succeededCount)/\(result.summary.totalCount) targets, "
+                    + "sessions [\(result.launchedSessionIDs.map(\.uuidString).joined(separator: ", "))]"
+            )
+            // 通知链路（本入口既有形态）：三态通知先发，面板三态呈现与
+            // 句柄收尾经共享 presenter（收发分向守卫、Cancelled 窗保留
+            // 与控制台兜底语义同拖放既有形态）。
+            switch result.summary.kind {
+            case .allSucceeded:
+                app.postSentTransferCompletedNotification(
+                    fileURLs: validURLs,
+                    targetName: targetName,
+                    totalBytes: totalDroppedBytes
                 )
-                self.isDropBatchRunning = false
-                self.dropBatchScope = nil
-                self.dropBatchSessionIDs = []
-                self.dropBatchFocusSessionID = nil
-
-                switch result.summary.kind {
-                case .allSucceeded:
-                    logTransfer("✅ Final Success: Showing popup.")
-                    app.postSentTransferCompletedNotification(
-                        fileURLs: validURLs,
-                        targetName: targetName,
-                        totalBytes: totalDroppedBytes
+            case .partiallySucceeded:
+                // 分类门控（传输结果类，来源：拖放批次部分成功的失败
+                // 明细终态）。
+                if app.runtimeConfiguration.isNotificationEnabled(.transferResult) {
+                    app.notificationService.postTransferFailed(
+                        title: app.partialSuccessSummaryText(result.summary),
+                        body: app.sendBatchFailureLines(result.summary.failedTargets)
                     )
-                    app.isRequestingInBackground = false
-                    app.refreshStatusItemActivityIndicator()
-                    app.updateMenu()
-                    // 收发分向守卫：面板正承载接收会话时不覆盖为发送成功
-                    // 呈现；方向匹配时保持弹窗反馈（含后台悬挂态——方向
-                    // 未被重置）。被丢弃的终态走控制台活动兜底——通知被
-                    // 传输结果分类门控，面板被占+通知关双叠加时批次结果
-                    // 仍有可见反馈面（对齐接收侧终态兜底形态）。
-                    if dropZoneWindow.transferDirection == .sending {
-                        dropZoneWindow.showSuccess(text: "Sent!")
-                        app.dropZoneWindow.show(under: app.statusItem)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                            self.dropZoneWindow.hide()
-                        }
-                    } else {
-                        recordConsoleActivity(
-                            title: "Transfer sent",
-                            detail: "Sent to \(targetName)",
-                            symbolName: "tray.and.arrow.up.fill",
-                            tone: .good
-                        )
-                    }
-                case .partiallySucceeded:
-                    // 部分成功（macOS 新增态）：批次终态沿用汇总文案——
-                    // dropZone 呈部分成功错误样式（成功台数/总数），失败
-                    // 明细走通知（门控）。
-                    let partialText = app.partialSuccessSummaryText(result.summary)
-                    logTransfer("⚠️ Drop partially succeeded: \(partialText)")
-                    // 分类门控（传输结果类，来源：拖放批次部分成功的失败
-                    // 明细终态）。
-                    if app.runtimeConfiguration.isNotificationEnabled(.transferResult) {
-                        app.notificationService.postTransferFailed(
-                            title: partialText,
-                            body: app.sendBatchFailureLines(result.summary.failedTargets)
-                        )
-                    }
-                    app.isRequestingInBackground = false
-                    app.refreshStatusItemActivityIndicator()
-                    app.updateMenu()
-                    // 收发分向守卫：面板承载接收会话时错误走通知，不覆盖；
-                    // 通知关闭时控制台活动兜底（见上方 allSucceeded 注）。
-                    if dropZoneWindow.transferDirection == .sending {
-                        dropZoneWindow.showError(message: partialText)
-
-                        // Always show error popup, even if minimized to menu
-                        app.dropZoneWindow.show(under: app.statusItem)
-                        logTransfer("🚨 UI: Showing partial success status: \(partialText)")
-
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                            if self.dropZoneWindow.isShowingError {
-                                self.dropZoneWindow.hide()
-                            }
-                        }
-                    } else {
-                        recordConsoleActivity(
-                            title: partialText,
-                            detail: app.sendBatchFailureLines(result.summary.failedTargets),
-                            symbolName: "exclamationmark.triangle.fill",
-                            tone: .warning
-                        )
-                    }
-                case .allFailed:
-                    let lastErrorCode = result.summary.failedTargets.first?.failureCode
-                    let failureLines = app.sendBatchFailureLines(result.summary.failedTargets)
-                    app.postTransferFailedNotification(
-                        title: "Send Failed",
-                        code: lastErrorCode,
-                        detail: failureLines
-                    )
-                    // 归码映射（批次结果只有归码无原始错误文案，按
-                    // failureCode 落用户向桶）：网络类 → Device Offline、
-                    // 拒绝/PIN → Declined by Peer、其余 → Transfer Failed。
-                    // onCancelled 先于批次收尾弹出的「Cancelled」错误窗优
-                    // 先保留，不覆盖。
-                    let msg: String
-                    switch lastErrorCode {
-                    case "network_unavailable":
-                        msg = "Device Offline"
-                    case "peer_declined", "pin_rejected":
-                        msg = "Declined by Peer"
-                    default:
-                        msg = "Transfer Failed"
-                    }
-                    // 整批取消必致批次失败收尾：120s 安全网到期按批代
-                    // token 取消全批会话，onCancelled 先弹的「Cancelled」
-                    // 错误窗存活期内由保留分支接住；该窗 2 秒自动隐藏
-                    // 先于收尾到达时，收尾 showError 的 3 秒窗即批次失
-                    // 败的失败反馈面——非重复弹窗缺陷，属 D5 链既定交
-                    // 互形态。
-                    if dropZoneWindow.isShowingError {
-                        logTransfer("🛑 [App] Drop finished after cancellation; keeping the cancel popup.")
-                    } else {
-                        app.isRequestingInBackground = false
-                        app.refreshStatusItemActivityIndicator()
-                        app.updateMenu()
-                        // 收发分向守卫：面板承载接收会话时错误走通知，不覆盖；
-                        // 通知关闭时控制台活动兜底（见上方 allSucceeded 注）。
-                        if dropZoneWindow.transferDirection == .sending {
-                            dropZoneWindow.showError(message: msg)
-
-                            // Always show error popup, even if minimized to menu
-                            app.dropZoneWindow.show(under: app.statusItem)
-                            logTransfer("🚨 UI: Showing error status: \(msg)")
-
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                                if self.dropZoneWindow.isShowingError {
-                                    self.dropZoneWindow.hide()
-                                }
-                            }
-                        } else {
-                            recordConsoleActivity(
-                                title: "File send failed",
-                                detail: app.sendBatchFailureLines(result.summary.failedTargets),
-                                symbolName: "exclamationmark.triangle.fill",
-                                tone: .warning
-                            )
-                        }
-                    }
                 }
-                app.isDropBatchAccepted = false
+            case .allFailed:
+                app.postTransferFailedNotification(
+                    title: "Send Failed",
+                    code: result.summary.failedTargets.first?.failureCode,
+                    detail: app.sendBatchFailureLines(result.summary.failedTargets)
+                )
             }
+            self.outboundBatchPresenter.finishBatch(OutboundBatchPresenter.Finish(
+                kind: result.summary.kind,
+                partialSummaryText: app.partialSuccessSummaryText(result.summary),
+                failureHeadlineText: app.sendBatchFailureHeadline(result.summary),
+                failureLinesText: app.sendBatchFailureLines(result.summary.failedTargets),
+                targetDisplayName: targetName
+            ))
+            // 批次收尾由 HUD 接管三态呈现与自隐；dropZone 残留位（切换
+            // 时序保留的 isPerformingDrop/transferDirection）至此复位——
+            // 预览载体回归就绪（下轮预览状态刷新解锁）。
+            app.restoreDropZonePreviewReadiness()
         }
     }
 
@@ -4178,8 +4244,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
 
         let captureDirectory = ScreenshotWatcher.defaultCaptureDirectory()
-        screenshotWatcher.start(directory: captureDirectory) { [weak self] url in
+        screenshotWatcher.start(
+            directory: captureDirectory,
+            excludeNamePatterns: runtimeConfiguration.screenshotSyncFilters.excludeNamePatterns
+        ) { [weak self] url in
             self?.handleNewScreenshot(url)
+        } onExcluded: { [weak self] url, pattern in
+            self?.recordConsoleActivity(
+                title: "Screenshot skipped by rule",
+                detail: "\(url.lastPathComponent) matched \(pattern)",
+                symbolName: "line.3.horizontal.decrease.circle",
+                tone: .neutral
+            )
         }
         refreshSettingsWindowIfNeeded()
     }
@@ -4336,9 +4412,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             return accepted
         }
 
+        // 接收进度链（其二：transferServer 直回调）：逐事件直发 HUD。
         await transferServer.setOnProgress { [weak self] _, progress in
             DispatchQueue.main.async {
-                self?.dropZoneWindow.setProgress(progress, direction: .receiving)
+                self?.transferHUDWindow.setProgress(progress, direction: .receiving)
             }
         }
 
@@ -4348,13 +4425,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 logTransfer("🏁 [App] Incoming transfer complete. Success: \(completion.success), Error: \(completion.message ?? "nil")")
 
                 if completion.success {
-                    // 剪贴板文本/图片仅写入系统剪贴板、不落盘：控制台细节按
-                    // 实际去向表述。去向口径与通知形态同一决策单源
+                    // 剪贴板文本/图片仅写入系统剪贴板、不落盘：控制台细节
+                    // 与 HUD 完成卡文案按实际去向分口径表述（写入剪贴板≠
+                    // 保存文件）。去向口径与通知形态同一决策单源
                     // （IncomingCompletionNoticeDecision.consoleActivityDetail，
                     // 决策在通知方法入口暂存位消费前构造）：有剪贴板写回
                     // （混带/全判据与单文件形态同口径，Web auto-accept 短
-                    // 路会话同汇）记剪贴板去向，纯普通（含多文件图片落
-                    // 盘）记落盘去向——两口径不漂移。
+                    // 路会话同汇）走剪贴板口径（HUD 完成卡复用既有键
+                    // "Written to clipboard"，零新键），纯普通（含多文件图
+                    // 片落盘）走落盘口径（HUD 维持 "Saved!"）——两口径不
+                    // 漂移。
                     let decision = self.postIncomingTransferCompletedNotification(webShareCompletion: completion)
                     self.recordConsoleActivity(
                         title: "Transfer received",
@@ -4364,14 +4444,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                         symbolName: "tray.and.arrow.down.fill",
                         tone: .good
                     )
-                    // 收发分向守卫：面板承载出站会话时不覆盖为接收成功呈
-                    // 现（接收通知已发）；方向匹配时弹窗呈「↓ 保存成功！」。
-                    if self.dropZoneWindow.transferDirection == .receiving {
-                        self.dropZoneWindow.showSuccess(text: "Saved!")
-                        self.dropZoneWindow.show(under: self.statusItem)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                            self.dropZoneWindow.hide()
-                        }
+                    // 收发分向守卫（读位对象=HUD 胶囊，状态合同保留
+                    // transferDirection）：载体承载出站会话时不覆盖为接收
+                    // 成功呈现（接收通知已发）；方向匹配时终态恒 re-show
+                    //（与收起态无关）——✓ 1.2 秒自隐+点击关闭。完成文案
+                    // 与控制台去向同决策单源分口径（见上方总注）。
+                    if self.transferHUDWindow.transferDirection == .receiving {
+                        self.transferHUDWindow.showIncomingCompletion(
+                            success: true,
+                            message: decision.consoleActivityDetail == .writtenToClipboard
+                                ? "Written to clipboard"
+                                : "Saved!",
+                            under: self.statusItem
+                        )
                     }
                 } else {
                     // 暂存位与会话成败同生命周期收敛：失败会话同样清空剪
@@ -4400,15 +4485,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                         symbolName: "exclamationmark.triangle.fill",
                         tone: .warning
                     )
-                    // 收发分向守卫：面板承载出站会话时错误走通知，不覆盖。
-                    if self.dropZoneWindow.transferDirection == .receiving {
-                        self.dropZoneWindow.showError(message: msg)
-                        self.dropZoneWindow.show(under: self.statusItem)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                             if self.dropZoneWindow.isShowingError {
-                                 self.dropZoneWindow.hide()
-                             }
-                        }
+                    // 收发分向守卫（读位对象=HUD 胶囊，状态合同保留
+                    // transferDirection）：载体承载出站会话时错误走通知，
+                    // 不覆盖；方向匹配时终态恒 re-show——3 秒自隐（错误
+                    // 钉扎守卫）+点击关闭。
+                    if self.transferHUDWindow.transferDirection == .receiving {
+                        self.transferHUDWindow.showIncomingCompletion(
+                            success: false,
+                            message: msg,
+                            under: self.statusItem
+                        )
                     }
                 }
             }
@@ -4493,15 +4579,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
 
         self.transferServer = HTTPTransferServer(
             fingerprint: fingerprint,
+            alias: effectiveSelfAlias,
             transferCoordinator: transferCoordinator
         )
-        self.discoveryService = UDPDiscoveryService(fingerprint: fingerprint, protocolType: targetProtocol)
+        self.discoveryService = UDPDiscoveryService(
+            fingerprint: fingerprint,
+            alias: effectiveSelfAlias,
+            protocolType: targetProtocol
+        )
         // 传输监听备选链与宣告回写随网络栈重建归位：新 server 从首选
         // 端口重跑候选链，健康流首次回写强制执行（旧回写值指向旧
         // server 的监听会话，直接沿用会让新 discovery 宣告漂移端口）。
         lastAnnouncedTransferPort = nil
         self.fileSender = FileSender(
             fingerprint: fingerprint,
+            alias: effectiveSelfAlias,
             localProtocol: targetProtocol,
             transferCoordinator: transferCoordinator,
             artifactStore: transferArtifactStore,
@@ -4682,6 +4774,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         let previousService = discoveryService
         let currentProtocol = previousService.protocolType
         let currentFingerprint = fingerprint
+        let currentAlias = effectiveSelfAlias
         logTransfer("♻️ Restarting discovery service: \(reason)")
 
         isPublishingPreferredDiscoveryHosts = false
@@ -4705,7 +4798,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         // 流程主线程串行，最终一致。
         Task.detached(priority: .userInitiated) {
             previousService.stop()
-            let newService = UDPDiscoveryService(fingerprint: currentFingerprint, protocolType: currentProtocol)
+            let newService = UDPDiscoveryService(
+                fingerprint: currentFingerprint,
+                alias: currentAlias,
+                protocolType: currentProtocol
+            )
             newService.start()
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -4869,6 +4966,55 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         return (nil, nil)
     }
     
+    /// 设置自别名（设备名称）：写配置并即时注入各运行服务（announce 与
+    /// 发送请求的下一次出现即携带新名）；空串清除自别名回退电脑名。
+    func setDeviceSelfAlias(_ alias: String) {
+        let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newAlias = trimmed.isEmpty ? nil : trimmed
+        guard runtimeConfiguration.deviceSelfAlias != newAlias else { return }
+        runtimeConfiguration.deviceSelfAlias = newAlias
+        persistRuntimeConfiguration()
+        applySelfAliasToRunningServices()
+        logUserAction("set-device-self-alias")
+        updateMenu()
+        refreshSettingsWindowIfNeeded()
+    }
+
+    /// 设备本地别名（纯显示层，键=设备组键）：空串清除别名回退对端名。
+    /// 显示链（displayName）按组键即时生效。
+    func setDeviceAlias(groupKey: String, alias: String) {
+        let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            runtimeConfiguration.deviceAliases.removeValue(forKey: groupKey)
+        } else {
+            runtimeConfiguration.deviceAliases[groupKey] = trimmed
+        }
+        persistRuntimeConfiguration()
+        logUserAction("set-device-alias")
+        updateMenu()
+        refreshSettingsWindowIfNeeded()
+    }
+
+    /// 自别名更新的运行服务注入：announce/register（发现服务）、info 与
+    /// register 响应（接收服务）、prepare-upload 请求（发送器）三面同
+    /// 步；Web 分享合成身份在分享会话内保持会话开始时的名，下次会话
+    /// 构造自然携带新名。
+    private func applySelfAliasToRunningServices() {
+        let alias = effectiveSelfAlias
+        discoveryService.setAlias(alias)
+        Task { [weak self] in
+            await self?.transferServer.setAlias(alias)
+            await self?.fileSender.setAlias(alias)
+        }
+    }
+
+    /// 迁移摘要确认：一次性摘要清除（重复启动不再呈现）。
+    func dismissDeviceMigrationNotice() {
+        UserDefaults.standard.removeObject(forKey: deviceKeyMigrationNoticeStorage)
+        logUserAction("dismiss-device-migration-notice")
+        refreshSettingsWindowIfNeeded()
+    }
+
     // MARK: - Application main menu
 
     /// LSUIElement 应用没有 nib，主菜单只能用代码装配：⌘W 关闭最前窗口、
@@ -4979,12 +5125,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         return menu
     }
 
+    /// 手动发送剪贴板：菜单快捷键入口弹悬浮进度窗（批次呈现经共享
+    /// presenter）；设置窗按钮入口窗已开不弹（转发传 false）。批次进行
+    /// 中（拖放或菜单任一入口发起）再发起被拒并通知。
     @objc func sendClipboard() {
+        performSendClipboard(showsFloatingProgress: true)
+    }
+
+    func performSendClipboard(showsFloatingProgress: Bool) {
         logUserAction("send-clipboard")
+        // 单槽=单批：批次进行中再发起被拒。
+        guard !outboundBatchPresenter.isBatchRunning else {
+            notifyOutboundBatchBusy()
+            return
+        }
         // 双路径：先文本（既有优先级），无有效文本再查图片。
         if let str = NSPasteboard.general.string(forType: .string),
            !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            sendClipboardText(str)
+            sendClipboardText(str, showsFloatingProgress: showsFloatingProgress)
             return
         }
 
@@ -5001,7 +5159,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 )
                 return
             }
-            sendClipboardImage(imageData)
+            sendClipboardImage(imageData, showsFloatingProgress: showsFloatingProgress)
             return
         }
 
@@ -5021,8 +5179,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     /// `\(succeeded)/\(count) devices succeeded`，全败走既有
     /// 失败通知（失败即已反馈：成功目标不另发成功通知）。通知走剪贴
     /// 板同步分类门控（来源：手动剪贴板文本发送链路——成功预览、失
-    /// 败终态与无目标预检同属剪贴板域，与其成功通知归类一致）。
-    private func sendClipboardText(_ str: String) {
+    /// 败终态与无目标预检同属剪贴板域，与其成功通知归类一致）。菜单
+    /// 快捷键入口的批次呈现经共享 presenter（多目标聚合/单发单行+
+    /// 8 秒后台化+收尾三态），批代 token 透传管道作归属凭据。
+    private func sendClipboardText(_ str: String, showsFloatingProgress: Bool) {
         let targets = targetGroupsForCurrentSelection()
         print("Clipboard content found: \(str.count) chars")
         print("Sending to \(targets.count) device groups")
@@ -5046,7 +5206,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         let targetNames = targets.map { displayTitle(for: $0) }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let result = await self.sendToSelectedGroups(payload: .text(str), source: .clipboard)
+            let batch = self.beginOutgoingMenuBatch(
+                showsFloatingProgress: showsFloatingProgress,
+                targets: targets
+            )
+            if case .rejected = batch { return }
+            let result = await self.sendToSelectedGroups(
+                payload: .text(str),
+                source: .clipboard,
+                batchScope: batch.scopeForSendPipeline
+            )
+            self.finishOutgoingMenuBatch(
+                batch: batch,
+                result: result,
+                targetName: targetNames.first ?? "device"
+            )
 
             guard self.runtimeConfiguration.isNotificationEnabled(.clipboardSync) else { return }
             switch result.summary.kind {
@@ -5073,8 +5247,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     /// 手动发送剪贴板图片：统一管道 sendToSelectedGroups；
     /// 成功通知走图片专用插值键 `Clipboard image sent to \(names)`，
     /// 失败两态对齐文本路径（部分成功新键 / 全败既有形态）。通知走剪
-    /// 贴板同步分类门控（归类依据同文本路径：同链路同域）。
-    private func sendClipboardImage(_ imageData: Data) {
+    /// 贴板同步分类门控（归类依据同文本路径：同链路同域）。菜单快捷
+    /// 键入口的批次呈现经共享 presenter，批代 token 透传管道作归属
+    /// 凭据。
+    private func sendClipboardImage(_ imageData: Data, showsFloatingProgress: Bool) {
         let targets = targetGroupsForCurrentSelection()
         print("Clipboard image found: \(imageData.count) bytes")
         print("Sending to \(targets.count) device groups")
@@ -5092,7 +5268,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         let targetNames = targets.map { displayTitle(for: $0) }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let result = await self.sendToSelectedGroups(payload: .image(imageData), source: .clipboardImage)
+            let batch = self.beginOutgoingMenuBatch(
+                showsFloatingProgress: showsFloatingProgress,
+                targets: targets
+            )
+            if case .rejected = batch { return }
+            let result = await self.sendToSelectedGroups(
+                payload: .image(imageData),
+                source: .clipboardImage,
+                batchScope: batch.scopeForSendPipeline
+            )
+            self.finishOutgoingMenuBatch(
+                batch: batch,
+                result: result,
+                targetName: targetNames.first ?? "device"
+            )
 
             guard self.runtimeConfiguration.isNotificationEnabled(.clipboardSync) else { return }
             switch result.summary.kind {
@@ -5124,9 +5314,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     /// 选择文件发送：文件 payload 经统一管道
     /// sendToSelectedGroups。全成沿用既有形态（组执行单元内的「Files
     /// sent」逐组活动记录，现状无通知）；部分成功与全败走三态汇总通知
-    /// （门控），失败明细为批内逐目标归类行。
+    /// （门控），失败明细为批内逐目标归类行。菜单快捷键入口弹悬浮进
+    /// 度窗（批次呈现经共享 presenter：起批直落发送文案+8 秒后台化+
+    /// 点击最小化+收尾三态）；设置窗按钮入口窗已开不弹（转发传 false）。
+    /// 批次进行中（拖放或菜单任一入口发起）再发起被拒并通知。
     @objc func chooseFilesToSend() {
+        performChooseFilesToSend(showsFloatingProgress: true)
+    }
+
+    func performChooseFilesToSend(showsFloatingProgress: Bool) {
         logUserAction("choose-files-to-send")
+        // 单槽=单批：批次进行中再发起被拒（模态选文件前的先行守卫，
+        // 选完后起批处再守卫一次——模态期间批次可能收尾或被占位）。
+        guard !outboundBatchPresenter.isBatchRunning else {
+            notifyOutboundBatchBusy()
+            return
+        }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
@@ -5149,7 +5352,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let result = await self.sendToSelectedGroups(payload: .files(panel.urls), source: .filePicker)
+            let batch = self.beginOutgoingMenuBatch(
+                showsFloatingProgress: showsFloatingProgress,
+                targets: targets
+            )
+            if case .rejected = batch { return }
+            let result = await self.sendToSelectedGroups(
+                payload: .files(panel.urls),
+                source: .filePicker,
+                batchScope: batch.scopeForSendPipeline
+            )
+            let targetName = targets.first.map { self.displayTitle(for: $0) } ?? "device"
+            self.finishOutgoingMenuBatch(batch: batch, result: result, targetName: targetName)
             switch result.summary.kind {
             case .allSucceeded:
                 // 沿用既有形态：逐组成功活动记录已在组执行单元（fallback）
@@ -5189,13 +5403,56 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         WebShareOptions(autoAccept: webShareAutoAccept, pin: webSharePin)
     }
 
-    /// Share link URLs: one `http://<ip>:53319` entry per private IPv4
-    /// address of this Mac, falling back to the loopback address when no
-    /// LAN address is available.
+    /// Share link URLs: one entry per private IPv4 address of this Mac
+    /// (loopback fallback). 口令启用时产 `/t/<token>` 路径形态（决策 27
+    /// ——分享链接生成处不再产 query 形式；token=口令本体经百分号转义
+    /// 入路径段）。API 端点 `?pin=` 输入形态保守不动（协议库同形面），
+    /// 访客页 JS 层把口令装回 API 请求。
     var webShareLinkURLs: [String] {
         let addresses = LocalNetworkIdentity.allPrivateIPv4Addresses()
         let hosts = addresses.isEmpty ? ["127.0.0.1"] : addresses
-        return hosts.map { "http://\($0):\(NetworkPorts.webSharePort)" }
+        let tokenPath = webSharePin.map { pin in
+            "/t/" + (pin.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pin)
+        }
+        return hosts.map { "http://\($0):\(NetworkPorts.webSharePort)\(tokenPath ?? "")" }
+    }
+
+    /// Web 分享启用时的口令生命周期（决策 27 默认强制开）：未设口令→
+    /// 自动生成随机口令（无歧义字母表 4-16 位、无 URL 保留字符，对齐
+    /// Win WebSharePinGenerator）落盘并生效——存量用户首次升级后启用
+    /// 分享走同路径（旧明文链接即废，新链接含 token，设置页常显迁移
+    /// 提醒并记控制台活动）；配置已有口令而会话态缺失时直接采用配置
+    /// 值（外部装载滞后防御，不覆盖丢失）。显式关闭＝清字段回裸奔
+    ///（经设置窗二次确认），下一次启用分享再按默认强制开自动生成。
+    private func ensureWebSharePinForStart() {
+        if let persisted = runtimeConfiguration.webSharePin {
+            guard webSharePin == nil else { return }
+            webSharePin = persisted
+            Task { await webShareService.setPin(persisted) }
+            return
+        }
+        guard webSharePin == nil else { return }
+        let generated = WebSharePinGenerator.generate()
+        applyWebSharePersistedPin(generated, notifyActivity: true)
+    }
+
+    /// 口令落点共函数：会话态+配置镜像+服务态三面同步，可选记自动生
+    /// 成的控制台活动（存量迁移语义可见）。
+    private func applyWebSharePersistedPin(_ pin: String?, notifyActivity: Bool) {
+        webSharePin = pin
+        runtimeConfiguration.webSharePin = pin
+        persistRuntimeConfiguration()
+        Task { await webShareService.setPin(pin) }
+        if notifyActivity {
+            recordConsoleActivity(
+                title: AirLaneLocalization.localized("Web share PIN generated"),
+                detail: AirLaneLocalization.localized(
+                    "A PIN was generated automatically; share links now carry an access token (old plain links no longer work)."
+                ),
+                symbolName: "key.horizontal",
+                tone: .good
+            )
+        }
     }
 
     /// Starts the plain-HTTP share listener; a taken port surfaces through
@@ -5207,7 +5464,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
         let server = WebShareServer(
             service: webShareService,
-            alias: Host.current().localizedName ?? "Mac"
+            alias: effectiveSelfAlias
         )
         server.setTransferServer(transferServer)
         server.onStartFailed = { [weak self] error in
@@ -5257,6 +5514,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
         Task { @MainActor in
             do {
+                ensureWebSharePinForStart()
                 try await webShareService.start(files: contents, options: webShareOptions())
                 ensureWebShareServerRunning()
                 let links = webShareLinkURLs
@@ -5282,6 +5540,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     @objc func startWebReceive() {
         logUserAction("start-web-receive")
         Task { @MainActor in
+            ensureWebSharePinForStart()
             await webShareService.startReceive(options: webShareOptions())
             ensureWebShareServerRunning()
             recordConsoleActivity(
@@ -5319,30 +5578,126 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         Task { await webShareService.setAutoAccept(enabled) }
     }
 
+    /// PIN 弹窗的瞬时草稿控件（target/action 接线用；弹窗运行期存活，
+    /// 关闭即清）。
+    private var webSharePinDraftField: NSTextField?
+    private var webSharePinDraftStepper: NSStepper?
+    private var webSharePinDraftLengthLabel: NSTextField?
+
     private func showSetWebSharePinDialog() {
-        let input = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        input.stringValue = webSharePin ?? ""
+        // 对齐 Win WebSharePinDialog 形态：打开即预填随机口令（重置语
+        // 义），可再随机或自输入；长度 4-16 位（无歧义字母表，无 URL
+        // 保留字符）。空值不落（关闭口令走 Require PIN 开关的二次确
+        // 认路径，不再经弹窗留空关闭）。
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = WebSharePinGenerator.generate()
+        let stepper = NSStepper(frame: NSRect(x: 0, y: 0, width: 18, height: 22))
+        stepper.minValue = 4
+        stepper.maxValue = 16
+        stepper.integerValue = WebSharePinGenerator.defaultLength
+        stepper.valueWraps = false
+        stepper.target = self
+        stepper.action = #selector(webSharePinDraftLengthChanged)
+        stepper.toolTip = AirLaneLocalization.localized("PIN length")
+        let lengthLabel = NSTextField(labelWithString: "\(WebSharePinGenerator.defaultLength)")
+        let regenerate = NSButton(
+            title: AirLaneLocalization.localized("Regenerate"),
+            target: self,
+            action: #selector(regenerateWebSharePinDraft)
+        )
+        regenerate.bezelStyle = .rounded
+        let controls = NSStackView(views: [regenerate, stepper, lengthLabel])
+        controls.orientation = .horizontal
+        controls.spacing = 8
+        let stack = NSStackView(views: [field, controls])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+
+        webSharePinDraftField = field
+        webSharePinDraftStepper = stepper
+        webSharePinDraftLengthLabel = lengthLabel
+
         let alert = NSAlert()
         alert.messageText = AirLaneLocalization.localized("Set Web Share PIN")
-        alert.informativeText = AirLaneLocalization.localized("Browsers must include this PIN before they can download or upload. Leave it empty to keep the PIN gate off.")
+        alert.informativeText = AirLaneLocalization.localized(
+            "A random PIN is prefilled. Save it as is, regenerate, or type your own (4-16 characters)."
+        )
         alert.alertStyle = .informational
-        alert.accessoryView = input
+        alert.accessoryView = stack
         alert.addButton(withTitle: AirLaneLocalization.localized("Save"))
         alert.addButton(withTitle: AirLaneLocalization.localized("Cancel"))
         activateAppBeforeModalPanel()
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        applyWebSharePin(input.stringValue)
+        let confirmed = alert.runModal() == .alertFirstButtonReturn
+        webSharePinDraftField = nil
+        webSharePinDraftStepper = nil
+        webSharePinDraftLengthLabel = nil
+        guard confirmed else { return }
+        let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        // 长度即拒即提示（用户路径的即时反馈；applyWebSharePin 内另有
+        // 同判据的防御层钳制）。
+        guard (4...16).contains(trimmed.count) else {
+            let lengthAlert = NSAlert()
+            lengthAlert.messageText = AirLaneLocalization.localized("Web share PIN not applied")
+            lengthAlert.informativeText = AirLaneLocalization.localized("A PIN must be 4-16 characters.")
+            lengthAlert.alertStyle = .warning
+            lengthAlert.addButton(withTitle: AirLaneLocalization.localized("OK"))
+            activateAppBeforeModalPanel()
+            lengthAlert.runModal()
+            return
+        }
+        applyWebSharePin(trimmed)
     }
 
+    @objc private func regenerateWebSharePinDraft() {
+        let length = webSharePinDraftStepper?.integerValue ?? WebSharePinGenerator.defaultLength
+        webSharePinDraftField?.stringValue = WebSharePinGenerator.generate(length: length)
+    }
+
+    @objc private func webSharePinDraftLengthChanged() {
+        guard let stepper = webSharePinDraftStepper else { return }
+        webSharePinDraftLengthLabel?.stringValue = "\(stepper.integerValue)"
+    }
+
+    /// 口令入口钳制：trim 后空串走清除语义；非空串长度须落 4...16，
+    /// 超界拒绝不落盘（三面不动）——不强制无歧义字母表，用户自设口令
+    /// 自由（生成器侧已无歧义）。拒绝反馈走控制台活动通道（非模态，
+    /// 自测可驱动）；设置窗对话框侧另有即时弹窗提示。
     private func applyWebSharePin(_ rawPin: String) {
         let trimmed = rawPin.trimmingCharacters(in: .whitespacesAndNewlines)
-        webSharePin = trimmed.isEmpty ? nil : trimmed
-        Task { await webShareService.setPin(webSharePin) }
+        guard !trimmed.isEmpty else {
+            applyWebSharePersistedPin(nil, notifyActivity: false)
+            return
+        }
+        guard (4...16).contains(trimmed.count) else {
+            recordConsoleActivity(
+                title: AirLaneLocalization.localized("Web share PIN not applied"),
+                detail: AirLaneLocalization.localized("A PIN must be 4-16 characters."),
+                symbolName: "exclamationmark.triangle.fill",
+                tone: .warning
+            )
+            return
+        }
+        applyWebSharePersistedPin(trimmed, notifyActivity: false)
     }
 
     private func clearWebSharePin() {
-        webSharePin = nil
-        Task { await webShareService.setPin(nil) }
+        // 显式关闭走二次确认（警示回裸奔）：确认后清口令字段（会话态
+        // +配置镜像+服务态）回裸奔——分享链接不再携带访问令牌，旧 /t/
+        // 链接失效为普通根路径语义；下一次启用分享按默认强制开再自动
+        // 生成。
+        let alert = NSAlert()
+        alert.messageText = AirLaneLocalization.localized("Turn Off Web Share PIN?")
+        alert.informativeText = AirLaneLocalization.localized(
+            "Anyone on your network will then be able to download or upload without a PIN, and share links will stop carrying an access token."
+        )
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: AirLaneLocalization.localized("Turn Off PIN"))
+        alert.addButton(withTitle: AirLaneLocalization.localized("Cancel"))
+        activateAppBeforeModalPanel()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        applyWebSharePersistedPin(nil, notifyActivity: false)
     }
 
     private func copyWebShareLink(_ url: String) {
@@ -5686,7 +6041,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     /// 开 PIN 时回到弹窗流程。日志与活动只带指纹短缀，永不携带 PIN
     /// 值。
     private func clearRememberedPin(fingerprint: String) {
-        let normalized = PeerPinIdentity.normalizedFingerprint(fingerprint)
+        let normalized = PeerFingerprintNormalization.normalized(fingerprint)
         guard !normalized.isEmpty else { return }
         Task { @MainActor in
             do {
@@ -5754,7 +6109,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     /// 同一装载函数与快照装配——与生产实例共享同一 Keychain 持久层与
     /// 同一 peerPinStore 构造形态。
     func runRememberedPinSnapshotSelfTest() async throws {
-        let probeFingerprint = PeerPinIdentity.normalizedFingerprint(
+        let probeFingerprint = PeerFingerprintNormalization.normalized(
             "pin-snapshot-selftest-\(UUID().uuidString.prefix(8))"
         )
         try await peerPinStore.savePin(fingerprint: probeFingerprint, pin: "2468")
@@ -5888,6 +6243,286 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
     }
 
+    /// Web 分享口令持久化生命周期自证（I5+决策 27）：启用分享未设口
+    /// 令→自动生成（无歧义字母表 4-16 位、无 URL 保留字符）落盘+再装
+    /// 载等值；分享链接产 /t/<token> 路径形态且不产 ?pin= query（API
+    /// 端点输入形态保守不动）；显式清除回裸奔链接（设置窗的关闭二次
+    /// 确认属 GUI 弹窗，本自测驱动其落点 applyWebSharePin 空值路径）；
+    /// 生成器长度钳制与字母表全样。production 配置文件先备份后恢复
+    ///（与配置探针同范式），会话口令与配置镜像同样原值恢复。
+    func runWebSharePinSelfTest() async throws {
+        let configurationURL = RuntimeConfigurationStore.defaultFileURL()
+        let configurationExisted = FileManager.default.fileExists(atPath: configurationURL.path)
+        let originalConfigurationData: Data? = configurationExisted
+            ? try Data(contentsOf: configurationURL)
+            : nil
+        let originalConfiguration = runtimeConfiguration
+        let originalPin = webSharePin
+
+        var failure: Error?
+        do {
+            webSharePin = nil
+            runtimeConfiguration.webSharePin = nil
+            ensureWebSharePinForStart()
+            guard let generated = webSharePin else {
+                throw SelfTestRunner.selfTestError(255, "starting a web share without a PIN must generate one")
+            }
+            guard generated.count == WebSharePinGenerator.defaultLength,
+                  generated.allSatisfy({ WebSharePinGenerator.alphabet.contains($0) }) else {
+                throw SelfTestRunner.selfTestError(256, "generated PIN must use the unambiguous alphabet")
+            }
+            guard runtimeConfiguration.webSharePin == generated else {
+                throw SelfTestRunner.selfTestError(257, "generated PIN must be persisted into the configuration")
+            }
+            await runtimeConfigurationSaveTask?.value
+            let reloaded = try await RuntimeConfigurationStore(fileURL: configurationURL).load()
+            guard reloaded.configuration.webSharePin == generated else {
+                throw SelfTestRunner.selfTestError(258, "persisted PIN did not survive a reload")
+            }
+            let tokenLinks = webShareLinkURLs
+            guard !tokenLinks.isEmpty,
+                  tokenLinks.allSatisfy({ $0.hasSuffix("/t/\(generated)") }) else {
+                throw SelfTestRunner.selfTestError(259, "share links must carry the /t/<token> path form")
+            }
+
+            applyWebSharePin("")
+            guard webSharePin == nil,
+                  runtimeConfiguration.webSharePin == nil,
+                  webShareLinkURLs.allSatisfy({ !$0.contains("/t/") }) else {
+                throw SelfTestRunner.selfTestError(260, "clearing the PIN must return links to the plain form")
+            }
+
+            applyWebSharePin(" Pin42 ")
+            guard webSharePin == "Pin42",
+                  runtimeConfiguration.webSharePin == "Pin42",
+                  webShareLinkURLs.allSatisfy({ $0.hasSuffix("/t/Pin42") }),
+                  !webShareLinkURLs.contains(where: { $0.contains("?pin=") }) else {
+                throw SelfTestRunner.selfTestError(261, "setting a PIN must switch links to the token path form without a query")
+            }
+
+            // 入口钳制：非空口令长度须 4...16，超界拒绝且三面（会话
+            // 态/配置镜像/链接形态）保持原值不动。
+            applyWebSharePin("abc")
+            guard webSharePin == "Pin42",
+                  runtimeConfiguration.webSharePin == "Pin42",
+                  webShareLinkURLs.allSatisfy({ $0.hasSuffix("/t/Pin42") }) else {
+                throw SelfTestRunner.selfTestError(268, "a too-short PIN must be rejected without changing state")
+            }
+            applyWebSharePin(String(repeating: "x", count: 17))
+            guard webSharePin == "Pin42",
+                  runtimeConfiguration.webSharePin == "Pin42",
+                  webShareLinkURLs.allSatisfy({ $0.hasSuffix("/t/Pin42") }) else {
+                throw SelfTestRunner.selfTestError(269, "a too-long PIN must be rejected without changing state")
+            }
+
+            // 配置已有口令而会话态缺失时启用分享＝直接采用配置值（外部
+            // 装载滞后防御分支），不覆盖丢失。
+            webSharePin = nil
+            ensureWebSharePinForStart()
+            guard webSharePin == "Pin42" else {
+                throw SelfTestRunner.selfTestError(262, "a persisted PIN must be adopted when the session state lacks one")
+            }
+
+            for length in [2, 4, 6, 10, 16, 20] {
+                let sample = WebSharePinGenerator.generate(length: length)
+                guard (4...16).contains(sample.count),
+                      sample.allSatisfy({ WebSharePinGenerator.alphabet.contains($0) }) else {
+                    throw SelfTestRunner.selfTestError(263, "generator must clamp length into 4...16 and stay in the alphabet")
+                }
+            }
+            for ambiguous in ["0", "O", "1", "I", "l"] {
+                guard !WebSharePinGenerator.alphabet.contains(ambiguous) else {
+                    throw SelfTestRunner.selfTestError(264, "alphabet must exclude ambiguous character \(ambiguous)")
+                }
+            }
+        } catch {
+            failure = error
+        }
+
+        webSharePin = originalPin
+        runtimeConfiguration = originalConfiguration
+        await runtimeConfigurationSaveTask?.value
+        if let originalConfigurationData {
+            try originalConfigurationData.write(to: configurationURL, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configurationURL.path)
+        } else {
+            try? FileManager.default.removeItem(at: configurationURL)
+        }
+        if let failure {
+            throw failure
+        }
+    }
+
+    /// 组键迁移端到端自证（迁移专项）：旧 v3 多选/旧 v2 历史/配置内收
+    /// 藏与目标键（复合键形态）经生产迁移路径（migrateDeviceGroupKeys
+    /// ToCurrentFormIfNeeded + migrateConfigurationDeviceKeys）升级为当前
+    /// 键形态——HTTPS 对端复合键升指纹键、HTTP 对端复合键恒等、无匹配
+    /// 旧键如实丢弃并落一次性摘要；重复迁移幂等（键不变、零新丢弃）。
+    /// 被测实例在 fixture 落键后构造（属性初始化读 v3），设备字典注入
+    /// 后走生产函数；全键备份恢复无副作用（与 Keychain/配置探针同范
+    /// 式）。
+    func runDeviceGroupKeyMigrationSelfTest() async throws {
+        let httpsFingerprint = "a1b2c3d4e5f6" + String(repeating: "00", count: 5)
+        let httpsComposite = "migrate phone|pixel 9|mobile"
+        let httpComposite = "companion|android device|headless"
+        let vanishedComposite = "vanished|pixel 9|mobile"
+
+        let defaults = UserDefaults.standard
+        let migrationKeys = [
+            "selected_device_group_keys_v4",
+            "selected_device_group_keys_v3",
+            "selected_device_group_key_v2",
+            "history_device_group_keys_v3",
+            "history_device_group_keys_v2",
+            "device_group_key_migration_notice_v1",
+            "saved_devices",
+        ]
+        var originalValues: [String: Any?] = [:]
+        for key in migrationKeys {
+            originalValues[key] = defaults.object(forKey: key)
+        }
+        func restoreDefaults() {
+            for (key, value) in originalValues {
+                if let value {
+                    defaults.set(value, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        }
+        for key in migrationKeys {
+            defaults.removeObject(forKey: key)
+        }
+        // fixture：v3 多选（一条可匹配复合键+一条无匹配）、v2 历史（HTTP
+        // 复合键）——属性初始化在实例构造时读取。
+        defaults.set([httpsComposite, vanishedComposite], forKey: "selected_device_group_keys_v3")
+        defaults.set([httpComposite], forKey: "history_device_group_keys_v2")
+
+        let appDelegate = AppDelegate()
+        // 迁移生产路径经 selectedDeviceGroupKeys 的 didSet 触发菜单/窗
+        // 状态刷新——独立实例先备好状态栏项与拖放窗（生产实例由启动
+        // 序列构建，selftest 实例同 ⑩ 落放切换合同用例的装配形态）。
+        appDelegate.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        appDelegate.dropZoneWindow = DropZoneWindow()
+        appDelegate.devices = [
+            httpsFingerprint: Device(
+                id: httpsFingerprint,
+                alias: "Migrate Phone",
+                ip: "127.0.0.2",
+                port: 53317,
+                deviceModel: "Pixel 9",
+                deviceType: DeviceType.mobile.rawValue,
+                version: "2.2",
+                https: true,
+                download: true,
+                lastSeen: Date()
+            ),
+            "random-http-peer-id-1": Device(
+                id: "random-http-peer-id-1",
+                alias: "Companion",
+                ip: "127.0.0.3",
+                port: 53317,
+                deviceModel: "Android Device",
+                deviceType: DeviceType.headless.rawValue,
+                version: "2.2",
+                https: false,
+                download: true,
+                lastSeen: Date()
+            ),
+        ]
+
+        var failure: Error?
+        do {
+            appDelegate.migrateDeviceGroupKeysToCurrentFormIfNeeded()
+
+            guard appDelegate.selectedDeviceGroupKeys == Set([httpsFingerprint]) else {
+                throw SelfTestRunner.selfTestError(
+                    192,
+                    "the legacy selection keys must migrate to the fingerprint key with the unmatched key dropped"
+                )
+            }
+            // HTTP 复合键恒等迁移进 v3 存储；迁移后的选择键（指纹键）随
+            // 既有「选择即记忆」语义（didSet formUnion）并入历史。
+            guard appDelegate.historyDeviceGroupKeys == Set([httpComposite, httpsFingerprint]) else {
+                throw SelfTestRunner.selfTestError(
+                    193,
+                    "the legacy history keys must migrate with the HTTP composite key mapping identically"
+                )
+            }
+            guard defaults.stringArray(forKey: "selected_device_group_keys_v4") == [httpsFingerprint] else {
+                throw SelfTestRunner.selfTestError(
+                    194,
+                    "the migrated selection must persist under the v4 key"
+                )
+            }
+            guard appDelegate.pendingDeviceKeyMigrationDrops.count == 1,
+                  appDelegate.pendingDeviceKeyMigrationDrops[0] == "selection: \(vanishedComposite)" else {
+                throw SelfTestRunner.selfTestError(
+                    195,
+                    "the dropped selection key must be collected for the migration notice"
+                )
+            }
+
+            // 配置面迁移：收藏与目标键同法升级，丢弃面合并落一次性摘要。
+            var configuration = appDelegate.runtimeConfiguration
+            configuration.favoriteDevices = [httpsComposite, "lost|pixel 9|mobile"]
+            configuration.preferredTargetID = httpsComposite
+            appDelegate.migrateConfigurationDeviceKeys(&configuration)
+            guard configuration.favoriteDevices == [httpsFingerprint],
+                  configuration.preferredTargetID == httpsFingerprint else {
+                throw SelfTestRunner.selfTestError(
+                    196,
+                    "configuration device keys must migrate to the fingerprint form"
+                )
+            }
+            let notice = defaults.stringArray(forKey: "device_group_key_migration_notice_v1") ?? []
+            guard notice.contains("selection: \(vanishedComposite)"),
+                  notice.contains("favorite: lost|pixel 9|mobile"),
+                  notice.count == 2 else {
+                throw SelfTestRunner.selfTestError(
+                    197,
+                    "the migration notice must carry the dropped keys from both migration faces"
+                )
+            }
+
+            // 幂等：重复迁移零键变化、零新丢弃、摘要不增长。
+            appDelegate.pendingDeviceKeyMigrationDrops = []
+            appDelegate.migrateDeviceGroupKeysToCurrentFormIfNeeded()
+            guard appDelegate.selectedDeviceGroupKeys == Set([httpsFingerprint]),
+                  appDelegate.historyDeviceGroupKeys == Set([httpComposite, httpsFingerprint]),
+                  appDelegate.pendingDeviceKeyMigrationDrops.isEmpty else {
+                throw SelfTestRunner.selfTestError(
+                    198,
+                    "a repeated migration pass must change no keys and collect no drops"
+                )
+            }
+            let noticeAfterRepeat = defaults.stringArray(forKey: "device_group_key_migration_notice_v1") ?? []
+            guard noticeAfterRepeat.count == 2 else {
+                throw SelfTestRunner.selfTestError(
+                    199,
+                    "a repeated migration pass must not grow the notice"
+                )
+            }
+
+            // 摘要确认路径：清除标记后设置窗快照不再携带。
+            appDelegate.dismissDeviceMigrationNotice()
+            guard (defaults.stringArray(forKey: "device_group_key_migration_notice_v1") ?? []).isEmpty,
+                  appDelegate.deviceKeyMigrationNotice.isEmpty else {
+                throw SelfTestRunner.selfTestError(
+                    200,
+                    "dismissing the migration notice must clear it"
+                )
+            }
+        } catch {
+            failure = error
+        }
+
+        restoreDefaults()
+        if let failure {
+            throw failure
+        }
+    }
+
     private func removeManualPeer(id: String) {
         guard let peer = runtimeConfiguration.manualPeers.first(where: { $0.id == id }) else { return }
         let device = manualDevice(for: peer)
@@ -5969,7 +6604,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 if outcome.isQueuedCancellation {
                     recordConsoleActivity(
                         title: "Transfer cancelled while queued",
-                        detail: "\(record.peer.alias) · \(record.files.first?.name ?? "")",
+                        detail: "\(displayName(forPeer: record.peer)) · \(record.files.first?.name ?? "")",
                         symbolName: "xmark.circle",
                         tone: .neutral
                     )
@@ -5978,7 +6613,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                     if runtimeConfiguration.isNotificationEnabled(.transferResult) {
                         notificationService.postTransferFailed(
                             title: AirLaneLocalization.localized("Transfer cancelled while queued"),
-                            body: record.peer.alias
+                            body: displayName(forPeer: record.peer)
                         )
                     }
                 }
@@ -6266,7 +6901,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 persistRuntimeConfiguration()
                 devices[device.id] = device
                 selectedDeviceGroupKey = deviceGroupKey(for: device)
-                preferredDeviceIdsByGroup[selectedDeviceGroupKey] = device.id
                 discoveryService.updatePreferredProbeHosts(prioritizedDiscoveryHosts())
                 recordConsoleActivity(
                     title: "Manual device added",
@@ -6375,6 +7009,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             symbolName: "camera.viewfinder",
             tone: .neutral
         )
+    }
+
+    /// 截图同步排除模式整表回写（glob 列表）：去空写入配置并即时重启
+    /// watcher 生效——重启即重建已见基线，历史跳过件不会被追发。
+    private func setScreenshotExcludeNamePatterns(_ patterns: [String]) {
+        let trimmed = patterns
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard runtimeConfiguration.screenshotSyncFilters.excludeNamePatterns != trimmed else { return }
+        runtimeConfiguration.screenshotSyncFilters.excludeNamePatterns = trimmed
+        persistRuntimeConfiguration()
+        logUserAction("set-screenshot-exclusions")
+        updateAutomationServices()
     }
 
     /// 操作日志开关变更：开启动作落盘；关闭动作走已生效的关闭门控
@@ -6546,30 +7193,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     /// 菜单设备行点击语义：点击＝切换该组键进/出多选集合（多选互不排
     /// 斥），不触发单选连接验证流——connecting 转圈呈现保留在行状态模
     /// 型 `StatusMenuDeviceRowState.connecting`，本路径不触发它；「选为
-    /// 发送目标」的可达性确认由发送时失败隔离兜底承担。冲突组子行点击
-    /// 把该候选记为组内首选（preferred 语义）；无法解码出行归属的键仅
-    /// 记日志不动集合（多选语义不回退广播）。
+    /// 发送目标」的可达性确认由发送时失败隔离兜底承担。无法解码出行
+    /// 归属的键仅记日志不动集合（多选语义不回退广播）。
     func toggleDeviceGroupSelection(actionKey: String) {
         let decoded = decodeSelectionActionKey(actionKey)
         let groupKey: String?
-        var preferredCandidateID: String?
         if let directGroupKey = decoded.groupKey {
             groupKey = directGroupKey
         } else if let deviceId = decoded.deviceId, let device = devices[deviceId] {
             groupKey = deviceGroupKey(for: device)
-            preferredCandidateID = deviceId
         } else if let legacyDevice = devices[actionKey] {
             groupKey = deviceGroupKey(for: legacyDevice)
-            preferredCandidateID = legacyDevice.id
         } else {
             groupKey = nil
         }
         guard let groupKey else {
             logTransfer("⚠️ Selection toggle ignored: action key [\(actionKey)] does not resolve to a device group.")
             return
-        }
-        if let preferredCandidateID {
-            preferredDeviceIdsByGroup[groupKey] = preferredCandidateID
         }
         if selectedDeviceGroupKeys.contains(groupKey) {
             selectedDeviceGroupKeys.remove(groupKey)
@@ -6621,8 +7261,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         var currentHistory = historyDeviceGroupKeys
         currentHistory.remove(groupKey)
         historyDeviceGroupKeys = currentHistory
-        preferredDeviceIdsByGroup.removeValue(forKey: groupKey)
         runtimeConfiguration.favoriteDevices.removeAll { $0 == groupKey }
+        runtimeConfiguration.deviceAliases.removeValue(forKey: groupKey)
         persistRuntimeConfiguration()
         
         // 2. If it was selected, fallback to broadcast
@@ -6806,9 +7446,10 @@ private struct StatusItemIconRenderState: Equatable {
     }
 }
 
-/// 状态栏按钮角标：入站在途传输文件数（待确认计入、纯文本不计、
-/// 9+ 封顶、零计数不显示）与右下活动圆点，直接合成进 status item
-/// 图像位图。按钮保持零子视图——NSStatusBarButton 的子视图（layer
+/// 状态栏按钮角标：入站在途传输文件数（待确认计入、纯文本不计）与
+/// 出站在途会话数（每条非终态出站记录计 1）双口径混算，共享 9+ 封
+/// 顶、零计数不显示；与右下活动圆点直接合成进 status item 图像位
+/// 图。按钮保持零子视图——NSStatusBarButton 的子视图（layer
 /// 背景角标、常驻拖放目标）令每次系统 replicant 快照都走 SF Symbol
 /// 风格化 + 位图捕获 + 子视图布局全拟合的高成本路径且无法收敛，是
 /// 菜单栏自维持重绘风暴的根因。角标视觉定档红底白字圆角胶囊 + 等
@@ -6823,12 +7464,21 @@ enum StatusItemBadge {
     private static let dotSize: CGFloat = 8
     private static let badgeHeight: CGFloat = 13
 
-    /// 角标计数语义：入站在途传输的文件数，含待确认；纯文本投递
-    /// （预览文本剪贴板消息）不计。
+    /// 角标计数语义（双口径混算）：入站在途传输的文件数（含待确认；
+    /// 预览文本剪贴板消息不计）+ 出站在途会话数（每条非终态出站记录
+    /// 计 1——单发、重试与批次各目标各成一条记录，天然按记录枚举；
+    /// 出站文本/图片投递按记录计数不按 files，因 previewText 在出站
+    /// 侧承载发送内容而非预览语义）。两口径合计共享 9+ 封顶。
     static func badgeCount(for records: [TransferRecord]) -> Int {
-        records
-            .filter { $0.direction == .incoming && !$0.status.isTerminal && $0.previewText == nil }
-            .reduce(0) { $0 + $1.files.count }
+        records.reduce(0) { count, record in
+            guard !record.status.isTerminal else { return count }
+            switch record.direction {
+            case .incoming:
+                return record.previewText == nil ? count + record.files.count : count
+            case .outgoing:
+                return count + 1
+            }
+        }
     }
 
     /// 计数到角标文本：零计数返回 nil（不画角标），超过 9 封顶为 9+，
@@ -6968,6 +7618,21 @@ private final class SelfTestDecisionCounter: @unchecked Sendable {
     }
 }
 
+/// WebShare 服务日志捕获（自测注入 WebShareServer 的 log 出口）：
+/// 断言 /t/ 路径令牌段的路由日志脱敏形态（口令本体不落日志）。
+private final class SelfTestWebShareLogCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    func append(_ message: String) {
+        lock.withLock { lines.append(message) }
+    }
+
+    var allLines: [String] {
+        lock.withLock { lines }
+    }
+}
+
 /// 接收端 PIN 校验回调收到的 ?pin= 值序列（nil=无 pin 参数）：层二
 /// 用例按序断言「首发即带记忆 PIN」与「无记忆首发无 pin」。
 private final class SelfTestPinCapture: @unchecked Sendable {
@@ -6995,6 +7660,156 @@ private final class SelfTestFlagCapture: @unchecked Sendable {
 
     var values: [Bool] {
         lock.withLock { recordedValues }
+    }
+}
+
+/// 出站批次 presenter 自测的载体替身：记录驱动调用面供断言（方向与
+/// 终态位可直改以构造相位场景）。
+@MainActor
+private final class SelfTestBatchSurface: FloatingBatchProgressSurface {
+    var transferDirection: DropZoneTransferDirection = .idle
+    var isShowingSuccess = false
+    var isShowingError = false
+    var isPerformingDrop = false
+    var alphaValue: CGFloat = 1
+
+    private(set) var statusTexts: [String] = []
+    private(set) var progressValues: [Double] = []
+    private(set) var successTexts: [String] = []
+    private(set) var errorMessages: [String] = []
+    private(set) var showCount = 0
+    private(set) var hideCount = 0
+    private(set) var resetCount = 0
+
+    func setProgress(_ value: Double, direction: DropZoneTransferDirection) {
+        progressValues.append(value)
+    }
+
+    func setStatusText(_ text: String) {
+        statusTexts.append(text)
+    }
+
+    func showSuccess(text: String) {
+        isShowingSuccess = true
+        isPerformingDrop = false
+        successTexts.append(text)
+    }
+
+    func showError(message: String) {
+        isShowingError = true
+        isShowingSuccess = false
+        isPerformingDrop = false
+        errorMessages.append(message)
+    }
+
+    func resetFromSuccess() {
+        isShowingSuccess = false
+        isShowingError = false
+        isPerformingDrop = false
+        transferDirection = .idle
+        resetCount += 1
+    }
+
+    func setTransferDirection(_ direction: DropZoneTransferDirection) {
+        transferDirection = direction
+    }
+
+    func show(under statusItem: NSStatusItem) {
+        showCount += 1
+    }
+
+    func hide() {
+        hideCount += 1
+        alphaValue = 0
+    }
+
+    /// 清空记录的进度/状态行调用（构造相位场景后重置观察窗）。
+    func clearCapturedCalls() {
+        progressValues.removeAll()
+        statusTexts.removeAll()
+    }
+}
+
+/// HUD 点击分口径计数替身：接收/发送收起回调的触发次数断言面。
+private final class SelfTestHUDClickTally {
+    var receiving = 0
+    var sending = 0
+}
+
+/// 预览抑制开关替身（M4 断言面）：抑制闭包与断言块共享翻转（自测内
+/// 单线程使用）。
+private final class SelfTestSuppressionFlag: @unchecked Sendable {
+    var active = true
+}
+
+/// HUD 自测的锚点盒：NSStatusItem 非 Sendable，经 @MainActor 盒隔离
+/// 持有、各断言块内取用。
+@MainActor
+private final class SelfTestHUDAnchorBox {
+    let item: NSStatusItem
+
+    init() {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    }
+}
+
+/// 出站批次 presenter 自测的宿主替身：可控的会话归属查询与记录对账，
+/// 菜单联动/取消通道/回调注册计数供断言。
+@MainActor
+private final class SelfTestBatchHost: OutboundBatchPresenterHost {
+    let anchor = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    /// 会话归属凭据表：值 nil=批外会话（token 为空）。
+    var scopeByTransferID: [UUID: UUID?] = [:]
+    var records: [UUID: TransferRecord] = [:]
+    private(set) var cancelledScopes: [UUID] = []
+    private(set) var backgroundedCount = 0
+    private(set) var foregroundedCount = 0
+    private(set) var menuRefreshCount = 0
+    private(set) var activityTitles: [String] = []
+    private(set) var acceptedHandler: (@Sendable (UUID, TransferSource, UUID?) -> Void)?
+    private(set) var cancelledHandler: (@Sendable (UUID, TransferSource, UUID?) -> Void)?
+
+    var outboundBatchAnchor: NSStatusItem { anchor }
+
+    func outboundBatchRecords(for sessionIDs: Set<UUID>) -> [TransferRecord] {
+        sessionIDs.compactMap { records[$0] }
+    }
+
+    func outboundSessionBatchScope(of transferID: UUID) async -> UUID? {
+        scopeByTransferID[transferID] ?? nil
+    }
+
+    func cancelOutboundBatchTransfers(scope: UUID) async {
+        cancelledScopes.append(scope)
+    }
+
+    func registerOutboundBatchCallbacks(
+        onAccepted: @escaping @Sendable (UUID, TransferSource, UUID?) -> Void,
+        onCancelled: @escaping @Sendable (UUID, TransferSource, UUID?) -> Void
+    ) async {
+        acceptedHandler = onAccepted
+        cancelledHandler = onCancelled
+    }
+
+    func outboundBatchBackgrounded() {
+        backgroundedCount += 1
+    }
+
+    func outboundBatchForegrounded() {
+        foregroundedCount += 1
+    }
+
+    func refreshOutboundBatchMenu() {
+        menuRefreshCount += 1
+    }
+
+    func recordOutboundBatchActivity(
+        title: String,
+        detail: String,
+        symbolName: String,
+        tone: AirLaneConsoleHealthTone
+    ) {
+        activityTitles.append(title)
     }
 }
 
@@ -7181,11 +7996,17 @@ private enum SelfTestRunner {
             throw selfTestError(106, "NOTIFICATION_CATEGORY_LANGUAGE failed: \(notificationLanguageCase.errorDescription ?? "nil")")
         }
 
-        // Menu bar badge semantics: files of in-flight incoming transfers
-        // (pending confirmation included), text deliveries excluded, 9+ cap,
-        // hidden at zero. The badge composites straight into the status item
-        // image bitmap (button keeps no subviews); pixel sampling pins the
-        // dot/badge composition and the render key pins change detection.
+        // Menu bar badge semantics: two-count mix — incoming in-flight file
+        // count (pending confirmation included, preview-text deliveries
+        // excluded) plus outgoing in-flight session count (every
+        // non-terminal outgoing record counts 1: single sends, retries and
+        // per-target batch records alike; outgoing text/image deliveries
+        // count by record because their previewText carries the sent
+        // payload rather than preview semantics), sharing the 9+ cap,
+        // hidden at zero. The badge composites straight into the status
+        // item image bitmap (button keeps no subviews); pixel sampling pins
+        // the dot/badge composition and the render key pins change
+        // detection.
         let badgeCase = await runCase("STATUS_BADGE_COUNT") {
             let file = { (id: String) in
                 TransferFileRecord(id: id, name: "\(id).bin", mimeType: "application/octet-stream", size: 1)
@@ -7228,8 +8049,89 @@ private enum SelfTestRunner {
                 status: .completed
             )
             let count = StatusItemBadge.badgeCount(for: [pending, transferring, textMessage, outgoing, finished])
-            guard count == 3 else {
-                throw selfTestError(43, "Badge count was \(count), expected 3")
+            guard count == 4 else {
+                throw selfTestError(43, "Badge count was \(count), expected 4 (3 incoming files + 1 outgoing session)")
+            }
+
+            // 混算：入站在途文件数与出站在途会话数同框合计——入站
+            // 3 文件（transferring 2 + awaitingAcceptance 1，待确认计入）
+            // + 出站 3 会话（批次两目标各一条记录 + 文本投递一条按记
+            // 录计 1，不按 files、不受 previewText 排除）= 6。
+            let incomingBatch = TransferRecord(
+                direction: .incoming,
+                source: .remotePeer,
+                peer: peer,
+                files: [file("i1"), file("i2")],
+                status: .transferring
+            )
+            let incomingAwaiting = TransferRecord(
+                direction: .incoming,
+                source: .remotePeer,
+                peer: peer,
+                files: [file("i3")],
+                status: .awaitingAcceptance
+            )
+            let batchTargetOne = TransferRecord(
+                direction: .outgoing,
+                source: .dropZone,
+                peer: peer,
+                files: [file("o1"), file("o2")],
+                status: .transferring
+            )
+            let batchTargetTwo = TransferRecord(
+                direction: .outgoing,
+                source: .dropZone,
+                peer: peer,
+                files: [file("o3")],
+                status: .preparing
+            )
+            let outgoingText = TransferRecord(
+                direction: .outgoing,
+                source: .clipboard,
+                peer: peer,
+                files: [TransferFileRecord(id: "msg", name: "clipboard.txt", mimeType: "text/plain", size: 12)],
+                status: .transferring,
+                previewText: "hello"
+            )
+            let mixedCount = StatusItemBadge.badgeCount(
+                for: [incomingBatch, incomingAwaiting, batchTargetOne, batchTargetTwo, outgoingText]
+            )
+            guard mixedCount == 6 else {
+                throw selfTestError(107, "Mixed badge count was \(mixedCount), expected 6 (3 incoming files + 3 outgoing sessions)")
+            }
+
+            // 单发：一条出站记录（单文件）计 1 会话。
+            let singleFileSend = TransferRecord(
+                direction: .outgoing,
+                source: .filePicker,
+                peer: peer,
+                files: [file("s1")],
+                status: .transferring
+            )
+            let singleCount = StatusItemBadge.badgeCount(for: [singleFileSend])
+            guard singleCount == 1 else {
+                throw selfTestError(108, "Single outgoing send counted \(singleCount), expected 1 session")
+            }
+
+            // 重试：带 retrySpec 的非终态出站记录仍在途，计 1 会话。
+            let retryingSend = TransferRecord(
+                direction: .outgoing,
+                source: .filePicker,
+                peer: peer,
+                files: [file("r1")],
+                status: .transferring,
+                retrySpec: TransferRetrySpec(targetID: peer.id, source: .filePicker, sourcePaths: ["/tmp/r1.bin"])
+            )
+            let retryCount = StatusItemBadge.badgeCount(for: [retryingSend])
+            guard retryCount == 1 else {
+                throw selfTestError(109, "Retrying outgoing send counted \(retryCount), expected 1 session")
+            }
+
+            // 入端口径回归：纯入站集合的计数与扩展前的语义一致
+            // （待确认计入、纯文本不计、终态不计）。
+            let incomingOnlyCount = StatusItemBadge.badgeCount(for: [pending, transferring, textMessage, finished])
+            guard incomingOnlyCount == 3 else {
+                throw selfTestError(110, "Incoming-only badge count was \(incomingOnlyCount), expected 3")
             }
 
             guard StatusItemBadge.displayText(forCount: 0) == nil else {
@@ -7240,6 +8142,32 @@ private enum SelfTestRunner {
             }
             guard StatusItemBadge.displayText(forCount: 7) == "7" else {
                 throw selfTestError(46, "Counts up to 9 must render as digits")
+            }
+
+            // 混算封顶：入站 8 文件 + 出站 3 会话合计 11，计数层保真
+            // 值、呈现层共享同一 9+ 封顶。
+            let cappedIncoming = TransferRecord(
+                direction: .incoming,
+                source: .remotePeer,
+                peer: peer,
+                files: (0..<8).map { file("cap\($0)") },
+                status: .transferring
+            )
+            let cappedOutgoingSessions = (0..<3).map { i in
+                TransferRecord(
+                    direction: .outgoing,
+                    source: .dropZone,
+                    peer: peer,
+                    files: [file("capout\(i)")],
+                    status: .transferring
+                )
+            }
+            let cappedCount = StatusItemBadge.badgeCount(for: [cappedIncoming] + cappedOutgoingSessions)
+            guard cappedCount == 11 else {
+                throw selfTestError(111, "Capped badge count was \(cappedCount), expected 11 (8 incoming files + 3 outgoing sessions)")
+            }
+            guard StatusItemBadge.displayText(forCount: cappedCount) == "9+" else {
+                throw selfTestError(111, "Mixed count above 9 must cap at 9+")
             }
 
             // 渲染键变化检测：模板变体（无角标）不随外观变键（系统着色），
@@ -7558,10 +8486,52 @@ private enum SelfTestRunner {
                 )
             }
 
+            // 组键迁移端到端（迁移专项）：独立实例在旧 v3/v2 键 fixture
+            // 上走生产迁移路径，断言六面（升级/恒等/丢弃/摘要/幂等/确
+            // 认清除）后恢复全部 UserDefaults 键。
+            let deviceGroupKeyMigration = await runCase("DEVICE_GROUP_KEY_MIGRATION") {
+                try await appDelegate.runDeviceGroupKeyMigrationSelfTest()
+            }
+            guard deviceGroupKeyMigration.success else {
+                throw selfTestError(
+                    201,
+                    "DEVICE_GROUP_KEY_MIGRATION failed: \(deviceGroupKeyMigration.errorDescription ?? "nil")"
+                )
+            }
+
             await receiver.stop()
         } catch {
             await receiver.stop()
             throw error
+        }
+
+        // 出站批次呈现 presenter 生命周期（拖放与菜单共管道抽件）：
+        // 载体/宿主替身驱动——token 判据成员收集（source 过滤废除）、
+        // 单槽单批拒绝、相位守卫（Cancelled 错误窗不被降级文案覆写——
+        // 既有竞态回归）、接受/取消回调 token 匹配、8 秒宽限后台化、
+        // 120 秒安全网整批取消与收尾三态。
+        let outboundBatchPresenterCase = await runCase("OUTBOUND_BATCH_PRESENTER") {
+            try await runOutboundBatchPresenterSelfTest()
+        }
+        guard outboundBatchPresenterCase.success else {
+            throw selfTestError(
+                160,
+                "OUTBOUND_BATCH_PRESENTER failed: \(outboundBatchPresenterCase.errorDescription ?? "nil")"
+            )
+        }
+
+        // 传输 HUD 胶囊（载体切换+接收 grace 独立路径+切换合同）：材质
+        // 矩阵与特效关态退化、hit-test 全胶囊热区、终态点击立即收起、
+        // 宽限生命周期、presenter 真载体驱动回归、落放切换合同与重入拒
+        // 绝分支感知、发送取消不覆盖接收呈现。
+        let transferHUDWindowCase = await runCase("TRANSFER_HUD_WINDOW") {
+            try await runTransferHUDWindowSelfTest()
+        }
+        guard transferHUDWindowCase.success else {
+            throw selfTestError(
+                192,
+                "TRANSFER_HUD_WINDOW failed: \(transferHUDWindowCase.errorDescription ?? "nil")"
+            )
         }
 
         try await runWebShareTests()
@@ -7871,7 +8841,8 @@ private enum SelfTestRunner {
         defer { Task { await transferServer.stop() } }
 
         let service = WebShareService()
-        let server = WebShareServer(service: service, alias: "WebShare SelfTest Mac")
+        let logCapture = SelfTestWebShareLogCapture()
+        let server = WebShareServer(service: service, alias: "WebShare SelfTest Mac", log: logCapture.append)
         server.setTransferServer(transferServer)
         try server.start(bindAddress: "127.0.0.1")
         defer { server.stop() }
@@ -8214,6 +9185,147 @@ private enum SelfTestRunner {
         }
         guard uaCase.success else {
             throw selfTestError(95, "WEBSHARE_UA_DETECT failed: \(uaCase.errorDescription ?? "nil")")
+        }
+
+        // /t/{token} 路径令牌门矩阵（决策 27）：命中 token 出内嵌口令页
+        //（JS 装回 API 请求，免表单）；大小写敏感；命中清空失败计数；
+        // 错 token 与表单错口令同计数入 3 试锁定（锁定窗口内正确 token
+        // 与 API 正确口令同 429）；空 token 404；口令关闭后旧 token 视
+        // 同根路径；路由日志对 /t/ 段脱敏（口令不落日志）。
+        let tokenCase = await runCase("WEBSHARE_TOKEN_GATE") {
+            let pin = "BtNqca"
+            try await service.start(
+                files: [(url: sharedFile, contentType: "text/plain")],
+                options: WebShareOptions(autoAccept: true, pin: pin)
+            )
+
+            let hit = try await sendLoopbackRequest(port: port, method: "GET", path: "/t/\(pin)")
+            guard hit.statusCode == 200,
+                  let hitHtml = String(data: hit.body, encoding: .utf8) else {
+                throw selfTestError(238, "Valid token page returned HTTP \(hit.statusCode)")
+            }
+            guard hitHtml.contains("prepare-download"),
+                  hitHtml.contains("pinKnown = \"\(pin)\"") else {
+                throw selfTestError(239, "Valid token page did not embed the PIN for the JS layer")
+            }
+
+            // 注入消毒：pinKnown 注入页内脚本前经 javaScriptStringLiteral
+            // 消毒，`<` 转义为 \x3C——口令值即使含 </script> 也不能提前
+            // 闭合页脚本块注入同源脚本。断言转义形态为唯一出口（原文
+            // 裸入即脚本块可被截断）。
+            let hostileHtml = WebShareHtml.render(
+                title: "hostile",
+                pinRequired: true,
+                mode: .send,
+                strings: WebSharePageStrings.forCurrentUILanguage(),
+                pinKnown: "</script>alert(1)//"
+            )
+            guard hostileHtml.contains("pinKnown = \"\\x3C/script>alert(1)//\""),
+                  !hostileHtml.contains("pinKnown = \"</script>") else {
+                throw selfTestError(267, "pinKnown must escape </script> as \\x3C so the page script block cannot close early")
+            }
+
+            let wrongCase = try await sendLoopbackRequest(port: port, method: "GET", path: "/t/\(pin.lowercased())")
+            guard wrongCase.statusCode == 200,
+                  let wrongCaseHtml = String(data: wrongCase.body, encoding: .utf8),
+                  !wrongCaseHtml.contains("pinKnown = \"\(pin)\""),
+                  wrongCaseHtml.contains("pinForm") else {
+                throw selfTestError(240, "Wrong-case token must render the form page without the embedded PIN")
+            }
+
+            let rehit = try await sendLoopbackRequest(port: port, method: "GET", path: "/t/\(pin)")
+            guard rehit.statusCode == 200 else {
+                throw selfTestError(241, "A token hit must reset the address failure counter")
+            }
+
+            let wrongToken = try await sendLoopbackRequest(port: port, method: "GET", path: "/t/wrong-token-1")
+            guard wrongToken.statusCode == 200,
+                  let wrongTokenHtml = String(data: wrongToken.body, encoding: .utf8),
+                  !wrongTokenHtml.contains("pinKnown = \"\(pin)\"") else {
+                throw selfTestError(242, "Wrong token must render the form page")
+            }
+
+            let formBad = try await sendLoopbackRequest(
+                port: port,
+                method: "POST",
+                path: "/api/localsend/v2/prepare-download",
+                queryItems: [URLQueryItem(name: "pin", value: "form-bad")]
+            )
+            guard formBad.statusCode == 401 else {
+                throw selfTestError(243, "Wrong form PIN returned HTTP \(formBad.statusCode) instead of 401")
+            }
+
+            let lockingToken = try await sendLoopbackRequest(port: port, method: "GET", path: "/t/wrong-token-2")
+            guard lockingToken.statusCode == 200 else {
+                throw selfTestError(244, "Third failure (wrong token) returned HTTP \(lockingToken.statusCode) instead of the form page")
+            }
+
+            let lockedToken = try await sendLoopbackRequest(port: port, method: "GET", path: "/t/\(pin)")
+            guard lockedToken.statusCode == 429 else {
+                throw selfTestError(245, "Valid token during lockout returned HTTP \(lockedToken.statusCode) instead of 429")
+            }
+
+            let lockedForm = try await sendLoopbackRequest(
+                port: port,
+                method: "POST",
+                path: "/api/localsend/v2/prepare-download",
+                queryItems: [URLQueryItem(name: "pin", value: pin)]
+            )
+            guard lockedForm.statusCode == 429 else {
+                throw selfTestError(246, "Correct API PIN during lockout returned HTTP \(lockedForm.statusCode) instead of 429")
+            }
+
+            let emptyToken = try await sendLoopbackRequest(port: port, method: "GET", path: "/t/")
+            guard emptyToken.statusCode == 404 else {
+                throw selfTestError(247, "Empty /t/ segment returned HTTP \(emptyToken.statusCode) instead of 404")
+            }
+
+            await service.setPin(nil)
+            let legacyToken = try await sendLoopbackRequest(port: port, method: "GET", path: "/t/\(pin)")
+            guard legacyToken.statusCode == 200,
+                  let legacyHtml = String(data: legacyToken.body, encoding: .utf8),
+                  legacyHtml.contains("prepare-download"),
+                  !legacyHtml.contains("pinKnown = \"\(pin)\"") else {
+                throw selfTestError(248, "With the PIN off, an old token must be treated as the plain root page")
+            }
+            let otherToken = try await sendLoopbackRequest(port: port, method: "GET", path: "/t/anything-else")
+            guard otherToken.statusCode == 200 else {
+                throw selfTestError(249, "With the PIN off, any token path must behave as the root page")
+            }
+            let openGate = try await sendLoopbackRequest(
+                port: port,
+                method: "POST",
+                path: "/api/localsend/v2/prepare-download"
+            )
+            guard openGate.statusCode == 200 else {
+                throw selfTestError(250, "With the PIN off, the API endpoint must not gate")
+            }
+
+            let logLines = logCapture.allLines
+            guard logLines.contains(where: { $0.contains("GET /t/<redacted>") }) else {
+                throw selfTestError(251, "Route log did not redact the /t/ token segment")
+            }
+            guard !logLines.contains(where: { $0.contains("/t/\(pin)") }) else {
+                throw selfTestError(252, "Route log leaked the raw /t/ token path")
+            }
+
+            await service.stop()
+        }
+        guard tokenCase.success else {
+            throw selfTestError(253, "WEBSHARE_TOKEN_GATE failed: \(tokenCase.errorDescription ?? "nil")")
+        }
+
+        // 口令持久化生命周期（I5+决策 27）：启用分享未设口令→自动生成
+        //（无歧义字母表）落盘+再装载等值；分享链接产 /t/<token> 路径形
+        // 态（不产 ?pin= query——API 端点输入形态保守不动）；显式清除回
+        // 裸奔链接。独立 AppDelegate 实例驱动生产路径，production 配置
+        // 文件先备份后恢复。
+        let pinLifecycleCase = await runCase("WEBSHARE_PIN_LIFECYCLE") {
+            let appDelegate = await AppDelegate()
+            try await appDelegate.runWebSharePinSelfTest()
+        }
+        guard pinLifecycleCase.success else {
+            throw selfTestError(254, "WEBSHARE_PIN_LIFECYCLE failed: \(pinLifecycleCase.errorDescription ?? "nil")")
         }
 
         // QR rendering: the system generator produces a non-empty square
@@ -8710,6 +9822,757 @@ private enum SelfTestRunner {
         )
     }
 
+    /// 出站批次呈现 presenter 的生命周期自测：计时与自隐时长注入缩
+    /// 短，载体与宿主替身驱动——起批（句柄/载体相位/弹载体）、单槽单
+    /// 批拒绝、成员收集 token 判据（source 不作判据）、聚合进度、相位
+    /// 守卫（Cancelled 错误窗不被降级文案覆写的既有竞态回归）、接受/
+    /// 取消回调 token 匹配、8 秒宽限后台化、120 秒安全网整批取消与收
+    /// 尾三态。
+    private static func runOutboundBatchPresenterSelfTest() async throws {
+        let surface = await MainActor.run { SelfTestBatchSurface() }
+        let host = await MainActor.run { SelfTestBatchHost() }
+        // 行为批（长计时器不触发）：句柄/成员收集/相位守卫/回调/三态。
+        let presenter = await MainActor.run {
+            let presenter = OutboundBatchPresenter(
+                graceInterval: 10,
+                safetyInterval: 10,
+                successDismissInterval: 0.05,
+                failureDismissInterval: 0.05,
+                cancelledDismissInterval: 0.05
+            )
+            presenter.attach(surface: surface, host: host)
+            return presenter
+        }
+        await presenter.activateCallbacks()
+
+        func makeOutgoingRecord(source: TransferSource, bytes: Int64, transferred: Int64) -> TransferRecord {
+            TransferRecord(
+                direction: .outgoing,
+                source: source,
+                peer: PeerIdentity(id: "selftest-peer", alias: "Peer"),
+                files: [
+                    TransferFileRecord(
+                        id: "selftest-file",
+                        name: "note.txt",
+                        mimeType: "text/plain",
+                        size: bytes,
+                        transferredBytes: transferred,
+                        status: .transferring
+                    )
+                ],
+                status: .transferring
+            )
+        }
+
+        // ① 起批：句柄登记+载体发送相位落位（复位→方向→初始状态行→
+        // 进行位）+弹载体；批代 token 返回。
+        let scope = await presenter.beginBatch(OutboundBatchPresenter.Start(
+            initialStatusText: "Sending to test...",
+            targetCount: 1,
+            singleTargetDisplayName: "Peer",
+            presentsSurface: true
+        ))
+        try await MainActor.run {
+            guard let scope else {
+                throw selfTestError(161, "beginBatch must return the batch scope token")
+            }
+            guard presenter.isBatchRunning, presenter.batchScope == scope else {
+                throw selfTestError(162, "beginBatch must register the batch handle")
+            }
+            guard surface.showCount == 1 else {
+                throw selfTestError(163, "a menu-initiated batch must present the floating surface")
+            }
+            guard surface.isPerformingDrop, surface.transferDirection == .sending else {
+                throw selfTestError(164, "beginBatch must land the sending phase on the surface")
+            }
+            guard surface.statusTexts.last == "Sending to test..." else {
+                throw selfTestError(165, "beginBatch must land the initial status text")
+            }
+            guard host.acceptedHandler != nil, host.cancelledHandler != nil else {
+                throw selfTestError(166, "activateCallbacks must register both presenter callbacks")
+            }
+        }
+
+        // ② 单槽=单批：批次进行中再起批被拒（拖放与菜单同判据）。
+        try await MainActor.run {
+            let secondScope = presenter.beginBatch(OutboundBatchPresenter.Start(
+                initialStatusText: "second",
+                targetCount: 1,
+                singleTargetDisplayName: nil,
+                presentsSurface: false
+            ))
+            guard secondScope == nil else {
+                throw selfTestError(167, "a running batch must reject a second begin (single slot = single batch)")
+            }
+        }
+
+        // ③ 成员收集 token 判据：source 不作判据——剪贴板/文件选择来
+        // 源会话按 token 匹配入批并驱动聚合进度；批外会话（token 为空
+        // 或不匹配）不入批。
+        let memberA = makeOutgoingRecord(source: .clipboard, bytes: 1000, transferred: 400)
+        let memberB = makeOutgoingRecord(source: .filePicker, bytes: 500, transferred: 250)
+        let outsider = makeOutgoingRecord(source: .clipboard, bytes: 100, transferred: 100)
+        await MainActor.run {
+            host.records[memberA.id] = memberA
+            host.records[memberB.id] = memberB
+            host.scopeByTransferID[memberA.id] = scope
+            host.scopeByTransferID[memberB.id] = scope
+            host.scopeByTransferID[outsider.id] = nil
+        }
+        await presenter.ingestOutgoingTransferEvent(memberA, isNewTransfer: true)
+        await presenter.ingestOutgoingTransferEvent(memberB, isNewTransfer: true)
+        await presenter.ingestOutgoingTransferEvent(outsider, isNewTransfer: true)
+        try await MainActor.run {
+            guard presenter.batchSessionIDs == [memberA.id, memberB.id] else {
+                throw selfTestError(168, "token-matched sessions must join the batch regardless of source")
+            }
+            guard let lastProgress = surface.progressValues.last,
+                  abs(lastProgress - 0.433) < 0.01 else {
+                throw selfTestError(169, "aggregate progress must drive the surface progress bar")
+            }
+        }
+
+        // ④ 相位守卫（既有竞态回归）：错误终态呈现期内批内会话变更不
+        // 覆写——进度与降级文案均不落载体。
+        await MainActor.run {
+            surface.isShowingError = true
+            surface.clearCapturedCalls()
+        }
+        await presenter.ingestOutgoingTransferEvent(memberB, isNewTransfer: false)
+        try await MainActor.run {
+            guard surface.progressValues.isEmpty, surface.statusTexts.isEmpty else {
+                throw selfTestError(170, "the phase guard must keep the Cancelled error surface from being overwritten")
+            }
+            surface.isShowingError = false
+        }
+
+        // ⑤ 接受回调 token 匹配：批内 token 驱动接受（计时器取消、接
+        // 受位置位、状态行切发送文案）；批外 token 静默。
+        guard let onAccepted = await MainActor.run(body: { host.acceptedHandler }) else {
+            throw selfTestError(171, "the accepted callback must be registered")
+        }
+        onAccepted(memberA.id, .clipboard, UUID())
+        try await Task.sleep(nanoseconds: 80_000_000)
+        try await MainActor.run {
+            guard !presenter.isBatchAccepted else {
+                throw selfTestError(172, "an off-batch token must not drive the accepted phase")
+            }
+        }
+        onAccepted(memberA.id, .clipboard, scope)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        try await MainActor.run {
+            guard presenter.isBatchAccepted else {
+                throw selfTestError(173, "a token-matched session must drive the accepted phase")
+            }
+            guard surface.statusTexts.last == "Sending to Peer..." else {
+                throw selfTestError(174, "the accepted status line must carry the single target name")
+            }
+        }
+
+        // ⑥ 取消回调 token 匹配：批内 token 弹「Cancelled」错误窗；批
+        // 外 token 静默。
+        guard let onCancelled = await MainActor.run(body: { host.cancelledHandler }) else {
+            throw selfTestError(175, "the cancelled callback must be registered")
+        }
+        let errorCountBeforeCancel = await MainActor.run { surface.errorMessages.count }
+        onCancelled(memberA.id, .clipboard, nil)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        try await MainActor.run {
+            guard surface.errorMessages.count == errorCountBeforeCancel else {
+                throw selfTestError(176, "an off-batch cancellation must not drive the surface")
+            }
+        }
+        onCancelled(memberA.id, .clipboard, scope)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        try await MainActor.run {
+            guard surface.errorMessages.count == errorCountBeforeCancel + 1,
+                  surface.errorMessages.last == "Cancelled" else {
+                throw selfTestError(177, "a token-matched cancellation must show the Cancelled error")
+            }
+        }
+
+        // ⑦ 收尾保留与句柄释放：全败收尾遇「Cancelled」错误窗在位走保
+        // 留分支（不弹新错误窗）；收尾清句柄，再起批可用。
+        await MainActor.run {
+            presenter.finishBatch(OutboundBatchPresenter.Finish(
+                kind: .allFailed,
+                partialSummaryText: "0/1 devices succeeded",
+                failureHeadlineText: "Device Offline",
+                failureLinesText: "Peer · offline",
+                targetDisplayName: "Peer"
+            ))
+        }
+        try await MainActor.run {
+            guard surface.errorMessages.count == errorCountBeforeCancel + 1 else {
+                throw selfTestError(178, "finish after cancellation must keep the Cancelled popup")
+            }
+            guard !presenter.isBatchRunning, presenter.batchScope == nil,
+                  presenter.batchSessionIDs.isEmpty else {
+                throw selfTestError(179, "finishBatch must release the batch handle")
+            }
+            guard presenter.beginBatch(OutboundBatchPresenter.Start(
+                initialStatusText: "next",
+                targetCount: 2,
+                singleTargetDisplayName: nil,
+                presentsSurface: true
+            )) != nil else {
+                throw selfTestError(180, "the slot must be reusable after finish")
+            }
+            presenter.finishBatch(OutboundBatchPresenter.Finish(
+                kind: .allFailed,
+                partialSummaryText: "0/2 devices succeeded",
+                failureHeadlineText: "Transfer Failed",
+                failureLinesText: "Peer · failed",
+                targetDisplayName: "Peer"
+            ))
+        }
+
+        // ⑧ 计时器批（短计时注入）：接受即取消 8 秒宽限——已接受批次
+        // 宽限到期不后台化。
+        let timerSurface = await MainActor.run { SelfTestBatchSurface() }
+        let timerHost = await MainActor.run { SelfTestBatchHost() }
+        let timerPresenter = await MainActor.run {
+            let presenter = OutboundBatchPresenter(
+                graceInterval: 0.05,
+                safetyInterval: 0.12,
+                successDismissInterval: 0.05,
+                failureDismissInterval: 0.05,
+                cancelledDismissInterval: 0.05
+            )
+            presenter.attach(surface: timerSurface, host: timerHost)
+            return presenter
+        }
+        await timerPresenter.activateCallbacks()
+        guard let timerScope = await timerPresenter.beginBatch(OutboundBatchPresenter.Start(
+            initialStatusText: "timer",
+            targetCount: 1,
+            singleTargetDisplayName: "Peer",
+            presentsSurface: true
+        )) else {
+            throw selfTestError(181, "the timer batch must begin")
+        }
+        guard let timerAccepted = await MainActor.run(body: { timerHost.acceptedHandler }) else {
+            throw selfTestError(182, "the timer presenter must register the accepted callback")
+        }
+        timerAccepted(UUID(), .clipboard, timerScope)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        try await MainActor.run {
+            guard timerHost.backgroundedCount == 0 else {
+                throw selfTestError(183, "acceptance must cancel the 8s grace timer")
+            }
+        }
+
+        // ⑨ 未接受批次的 8 秒宽限后台化：宽限到期载体后台化（hide+菜单
+        // 联动）。
+        await MainActor.run {
+            timerPresenter.finishBatch(OutboundBatchPresenter.Finish(
+                kind: .allFailed,
+                partialSummaryText: "0/1 devices succeeded",
+                failureHeadlineText: "Transfer Failed",
+                failureLinesText: "Peer · failed",
+                targetDisplayName: "Peer"
+            ))
+        }
+        guard let unacceptedScope = await timerPresenter.beginBatch(OutboundBatchPresenter.Start(
+            initialStatusText: "unaccepted",
+            targetCount: 1,
+            singleTargetDisplayName: "Peer",
+            presentsSurface: true
+        )) else {
+            throw selfTestError(184, "the unaccepted batch must begin")
+        }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        try await MainActor.run {
+            guard timerHost.backgroundedCount >= 1 else {
+                throw selfTestError(185, "the grace timer must background the unaccepted batch")
+            }
+            guard timerSurface.hideCount >= 1 else {
+                throw selfTestError(186, "the grace timer must hide the surface")
+            }
+        }
+
+        // ⑩ 120 秒安全网：到期按批代 token 整批取消并清发送相位。
+        try await Task.sleep(nanoseconds: 200_000_000)
+        try await MainActor.run {
+            guard timerHost.cancelledScopes.contains(unacceptedScope) else {
+                throw selfTestError(187, "the safety net must cancel the whole batch by scope token")
+            }
+            guard !timerSurface.isPerformingDrop else {
+                throw selfTestError(188, "the safety net must clear the sending phase on the surface")
+            }
+        }
+
+        // ⑪ 收尾三态：成功（showSuccess+自隐）、部分成功（showError 汇
+        // 总文案）、全败（showError 归码文案）。
+        for (kind, expected) in [
+            (SendBatchOutcomeKind.allSucceeded, "Sent!"),
+            (SendBatchOutcomeKind.partiallySucceeded, "1/2 devices succeeded"),
+            (SendBatchOutcomeKind.allFailed, "Transfer Failed"),
+        ] as [(SendBatchOutcomeKind, String)] {
+            guard await presenter.beginBatch(OutboundBatchPresenter.Start(
+                initialStatusText: "round",
+                targetCount: 2,
+                singleTargetDisplayName: nil,
+                presentsSurface: true
+            )) != nil else {
+                throw selfTestError(189, "each finish-state round must begin a fresh batch")
+            }
+            await MainActor.run {
+                presenter.finishBatch(OutboundBatchPresenter.Finish(
+                    kind: kind,
+                    partialSummaryText: "1/2 devices succeeded",
+                    failureHeadlineText: "Transfer Failed",
+                    failureLinesText: "Peer · failed",
+                    targetDisplayName: "Peer"
+                ))
+            }
+            try await MainActor.run {
+                switch kind {
+                case .allSucceeded:
+                    guard surface.successTexts.last == expected else {
+                        throw selfTestError(190, "an all-succeeded batch must show the success popup")
+                    }
+                case .partiallySucceeded, .allFailed:
+                    guard surface.errorMessages.last == expected else {
+                        throw selfTestError(191, "a failed batch must show the failure popup text")
+                    }
+                }
+            }
+        }
+    }
+
+    /// TransferHUDWindow 胶囊自测（真窗驱动）：材质矩阵与特效关态纯色
+    /// 退化、hit-test 全胶囊热区、接收 grace 独立路径（到期自动收起传
+    /// 输继续/新会话 re-show/收起后终态恒 re-show/终态自隐期点击立即收
+    /// 起/点击收起分口径）、预览期抑制与收尾兑现（M4）、presenter 真载
+    /// 体驱动回归（起批相位/聚合进度/方向路由守卫/收尾三态/发送取消不
+    /// 覆盖接收呈现）、落放切换合同（接受态清理+残留位保留+HUD 错误呈
+    /// 现+预览回归+非批次收尾复位+拖放重入拒绝分支感知）。
+    private static func runTransferHUDWindowSelfTest() async throws {
+        let anchorBox = await MainActor.run { SelfTestHUDAnchorBox() }
+
+        func makeOutgoingRecord(bytes: Int64, transferred: Int64) -> TransferRecord {
+            TransferRecord(
+                direction: .outgoing,
+                source: .clipboard,
+                peer: PeerIdentity(id: "selftest-hud-peer", alias: "Peer"),
+                files: [
+                    TransferFileRecord(
+                        id: "selftest-hud-file",
+                        name: "note.txt",
+                        mimeType: "text/plain",
+                        size: bytes,
+                        transferredBytes: transferred,
+                        status: .transferring
+                    )
+                ],
+                status: .transferring
+            )
+        }
+
+        // ⑴ 材质判定矩阵（纯函数）：特效关→纯色退化；开→深色 hudWindow/
+        // 浅色 menu。
+        guard TransferHUDCapsuleBackdropKind.resolve(effectsEnabled: false, isDark: true) == .flat,
+              TransferHUDCapsuleBackdropKind.resolve(effectsEnabled: false, isDark: false) == .flat,
+              TransferHUDCapsuleBackdropKind.resolve(effectsEnabled: true, isDark: true) == .vibrancy(material: .hudWindow),
+              TransferHUDCapsuleBackdropKind.resolve(effectsEnabled: true, isDark: false) == .vibrancy(material: .menu) else {
+            throw selfTestError(200, "capsule backdrop kind matrix mismatched")
+        }
+
+        // ⑵ 特效关态纯色退化：用户关→flat 底；开→毛玻璃底（呈现时重评
+        // 估）。偏好值测试后恢复原样。
+        let effectsOriginal = UserDefaults.standard.object(forKey: AirLaneVisualEffectsPreference.preferenceKey)
+        defer {
+            if let effectsOriginal {
+                UserDefaults.standard.set(effectsOriginal, forKey: AirLaneVisualEffectsPreference.preferenceKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: AirLaneVisualEffectsPreference.preferenceKey)
+            }
+        }
+        let effectsHUD = await MainActor.run {
+            let hud = TransferHUDWindow(
+                incomingGraceInterval: 10,
+                incomingSuccessDismissInterval: 10,
+                incomingFailureDismissInterval: 10
+            )
+            AirLaneVisualEffectsPreference.setUserValue(false)
+            hud.showIncomingTransferStarted(statusText: "Receiving from peer...", under: anchorBox.item)
+            return hud
+        }
+        try await MainActor.run {
+            guard effectsHUD.activeCapsuleBackdropKind == .flat else {
+                throw selfTestError(201, "effects-off HUD must degrade to the flat capsule backdrop")
+            }
+            AirLaneVisualEffectsPreference.setUserValue(true)
+            effectsHUD.showIncomingTransferStarted(statusText: "Receiving from peer...", under: anchorBox.item)
+            guard case .vibrancy = effectsHUD.activeCapsuleBackdropKind else {
+                throw selfTestError(202, "effects-on HUD must use the vibrancy capsule backdrop")
+            }
+        }
+
+        // ⑶ 接收会话开始呈现+hit-test 全胶囊热区+进度直发（长宽限隔离计
+        // 时行为）。
+        let hud = await MainActor.run {
+            let hud = TransferHUDWindow(
+                incomingGraceInterval: 10,
+                incomingSuccessDismissInterval: 10,
+                incomingFailureDismissInterval: 10
+            )
+            hud.showIncomingTransferStarted(statusText: "Receiving from peer...", under: anchorBox.item)
+            return hud
+        }
+        try await MainActor.run {
+            guard hud.transferDirection == .receiving, hud.isPerformingDrop,
+                  hud.isVisible, hud.alphaValue > 0.9 else {
+                throw selfTestError(203, "a started incoming session must present the receiving HUD")
+            }
+            let contentView = hud.hudView
+            contentView.layoutSubtreeIfNeeded()
+            let probes: [(String, NSView)] = [
+                ("icon", contentView.iconView),
+                ("percent", contentView.percentLabel),
+                ("progress", contentView.progressBar),
+                ("status", contentView.statusLabel),
+                ("hint", contentView.hintLabel),
+            ]
+            for (label, view) in probes {
+                let probe = view.convert(
+                    NSPoint(x: view.bounds.midX, y: view.bounds.midY),
+                    to: contentView
+                )
+                guard contentView.hitTest(probe) === contentView else {
+                    throw selfTestError(204, "the capsule hot zone must cover the \(label) area")
+                }
+            }
+            hud.setProgress(0.42, direction: .receiving)
+            guard abs(hud.hudView.progressBar.progress - 0.42) < 0.001,
+                  hud.hudView.percentLabel.stringValue == "42%" else {
+                throw selfTestError(205, "incoming progress must drive the HUD bar and percent label")
+            }
+        }
+
+        // ⑷ 点击收起分口径（接收）：HUD 自隐、传输继续（相位保留）、接
+        // 收回调触发且发送回调零触发。
+        try await MainActor.run {
+            let tally = SelfTestHUDClickTally()
+            hud.onReceivingTransferClick = { tally.receiving += 1 }
+            hud.onSendingTransferClick = { tally.sending += 1 }
+            hud.handleCapsuleClick()
+            guard tally.receiving == 1, tally.sending == 0 else {
+                throw selfTestError(206, "an incoming-transfer click must route to the receiving dismissal path only")
+            }
+            guard hud.isPerformingDrop, hud.transferDirection == .receiving else {
+                throw selfTestError(207, "clicking to dismiss must keep the transfer running")
+            }
+            guard hud.alphaValue == 0, !hud.isVisible else {
+                throw selfTestError(208, "clicking to dismiss must collapse the HUD")
+            }
+            hud.setProgress(0.55, direction: .receiving)
+            guard hud.alphaValue == 0 else {
+                throw selfTestError(209, "progress events must not re-show the collapsed HUD")
+            }
+        }
+
+        // ⑸ 终态恒 re-show（与收起态无关）+提示行切换「点击关闭」+自隐
+        // 期点击立即收起（长自隐参数下只有点击能收——立即性可证）。
+        try await MainActor.run {
+            hud.showIncomingCompletion(success: true, message: "Saved!", under: anchorBox.item)
+            guard hud.isShowingSuccess, hud.isVisible, hud.alphaValue > 0.9 else {
+                throw selfTestError(210, "the terminal state must always re-show even after dismissal")
+            }
+            guard hud.hudView.hintLabel.stringValue == AirLaneLocalization.localized("Click to close") else {
+                throw selfTestError(211, "the terminal phase must switch the hint to Click to close")
+            }
+            hud.handleCapsuleClick()
+            guard hud.alphaValue == 0, !hud.isVisible else {
+                throw selfTestError(212, "clicking during the terminal auto-hide window must dismiss immediately")
+            }
+        }
+
+        // ⑸' 剪贴板写回会话的完成卡文案分流：HUD 完成卡与控制台去向同
+        // 决策单源（IncomingCompletionNoticeDecision.consoleActivityDetail）
+        // ——判据矩阵（文本/图片/纯落盘三形态）与终态文案（既有键
+        // "Written to clipboard" 按接收方向前缀本地化呈现，零新键）两断
+        // 言；普通落盘维持 "Saved!" 由⑸回归承载。
+        try await MainActor.run {
+            let clipboardTextSession = IncomingCompletionNoticeDecision.resolve(
+                hasClipboardText: true,
+                hasClipboardImage: false,
+                savedFileCount: 0
+            )
+            let clipboardImageSession = IncomingCompletionNoticeDecision.resolve(
+                hasClipboardText: false,
+                hasClipboardImage: true,
+                savedFileCount: 0
+            )
+            let fileSession = IncomingCompletionNoticeDecision.resolve(
+                hasClipboardText: false,
+                hasClipboardImage: false,
+                savedFileCount: 2
+            )
+            guard clipboardTextSession.consoleActivityDetail == .writtenToClipboard,
+                  clipboardImageSession.consoleActivityDetail == .writtenToClipboard,
+                  fileSession.consoleActivityDetail == .savedToDownloads else {
+                throw selfTestError(265, "clipboard-writeback sessions must route the completion detail to the clipboard kind")
+            }
+            hud.showIncomingTransferStarted(statusText: "Receiving from peer...", under: anchorBox.item)
+            hud.showIncomingCompletion(success: true, message: "Written to clipboard", under: anchorBox.item)
+            guard hud.isShowingSuccess,
+                  hud.hudView.statusLabel.stringValue == "↓ " + AirLaneLocalization.localized("Written to clipboard") else {
+                throw selfTestError(266, "a clipboard-writeback completion must present the Written to clipboard status")
+            }
+        }
+
+        // ⑹ 接收宽限到期（独立路径）：未终态自动收起（传输继续）；新会
+        // 话 re-show；终态自隐（短参数）。
+        let graceHUD = await MainActor.run {
+            let hud = TransferHUDWindow(
+                incomingGraceInterval: 0.12,
+                incomingSuccessDismissInterval: 0.12,
+                incomingFailureDismissInterval: 0.12
+            )
+            hud.showIncomingTransferStarted(statusText: "Receiving from peer...", under: anchorBox.item)
+            return hud
+        }
+        try await Task.sleep(nanoseconds: 600_000_000)
+        try await MainActor.run {
+            guard graceHUD.alphaValue == 0, !graceHUD.isVisible else {
+                throw selfTestError(213, "the incoming grace timer must collapse the HUD automatically")
+            }
+            guard graceHUD.isPerformingDrop, graceHUD.transferDirection == .receiving else {
+                throw selfTestError(214, "the grace collapse must keep the incoming transfer running")
+            }
+            graceHUD.showIncomingTransferStarted(statusText: "Receiving from another peer...", under: anchorBox.item)
+        }
+        try await MainActor.run {
+            guard graceHUD.isVisible, graceHUD.alphaValue > 0.9 else {
+                throw selfTestError(215, "a new incoming session must re-show the collapsed HUD")
+            }
+            graceHUD.showIncomingCompletion(success: false, message: "Failed", under: anchorBox.item)
+        }
+        try await Task.sleep(nanoseconds: 600_000_000)
+        try await MainActor.run {
+            // 终态自隐后复位链归位（错误窗存活期外清态）。
+            guard graceHUD.alphaValue == 0, !graceHUD.isVisible,
+                  graceHUD.transferDirection == .idle else {
+                throw selfTestError(216, "a failed incoming terminal must auto-hide and reset")
+            }
+        }
+
+        // ⑦ 预览期 HUD 抑制（M4）与预览收尾兑现：抑制期内 show 转待呈
+        // 现（大窗与 HUD 不共屏同锚）；收尾 flush 兑现；终态呈现同受抑
+        // 制、收尾后照常弹出。
+        let suppressionFlag = SelfTestSuppressionFlag()
+        let suppressedHUD = await MainActor.run {
+            let hud = TransferHUDWindow(
+                incomingGraceInterval: 10,
+                incomingSuccessDismissInterval: 10,
+                incomingFailureDismissInterval: 10
+            )
+            hud.presentationSuppressionCheck = { suppressionFlag.active }
+            hud.showIncomingTransferStarted(statusText: "Receiving from peer...", under: anchorBox.item)
+            return hud
+        }
+        try await MainActor.run {
+            guard !suppressedHUD.isVisible else {
+                throw selfTestError(234, "a preview-period HUD show must be deferred (M4)")
+            }
+            suppressionFlag.active = false
+            suppressedHUD.presentDeferredPresentationIfNeeded()
+            guard suppressedHUD.isVisible, suppressedHUD.alphaValue > 0.9 else {
+                throw selfTestError(235, "the deferred HUD presentation must flush once the preview ends")
+            }
+            // 收起后再抑制：终态恒 re-show 的呈现同样转待呈现（预览期内
+            // 两浮窗不共屏）。
+            suppressedHUD.handleCapsuleClick()
+            suppressionFlag.active = true
+            suppressedHUD.showIncomingCompletion(success: true, message: "Saved!", under: anchorBox.item)
+            guard !suppressedHUD.isVisible else {
+                throw selfTestError(236, "a preview-period terminal show must stay deferred (M4)")
+            }
+            suppressionFlag.active = false
+            suppressedHUD.presentDeferredPresentationIfNeeded()
+            guard suppressedHUD.isShowingSuccess, suppressedHUD.isVisible else {
+                throw selfTestError(237, "the deferred terminal presentation must flush after the preview ends")
+            }
+        }
+
+        // ⑧ presenter 真载体驱动回归（载体可替换实证）：起批相位、聚合
+        // 进度、方向路由守卫、收尾三态与取消不覆盖接收呈现。
+        let batchHost = await MainActor.run { SelfTestBatchHost() }
+        let batchHUD = await MainActor.run {
+            let hud = TransferHUDWindow(
+                incomingGraceInterval: 10,
+                incomingSuccessDismissInterval: 10,
+                incomingFailureDismissInterval: 10
+            )
+            return hud
+        }
+        let batchPresenter = await MainActor.run {
+            let presenter = OutboundBatchPresenter(
+                graceInterval: 10,
+                safetyInterval: 10,
+                successDismissInterval: 10,
+                failureDismissInterval: 10,
+                cancelledDismissInterval: 10
+            )
+            presenter.attach(surface: batchHUD, host: batchHost)
+            return presenter
+        }
+        await batchPresenter.activateCallbacks()
+        let batchScope = await batchPresenter.beginBatch(OutboundBatchPresenter.Start(
+            initialStatusText: "Requesting...",
+            targetCount: 1,
+            singleTargetDisplayName: "Peer",
+            presentsSurface: true
+        ))
+        let progressRecord = makeOutgoingRecord(bytes: 1000, transferred: 400)
+        try await MainActor.run {
+            guard let batchScope else {
+                throw selfTestError(217, "beginBatch must return the scope on the real HUD carrier")
+            }
+            guard batchHUD.transferDirection == .sending, batchHUD.isPerformingDrop,
+                  batchHUD.isVisible, batchHUD.alphaValue > 0.9 else {
+                throw selfTestError(218, "beginBatch must land the sending phase on the real HUD carrier")
+            }
+            batchHost.records[progressRecord.id] = progressRecord
+            batchHost.scopeByTransferID[progressRecord.id] = batchScope
+        }
+        await batchPresenter.ingestOutgoingTransferEvent(progressRecord, isNewTransfer: true)
+        try await MainActor.run {
+            guard abs(batchHUD.hudView.progressBar.progress - 0.4) < 0.001,
+                  batchHUD.hudView.percentLabel.stringValue == "40%" else {
+                throw selfTestError(219, "aggregated progress must drive the real HUD bar and percent label")
+            }
+            batchHUD.setProgress(0.9, direction: .receiving)
+            guard abs(batchHUD.hudView.progressBar.progress - 0.4) < 0.001 else {
+                throw selfTestError(220, "off-direction progress must be dropped by the carrier direction guard")
+            }
+        }
+        await MainActor.run {
+            batchPresenter.finishBatch(OutboundBatchPresenter.Finish(
+                kind: .allSucceeded,
+                partialSummaryText: "1/1 devices succeeded",
+                failureHeadlineText: "Transfer Failed",
+                failureLinesText: "Peer · failed",
+                targetDisplayName: "Peer"
+            ))
+        }
+        try await MainActor.run {
+            guard batchHUD.isShowingSuccess, !batchHUD.isPerformingDrop else {
+                throw selfTestError(221, "an all-succeeded batch must show the success terminal on the real HUD")
+            }
+        }
+
+        // ⑨ 取消路径回归（发送取消分支方向守卫）：载体被接收会话接管时
+        // 批内取消走日志链路——接收呈现不被错误窗覆盖（方向不匹配不弹）。
+        guard let cancelScope = await batchPresenter.beginBatch(OutboundBatchPresenter.Start(
+            initialStatusText: "cancel-probe",
+            targetCount: 1,
+            singleTargetDisplayName: nil,
+            presentsSurface: false
+        )) else {
+            throw selfTestError(222, "the cancel-probe batch must begin")
+        }
+        await MainActor.run {
+            batchHUD.showIncomingTransferStarted(statusText: "Receiving from peer...", under: anchorBox.item)
+        }
+        guard let onCancelled = await MainActor.run(body: { batchHost.cancelledHandler }) else {
+            throw selfTestError(223, "the cancelled callback must be registered on the presenter")
+        }
+        onCancelled(UUID(), .clipboard, cancelScope)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        try await MainActor.run {
+            guard !batchHUD.isShowingError, batchHUD.transferDirection == .receiving,
+                  batchHUD.isPerformingDrop else {
+                throw selfTestError(224, "a send-batch cancellation must not overwrite the incoming presentation")
+            }
+            batchPresenter.finishBatch(OutboundBatchPresenter.Finish(
+                kind: .allFailed,
+                partialSummaryText: "0/1 devices succeeded",
+                failureHeadlineText: "Transfer Failed",
+                failureLinesText: "Peer · failed",
+                targetDisplayName: "Peer"
+            ))
+        }
+
+        // ⑩ 落放切换合同（didPerformDrop 入口）：接受态清理+HUD 错误呈
+        // 现+非批次收尾复位+预览回归。
+        let app = await AppDelegate()
+        try await MainActor.run {
+            app.statusItem = anchorBox.item
+            app.dropZoneWindow = DropZoneWindow()
+            app.transferHUDWindow = TransferHUDWindow(
+                incomingGraceInterval: 10,
+                incomingSuccessDismissInterval: 10,
+                incomingFailureDismissInterval: 10
+            )
+            guard let dropContent = app.dropZoneWindow.contentView as? DropZoneContentView else {
+                throw selfTestError(225, "the drop zone window must host the drag content view")
+            }
+            app.dropZoneWindow.setTransferDirection(.sending)
+            dropContent.beginDragSession()
+            dropContent.beginPerformingDrop()
+        }
+        let missingURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("airlane-selftest-missing-\(UUID().uuidString).txt")
+        await MainActor.run {
+            app.didPerformDrop(urls: [missingURL])
+        }
+        try await MainActor.run {
+            guard !app.dropZoneWindow.isAcceptingDragSession else {
+                throw selfTestError(226, "the drop switch must clear the accepting drag session state")
+            }
+            guard !app.dropZoneWindow.isPerformingDrop else {
+                throw selfTestError(227, "a non-batch drop exit must restore the drop zone preview readiness")
+            }
+            guard app.transferHUDWindow.isShowingError, app.transferHUDWindow.isVisible,
+                  app.transferHUDWindow.alphaValue > 0.9 else {
+                throw selfTestError(228, "the invalid-payload drop error must land on the HUD")
+            }
+            app.dropZoneWindow.prepareForDragPreview()
+            guard app.dropZoneWindow.transferDirection == .idle,
+                  !app.dropZoneWindow.isPerformingDrop,
+                  !app.dropZoneWindow.isShowingSuccess,
+                  !app.dropZoneWindow.isShowingError else {
+                throw selfTestError(229, "the drop zone must return to a clean preview state after the switch")
+            }
+        }
+
+        // ⑪ 拖放重入拒绝分支感知：批次进行中落放走拒绝分支——HUD 不被
+        // 错误窗占用、批次句柄不受扰、dropZone 预览就绪复位。
+        try await MainActor.run {
+            app.transferHUDWindow.resetFromSuccess()
+            guard app.outboundBatchPresenter.beginBatch(OutboundBatchPresenter.Start(
+                initialStatusText: "busy-probe",
+                targetCount: 1,
+                singleTargetDisplayName: nil,
+                presentsSurface: false
+            )) != nil else {
+                throw selfTestError(230, "the busy-probe batch must begin")
+            }
+            app.didPerformDrop(urls: [missingURL])
+        }
+        try await MainActor.run {
+            guard !app.transferHUDWindow.isShowingError else {
+                throw selfTestError(231, "a rejected re-entry drop must not occupy the HUD with an error popup")
+            }
+            guard app.outboundBatchPresenter.isBatchRunning else {
+                throw selfTestError(232, "a rejected re-entry drop must leave the running batch intact")
+            }
+            guard !app.dropZoneWindow.isPerformingDrop else {
+                throw selfTestError(233, "a rejected re-entry drop must restore the drop zone preview readiness")
+            }
+            app.outboundBatchPresenter.finishBatch(OutboundBatchPresenter.Finish(
+                kind: .allFailed,
+                partialSummaryText: "0/1 devices succeeded",
+                failureHeadlineText: "Transfer Failed",
+                failureLinesText: "Peer · failed",
+                targetDisplayName: "Peer"
+            ))
+        }
+    }
+
     static func runCase(_ label: String, operation: @escaping () async throws -> Void) async -> SelfTestCaseResult {
         let start = Date()
         do {
@@ -8790,7 +10653,7 @@ struct PeerPinNoticeDebounce: Sendable {
     /// 是否应提醒：通知闸开启且该指纹未提醒过才提醒并记账。
     mutating func shouldNotify(fingerprint: String, notificationsEnabled: Bool) -> Bool {
         guard notificationsEnabled else { return false }
-        let key = PeerPinIdentity.normalizedFingerprint(fingerprint)
+        let key = PeerFingerprintNormalization.normalized(fingerprint)
         guard !key.isEmpty, lastNotifiedAtByFingerprint[key] == nil else { return false }
         lastNotifiedAtByFingerprint[key] = Date()
         return true
@@ -8799,7 +10662,7 @@ struct PeerPinNoticeDebounce: Sendable {
     /// 该设备任一发送成功后清除去抖键（下次失败可再提醒一次）。
     mutating func reset(fingerprint: String) {
         lastNotifiedAtByFingerprint.removeValue(
-            forKey: PeerPinIdentity.normalizedFingerprint(fingerprint)
+            forKey: PeerFingerprintNormalization.normalized(fingerprint)
         )
     }
 }

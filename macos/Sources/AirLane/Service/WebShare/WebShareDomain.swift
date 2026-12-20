@@ -56,6 +56,27 @@ enum WebSharePinFailure: Error, Equatable, Sendable {
     case rateLimited
 }
 
+/// Web 分享口令生成器（启用分享时自动生成与设置窗重置/重生成共用）：
+/// 无歧义字母表（无 0/O/1/I/l，无 URL 保留字符），长度钳制 4-16 位，
+/// 与 Windows 端 WebSharePinGenerator 同表。生成的口令即分享链接的
+/// `/t/<token>` 路径令牌本体。
+enum WebSharePinGenerator {
+    /// 无歧义字母表：剔除 0/O/1/I/l 的字母数字集合，全部为 URL 路径
+    /// 安全字符（直接作路径段，无需转义）。
+    static let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789")
+    /// 自动生成（无长度输入）时的默认长度。
+    static let defaultLength = 6
+
+    /// 生成随机口令：长度钳制到 4...16；逐字符从字母表均匀取样，随机
+    /// 源显式锁定 SystemRandomNumberGenerator（系统 CSPRNG）——口令
+    /// 即分享链接的访问令牌，取样随机性按凭据等级收口。
+    static func generate(length: Int = defaultLength) -> String {
+        let clamped = min(max(length, 4), 16)
+        var generator = SystemRandomNumberGenerator()
+        return String((0..<clamped).map { _ in alphabet[Int.random(in: alphabet.indices, using: &generator)] })
+    }
+}
+
 /// JSON body of `prepare-download`: the accepted session plus the file list.
 struct WebSharePrepareDownloadResponse: Codable, Sendable {
     struct FileEntry: Codable, Sendable {

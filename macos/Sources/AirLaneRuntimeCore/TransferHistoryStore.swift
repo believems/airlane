@@ -6,6 +6,7 @@ public enum TransferHistoryError: Error, Sendable {
     case sqlite(code: Int32, message: String)
     case nonTerminalRecord(UUID)
     case invalidRecordData
+    case invalidSearchPattern
 }
 
 public actor TransferHistoryStore {
@@ -109,7 +110,15 @@ public actor TransferHistoryStore {
         try prune(direction: record.direction)
     }
 
-    public func list(limit: Int = 100, direction: TransferDirection? = nil) throws -> [TransferRecord] {
+    /// 历史读取：`direction` 与 `limit` 在 SQL 侧约束；`filter` 交给
+    /// HistoryFilter 纯函数在解码后的内存条目上执行（词界/正则在 SQL
+    /// 无对应能力，检索语义一次到位，库表零迁移）。`filter` 为 nil 时
+    /// 保持无过滤行为；过滤态的非法正则以 invalidSearchPattern 抛出。
+    public func list(
+        limit: Int = 100,
+        direction: TransferDirection? = nil,
+        filter: HistoryFilter? = nil
+    ) throws -> [TransferRecord] {
         try prune()
         let boundedLimit = max(1, min(limit, 1_000))
         let sql: String
@@ -139,7 +148,11 @@ public actor TransferHistoryStore {
             let data = Data(bytes: bytes, count: count)
             records.append(try decoder.decode(TransferRecord.self, from: data))
         }
-        return records
+
+        guard let filter else { return records }
+        let result = filter.applied(to: records, today: Date())
+        guard result.error == .none else { throw TransferHistoryError.invalidSearchPattern }
+        return result.entries
     }
 
     public func delete(id: UUID) throws {

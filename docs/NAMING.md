@@ -225,6 +225,26 @@ docs/superpowers/specs/2026-12-14-intel-usability-design.md 六表 +
 | `airlane.debug.rasterize.forceEnabled` | 栅格化判别键：SettingsEntranceRasterizationPolicy.targetRasterization 注入位恒 true（无视事件与特效开关） |
 | `airlane.debug.windowMaterial.forceFlat` | 窗材质判别键：AirLaneSettingsGlassContainer 强制纯平窗底（跳过毛玻璃） |
 
+## 1.1 Mac 域批命名（批次呈现与紧凑 HUD）
+
+1.1 Mac 域批（发送进度可见化+紧凑 HUD 胶囊）新增命名，全部为技术
+标识（英文直白），无航空隐喻词。
+
+| 名称 | 类别 | 中文说明 | 航空隐喻 |
+|---|---|---|---|
+| `OutboundBatchPresenter` | app · UI/OutboundBatchPresenter 类 | 出站批次呈现生命周期 presenter（拖放与菜单发起两入口共管道）：单槽批次句柄（批代 token/会话集/接受位）、8 秒宽限后台化与 120 秒安全网计时器、接受/取消回调接线、聚合进度相位守卫刷新与收尾三态呈现——批次归属按批代 token 判据（source 不作判据） | — |
+| `FloatingBatchProgressSurface` | app · UI 协议 | 悬浮批次进度呈现载体协议（成员与载体公共 API 同名同签）：presenter 经协议驱动载体不绑定类型，现役载体为 TransferHUDWindow，DropZoneWindow 保留 conformance 供换附 | — |
+| `OutboundBatchPresenterHost` | app · UI 协议 | presenter 的宿主接线面（批次聚合输入对账/会话归属查询/批内取消通道/回调注册/菜单联动与控制台兜底），AppDelegate 实现供自测注入替身 | — |
+| `OutgoingMenuBatchStart` | app · main.swift 枚举 | 菜单发起入口的悬浮批次起批结果（notPresented 窗已开不弹/rejected 单槽被拒/presented(scope) 已起批），scopeForSendPipeline 给发送管道取批代 token | — |
+| `TransferHUDWindow` | app · UI/TransferHUDWindow 类 | 传输进度紧凑 HUD 胶囊（音量 HUD 式非激活 NSPanel，280×72）：出站批次经 FloatingBatchProgressSurface 协议驱动、接收会话经专属接口驱动（宽限/终态自隐独立路径），全胶囊热区可点收起、预览期呈现抑制 | — |
+| `FloatingPanelAnchoring` | app · UI 共享件枚举 | 悬浮面板锚定几何单源（clamp/屏幕判定/锚点解析）：dropZone 大窗与 HUD 胶囊同锚同钳，落放切换不跳位 | — |
+| `TransferHUDCapsuleBackdropKind` | app · UI 材质判定枚举 | HUD 胶囊底形态纯函数判定：特效关态纯色退化（flat）、开态毛玻璃按外观深浅取材（hudWindow/menu） | — |
+| `beginBatch(_:)` / `finishBatch(_:)` | app · presenter 生命周期 | 起批（登记句柄/落初始相位/起双计时器，返回批代 token，批次进行中返回 nil＝单槽拒绝）与收尾（计时器收口/句柄清空/三态呈现+控制台兜底） | — |
+| `ingestOutgoingTransferEvent(_:isNewTransfer:)` | app · presenter 事件桥 | 事件桥成员收集：批次进行期间新出站会话按批代 token 归属入批并重算聚合进度，批外会话（token 为 nil）不入 | — |
+| `showIncomingTransferStarted(_:under:)` / `showIncomingCompletion(success:message:under:)` | app · HUD 接收会话接口 | 接收会话呈现开始（宽限计时起点，每会话一个）与终态（恒 re-show+成功 1.2 秒/失败 3 秒自隐）——接收 grace 独立路径，与发送批次件互不复用 | — |
+| `dismissDropZonePreview()` / `restoreDropZonePreviewReadiness()` | app · main.swift 收口 | 拖放预览退场统一收口（大窗退场后兑现被抑制的 HUD 待呈现）与预览就绪复位（清残留传输进行位，无批次驱动的落放收尾路径归位干净预览态） | — |
+| `notifyOutboundBatchBusy()` | app · main.swift 通知 helper | 批次重入拒绝通知（单槽载体=单批）：批次进行期间任一入口再发起被拒，「已在发送中」提示走传输结果分类门控 | — |
+
 ## 使用规则
 
 1. **品牌层**（README 标题、App 名称、文档封面）：用「AirLane」

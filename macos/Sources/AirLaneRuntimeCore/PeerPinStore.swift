@@ -3,14 +3,9 @@ import Security
 
 // MARK: - 指纹归一化
 
-/// 对端指纹键归一化（trim + lowercased）：与设备身份判定的指纹匹配
-/// 同一归一化形态（空串即无指纹）。记忆条目的 Keychain account 与内
-/// 存键统一走此归一化，指纹大小写与空白差异不产生重复条目。
-public enum PeerPinIdentity {
-    public static func normalizedFingerprint(_ value: String) -> String {
-        value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-}
+// 对端指纹键归一化走 PeerFingerprintNormalization（组键/本地别名/信任/
+// PIN 记忆/收藏五面共用的单一实现）：记忆条目的 Keychain account 与内
+// 存键统一归一化，指纹的大小写、空白与分隔符差异不产生重复条目。
 
 // MARK: - 记忆存储协议
 
@@ -107,7 +102,7 @@ public actor KeychainPeerPinStore: PeerPinStoring {
     }
 
     public func loadPin(fingerprint: String) throws -> String? {
-        let account = PeerPinIdentity.normalizedFingerprint(fingerprint)
+        let account = PeerFingerprintNormalization.normalized(fingerprint)
         guard !account.isEmpty else { return nil }
         var query = baseQuery
         query[kSecAttrAccount as String] = account
@@ -127,7 +122,7 @@ public actor KeychainPeerPinStore: PeerPinStoring {
     }
 
     public func savePin(fingerprint: String, pin: String?) throws {
-        let account = PeerPinIdentity.normalizedFingerprint(fingerprint)
+        let account = PeerFingerprintNormalization.normalized(fingerprint)
         guard !account.isEmpty else { throw PeerPinStoreError.invalidFingerprint }
         let trimmed = (pin ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -155,7 +150,7 @@ public actor KeychainPeerPinStore: PeerPinStoring {
     }
 
     public func deletePin(fingerprint: String) throws {
-        let account = PeerPinIdentity.normalizedFingerprint(fingerprint)
+        let account = PeerFingerprintNormalization.normalized(fingerprint)
         guard !account.isEmpty else { return }
         try deleteEntry(account: account)
     }
@@ -223,12 +218,12 @@ public actor InMemoryPeerPinStore: PeerPinStoring {
 
     public func loadPin(fingerprint: String) throws -> String? {
         if let loadFailure { throw loadFailure }
-        return pins[PeerPinIdentity.normalizedFingerprint(fingerprint)]
+        return pins[PeerFingerprintNormalization.normalized(fingerprint)]
     }
 
     public func savePin(fingerprint: String, pin: String?) throws {
         if let saveFailure { throw saveFailure }
-        let account = PeerPinIdentity.normalizedFingerprint(fingerprint)
+        let account = PeerFingerprintNormalization.normalized(fingerprint)
         guard !account.isEmpty else { throw PeerPinStoreError.invalidFingerprint }
         writeCount += 1
         let trimmed = (pin ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -241,7 +236,7 @@ public actor InMemoryPeerPinStore: PeerPinStoring {
 
     public func deletePin(fingerprint: String) throws {
         if let deleteFailure { throw deleteFailure }
-        pins.removeValue(forKey: PeerPinIdentity.normalizedFingerprint(fingerprint))
+        pins.removeValue(forKey: PeerFingerprintNormalization.normalized(fingerprint))
     }
 
     public func listPinnedFingerprints() throws -> [String] {

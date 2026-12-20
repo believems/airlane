@@ -87,13 +87,10 @@ public struct StatusMenuTransferCard: Equatable, Sendable {
 public struct StatusMenuDeviceGroup: Equatable, Sendable {
     public var key: String
     public var title: String
-    /// Presentation subtitle of the group's single row; conflict rows take
-    /// the candidate subtitle instead.
+    /// Presentation subtitle of the group's single row; multi-candidate
+    /// rows take the candidate subtitle instead.
     public var subtitle: String
     public var deviceType: String
-    /// True when the group holds multiple same-name candidates that expand
-    /// to one row per candidate.
-    public var isConflict: Bool
     /// Candidate that presents the group when it is the selected target.
     public var primaryID: String
     public var candidates: [StatusMenuDeviceCandidate]
@@ -103,7 +100,6 @@ public struct StatusMenuDeviceGroup: Equatable, Sendable {
         title: String,
         subtitle: String,
         deviceType: String,
-        isConflict: Bool,
         primaryID: String,
         candidates: [StatusMenuDeviceCandidate]
     ) {
@@ -111,7 +107,6 @@ public struct StatusMenuDeviceGroup: Equatable, Sendable {
         self.title = title
         self.subtitle = subtitle
         self.deviceType = deviceType
-        self.isConflict = isConflict
         self.primaryID = primaryID
         self.candidates = candidates
     }
@@ -324,10 +319,11 @@ public enum StatusMenuRowPlan {
         return cardRows
     }
 
-    /// Rows of a single group: a conflict group expands to one row per
-    /// candidate (each acting through its own key, forgetting through the
-    /// group key), any other group renders one row for its primary
-    /// candidate.
+    /// Rows of a single group: a group holding multiple candidates renders
+    /// one row per candidate (each acting through its own key, forgetting
+    /// through the group key) — HTTP-compatibility peers that share one
+    /// composite group key and same-name fingerprint groups both present
+    /// this way; a single-candidate group renders one row for its primary.
     private static func rows(for group: StatusMenuDeviceGroup, in snapshot: StatusMenuSnapshot) -> [StatusMenuDeviceRowModel] {
         guard !group.candidates.isEmpty else { return [] }
 
@@ -339,7 +335,7 @@ public enum StatusMenuRowPlan {
         // collection makes the group forgettable.
         let canForget = snapshot.knownGroupKeys.contains(group.key) || snapshot.selectedGroupKeys.contains(group.key)
 
-        if group.isConflict {
+        if group.candidates.count > 1 {
             return group.candidates.map { candidate in
                 rowModel(
                     actionKey: candidate.actionKey,
@@ -388,9 +384,9 @@ public enum StatusMenuRowPlan {
         // unreachable device can still be forgotten. Connecting outranks
         // current so a freshly clicked row shows the spinner even while the
         // previous target is still selected. Current is set-based: every
-        // selected group's presentation row (non-conflict row or the
-        // conflict group's primary candidate) carries the checkmark, so
-        // multiple checkmarks coexist.
+        // selected group's presentation row (single-candidate row or the
+        // multi-candidate group's primary candidate) carries the checkmark,
+        // so multiple checkmarks coexist.
         let state: StatusMenuDeviceRowState
         if !isOnline {
             state = .offline

@@ -17,6 +17,8 @@ final class ScreenshotWatcher {
     private var seenPaths: [String: Date] = [:]
     private var startedAt = Date.distantFuture
     private var onScreenshot: ((URL) -> Void)?
+    private var onExcluded: ((URL, String) -> Void)?
+    private var excludeNamePatterns: [String] = []
 
     private(set) var state: State = .stopped
 
@@ -27,7 +29,12 @@ final class ScreenshotWatcher {
         }
     }
 
-    func start(directory: URL, onScreenshot: @escaping (URL) -> Void) {
+    func start(
+        directory: URL,
+        excludeNamePatterns: [String] = [],
+        onScreenshot: @escaping (URL) -> Void,
+        onExcluded: ((URL, String) -> Void)? = nil
+    ) {
         stop()
         let standardizedDirectory = directory.standardizedFileURL
         guard FileManager.default.fileExists(atPath: standardizedDirectory.path) else {
@@ -44,6 +51,8 @@ final class ScreenshotWatcher {
         directoryDescriptor = descriptor
         startedAt = Date()
         self.onScreenshot = onScreenshot
+        self.onExcluded = onExcluded
+        self.excludeNamePatterns = excludeNamePatterns
         seedExistingFiles(in: standardizedDirectory)
 
         let source = DispatchSource.makeFileSystemObjectSource(
@@ -72,6 +81,8 @@ final class ScreenshotWatcher {
         source?.cancel()
         source = nil
         onScreenshot = nil
+        onExcluded = nil
+        excludeNamePatterns = []
         seenPaths.removeAll(keepingCapacity: false)
         state = .stopped
     }
@@ -85,6 +96,9 @@ final class ScreenshotWatcher {
             ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
     }
 
+    /// 启动基线：已存在文件全量记入已见集合（与发送过滤正交——seed
+    /// 的职责是「启动前就有的文件不该被当作新事件」，规则只裁决新出
+    /// 现文件的发送）。
     private func seedExistingFiles(in directory: URL) {
         for url in imageFiles(in: directory) {
             seenPaths[url.standardizedFileURL.path] = fileDate(url)
@@ -112,6 +126,16 @@ final class ScreenshotWatcher {
         for candidate in candidates {
             let path = candidate.standardizedFileURL.path
             seenPaths[path] = fileDate(candidate)
+            // 范围过滤（决策 28）：三滤之后整名 glob 判定，命中即跳过
+            // 发送。跳过的文件仍记入已见基线——跳过即已处理：后续目录
+            // 事件不重复判定，规则删除后也不追发历史跳过件。
+            if let pattern = ScreenshotSyncNameFilter.firstExcludedPattern(
+                in: candidate.lastPathComponent,
+                patterns: excludeNamePatterns
+            ) {
+                onExcluded?(candidate, pattern)
+                continue
+            }
             verifyStableFile(candidate)
         }
         pruneSeenPaths()

@@ -54,6 +54,8 @@ struct AirLaneRuntimeCoreSelfTests {
         try await testPeerPinStoreSemantics()
         try await testKeychainPeerPinStoreRoundTrip()
         try await testHistoryPersistenceAndPruning()
+        try testHistoryFilterSearchMatrix()
+        try await testHistoryStoreFilteredListing()
         try await testTransferArtifactLifecycle()
         try await testCompletionMetadataAndDeclineFailure()
         try await testOutboundClientIdentityFingerprintMatchesCertificate()
@@ -69,6 +71,12 @@ struct AirLaneRuntimeCoreSelfTests {
         try testOutboundCancelOutcomeIsQueuedCancellation()
         try await testMultiTargetSendCoordinatorOutcomes()
         try testDeviceSelectionMigration()
+        try testPeerFingerprintNormalization()
+        try testDeviceGroupKeyDispatch()
+        try testDeviceGroupKeyFingerprintForm()
+        try testDeviceGroupKeyMigrationMatrix()
+        try testDeviceDisplayNameResolution()
+        try await testConfigurationV2UpgradeAndFields()
         try testTransferBatchProgressAggregation()
         print("AirLaneRuntimeCoreSelfTests passed")
     }
@@ -254,37 +262,373 @@ struct AirLaneRuntimeCoreSelfTests {
     }
 
     private static func testDeviceSelectionMigration() throws {
-        // 迁移矩阵五分支：v3 数组是事实源（非空原样返回，"broadcast"
-        // 是合法成员不特判）；v3 缺失或为空时回退旧 v2 单选键包单元素
-        // 集合（含 "broadcast" 原样入集合）；两者皆无则空数组。
+        // 迁移矩阵：v4 数组是事实源（非空原样返回，"broadcast" 是合法
+        // 成员不特判）；v4 缺失或为空时回退 v3 数组（旧形态装入，形态升
+        // 级交启动迁移器）；v3 亦无时回退 v2 单选键包单元素集合；三者皆
+        // 无则空数组。
         try expect(
-            DeviceSelectionMigration.migratedKeys(v3Value: ["a|b|c", "d|e|f"], legacyValue: "g|h|i") == ["a|b|c", "d|e|f"],
-            "a non-empty v3 array must be returned verbatim"
+            DeviceSelectionMigration.migratedKeys(v4Value: ["aabb", "ccdd"], v3Value: ["a|b|c"], legacyValue: "g|h|i") == ["aabb", "ccdd"],
+            "a non-empty v4 array must be returned verbatim"
         )
         try expect(
-            DeviceSelectionMigration.migratedKeys(v3Value: ["broadcast"], legacyValue: "a|b|c") == ["broadcast"],
-            "a v3 array containing broadcast must be returned verbatim"
+            DeviceSelectionMigration.migratedKeys(v4Value: ["broadcast"], v3Value: ["a|b|c"], legacyValue: nil) == ["broadcast"],
+            "a v4 array containing broadcast must be returned verbatim"
         )
         try expect(
-            DeviceSelectionMigration.migratedKeys(v3Value: nil, legacyValue: "abc") == ["abc"],
-            "a missing v3 key must wrap the legacy v2 value as a single-element set"
+            DeviceSelectionMigration.migratedKeys(v4Value: nil, v3Value: ["a|b|c"], legacyValue: "g|h|i") == ["a|b|c"],
+            "a missing v4 key must return the v3 array as the pending-upgrade value"
         )
         try expect(
-            DeviceSelectionMigration.migratedKeys(v3Value: nil, legacyValue: "broadcast") == ["broadcast"],
+            DeviceSelectionMigration.migratedKeys(v4Value: [], v3Value: [], legacyValue: "abc") == ["abc"],
+            "empty v4 and v3 arrays must wrap the legacy v2 value as a single element"
+        )
+        try expect(
+            DeviceSelectionMigration.migratedKeys(v4Value: nil, v3Value: nil, legacyValue: "broadcast") == ["broadcast"],
             "the legacy broadcast value must enter the set as a legal member"
         )
         try expect(
-            DeviceSelectionMigration.migratedKeys(v3Value: nil, legacyValue: nil) == [],
-            "no v3 and no legacy value must migrate to an empty array"
+            DeviceSelectionMigration.migratedKeys(v4Value: nil, v3Value: nil, legacyValue: nil) == [],
+            "no keys at any layer must migrate to an empty array"
         )
         try expect(
-            DeviceSelectionMigration.migratedKeys(v3Value: [], legacyValue: "abc") == ["abc"],
-            "an empty v3 array must fall back to the legacy v2 value"
+            DeviceSelectionMigration.migratedKeys(v4Value: [], v3Value: [], legacyValue: nil) == [],
+            "empty arrays with no legacy value must migrate to an empty array"
+        )
+    }
+
+    // MARK: - 设备组键与键形态迁移
+
+    private static func makeMigrationSource(
+        fingerprint: String,
+        alias: String,
+        model: String? = "Pixel 9",
+        type: String? = "mobile",
+        https: Bool = true,
+        lastSeenOffset: TimeInterval = 0
+    ) -> DeviceGroupKeyMigrationSource {
+        DeviceGroupKeyMigrationSource(
+            fingerprint: fingerprint,
+            alias: alias,
+            deviceModel: model,
+            deviceType: type,
+            https: https,
+            lastSeen: Date().addingTimeInterval(lastSeenOffset)
+        )
+    }
+
+    private static func testPeerFingerprintNormalization() throws {
+        // 五面共用的单一归一化：trim + 小写（大写/前后空白形态归同键）；
+        // 非 hex 随机指纹原样保留（存量记忆条目零失联）；空输入归空串；
+        // 可选值空归 nil。
+        try expect(
+            PeerFingerprintNormalization.normalized("  ABCDEF0123456789  ") == "abcdef0123456789",
+            "case and surrounding whitespace fold to one key"
         )
         try expect(
-            DeviceSelectionMigration.migratedKeys(v3Value: [], legacyValue: nil) == [],
-            "an empty v3 array with no legacy value must migrate to an empty array"
+            PeerFingerprintNormalization.normalized("Random-Http-ID") == "random-http-id",
+            "a non-hex random fingerprint survives normalization verbatim"
         )
+        try expect(
+            PeerFingerprintNormalization.normalized("  ") == "",
+            "whitespace-only input normalizes to the empty key"
+        )
+        try expect(PeerFingerprintNormalization.normalized("") == "", "empty input normalizes to the empty key")
+        try expect(
+            PeerFingerprintNormalization.normalizedOptional(nil) == nil,
+            "a nil fingerprint stays nil"
+        )
+        try expect(
+            PeerFingerprintNormalization.normalizedOptional("   ") == nil,
+            "a whitespace-only fingerprint normalizes to nil"
+        )
+        try expect(
+            PeerFingerprintNormalization.fingerprintsMatch("  AABB  ", "aabb"),
+            "case and whitespace variants of the same fingerprint must match"
+        )
+        try expect(
+            !PeerFingerprintNormalization.fingerprintsMatch("", ""),
+            "empty fingerprints never match"
+        )
+        try expect(
+            !PeerFingerprintNormalization.fingerprintsMatch("aabb", "ccdd"),
+            "different fingerprints must not match"
+        )
+    }
+
+    private static func testDeviceGroupKeyDispatch() throws {
+        // 键函数分派（决策 25+29）：HTTPS 对端取归一化指纹；HTTP 对端降
+        // 级复合键；复合键组件归一化（trim/小写/空白折叠/空组件落
+        // unknown）；HTTPS 指纹归一化后为空也降级复合键。
+        let httpsKey = DeviceGroupKey.key(
+            fingerprint: "  AABBCCDDEEFF0011  ",
+            alias: "Phone",
+            deviceModel: "Pixel 9",
+            deviceType: "mobile",
+            https: true
+        )
+        try expect(httpsKey == "aabbccddeeff0011", "an HTTPS peer keys by its normalized fingerprint")
+
+        let httpKey = DeviceGroupKey.key(
+            fingerprint: "random-http-id",
+            alias: "Phone",
+            deviceModel: "Pixel 9",
+            deviceType: "mobile",
+            https: false
+        )
+        try expect(httpKey == "phone|pixel 9|mobile", "an HTTP peer keys by the composite alias|model|type")
+
+        let httpsEmptyFingerprintKey = DeviceGroupKey.key(
+            fingerprint: "   ",
+            alias: "Phone",
+            deviceModel: nil,
+            deviceType: nil,
+            https: true
+        )
+        try expect(
+            httpsEmptyFingerprintKey == "phone|unknown|unknown",
+            "an HTTPS peer whose fingerprint normalizes empty falls back to the composite key"
+        )
+
+        try expect(
+            DeviceGroupKey.compositeKey(alias: "  My   Mac ", deviceModel: nil, deviceType: "Desktop") == "my mac|unknown|desktop",
+            "composite components trim, fold case, and collapse whitespace"
+        )
+        if let parts = DeviceGroupKey.compositeComponents("phone|pixel 9|mobile") {
+            try expect(parts.alias == "phone" && parts.model == "pixel 9" && parts.type == "mobile", "composite components split back exactly")
+        } else {
+            throw TestFailure.assertion("a composite key must split back into components")
+        }
+        try expect(
+            DeviceGroupKey.compositeComponents("aabbccddeeff0011") == nil,
+            "a fingerprint-form key has no composite components"
+        )
+    }
+
+    private static func testDeviceGroupKeyFingerprintForm() throws {
+        // 幂等判据：不含复合分隔符且足够长即指纹形态；复合键（恒含
+        // "|"）与短串（设备名撞形）按复合形态处理。
+        try expect(
+            DeviceGroupKey.isFingerprintForm("aabbccddeeff0011"),
+            "a 16-character fingerprint-form key is fingerprint-form"
+        )
+        try expect(
+            DeviceGroupKey.isFingerprintForm(String(repeating: "a", count: 64)),
+            "a certificate-length hex string is fingerprint-form"
+        )
+        try expect(
+            DeviceGroupKey.isFingerprintForm("random-http-id-with-length"),
+            "a long non-hex random fingerprint is fingerprint-form"
+        )
+        try expect(
+            !DeviceGroupKey.isFingerprintForm("phone|pixel 9|mobile"),
+            "a composite key is never fingerprint-form"
+        )
+        try expect(
+            !DeviceGroupKey.isFingerprintForm("abcdef"),
+            "a short string stays composite-form to avoid name collisions"
+        )
+        try expect(
+            !DeviceGroupKey.isFingerprintForm(""),
+            "the empty key is not fingerprint-form"
+        )
+    }
+
+    private static func testDeviceGroupKeyMigrationMatrix() throws {
+        // 六面矩阵：复合键→指纹键（多候选取 lastSeen 首选）、匹配不上
+        // 丢弃、指纹形态短路（幂等）、HTTP 复合键恒等映射、重复启动幂
+        // 等（零重复迁移零丢弃）、空输入。
+        let phoneA = makeMigrationSource(
+            fingerprint: "aabbccddeeff0011",
+            alias: "Phone",
+            lastSeenOffset: -100
+        )
+        let phoneB = makeMigrationSource(
+            fingerprint: "1122334455667788",
+            alias: "Phone",
+            lastSeenOffset: -1
+        )
+        let httpPeer = makeMigrationSource(
+            fingerprint: "random-http-id",
+            alias: "Companion",
+            model: "Android Device",
+            type: "headless",
+            https: false
+        )
+        let sources = [phoneA, phoneB, httpPeer]
+
+        // 面 1：旧复合键匹配当前设备——HTTPS 对端升级为指纹键。
+        let upgraded = DeviceGroupKeyMigration.migrate(["phone|pixel 9|mobile"], sources: sources)
+        try expect(
+            upgraded.keys == ["1122334455667788"],
+            "a legacy composite key resolves to the matching HTTPS peer's fingerprint key"
+        )
+        try expect(
+            upgraded.remapped.map(\.newKey) == ["1122334455667788"],
+            "the remap records the composite-to-fingerprint transition"
+        )
+        try expect(upgraded.dropped.isEmpty, "a matched key is never dropped")
+
+        // 面 2：多候选取组内排序首选（lastSeen 最新）。
+        try expect(
+            DeviceGroupKeyMigration.migrate(["phone|pixel 9|mobile"], sources: sources).keys
+                == DeviceGroupKeyMigration.migrate(["phone|pixel 9|mobile"], sources: [phoneA, phoneB]).keys,
+            "multi-candidate matching is deterministic under ordering"
+        )
+        let staleFirst = DeviceGroupKeyMigration.migrate(["phone|pixel 9|mobile"], sources: [phoneA, phoneB])
+        try expect(
+            staleFirst.keys.first == phoneB.groupKey,
+            "the freshest candidate wins the multi-candidate group"
+        )
+
+        // 面 3：匹配不上如实丢弃。
+        let dropped = DeviceGroupKeyMigration.migrate(["gone|pixel 9|mobile"], sources: sources)
+        try expect(dropped.keys.isEmpty, "an unmatched key migrates to nothing")
+        try expect(dropped.dropped == ["gone|pixel 9|mobile"], "the unmatched key is reported as dropped")
+
+        // 面 4：已是指纹形态短路（幂等）。
+        let shortCircuit = DeviceGroupKeyMigration.migrate(["aabbccddeeff0011"], sources: [])
+        try expect(
+            shortCircuit.keys == ["aabbccddeeff0011"] && shortCircuit.remapped.isEmpty && shortCircuit.dropped.isEmpty,
+            "a fingerprint-form key short-circuits without any source"
+        )
+
+        // 面 5：HTTP 对端复合键恒等映射（当前键即复合键）。
+        let identical = DeviceGroupKeyMigration.migrate(["companion|android device|headless"], sources: sources)
+        try expect(
+            identical.keys == ["companion|android device|headless"],
+            "an HTTP peer's composite key maps to itself"
+        )
+        try expect(identical.dropped.isEmpty, "identity mapping never drops")
+
+        // 面 6：重复启动幂等——迁移结果再迁移保持不变、零丢弃零重映射。
+        let firstPass = DeviceGroupKeyMigration.migrate(
+            ["phone|pixel 9|mobile", "companion|android device|headless"],
+            sources: sources
+        )
+        let secondPass = DeviceGroupKeyMigration.migrate(firstPass.keys, sources: sources)
+        try expect(
+            secondPass.keys == firstPass.keys,
+            "a second migration pass over its own output changes nothing"
+        )
+        try expect(
+            secondPass.dropped.isEmpty && secondPass.remapped.isEmpty,
+            "a second migration pass reports no drops and no remaps"
+        )
+
+        // 空输入与空键。
+        let empty = DeviceGroupKeyMigration.migrate([], sources: sources)
+        try expect(empty.keys.isEmpty && empty.dropped.isEmpty, "empty input yields the empty outcome")
+        let withEmptyKeys = DeviceGroupKeyMigration.migrate(["", "phone|pixel 9|mobile"], sources: sources)
+        try expect(
+            withEmptyKeys.keys.count == 1,
+            "empty keys are skipped without being counted as dropped"
+        )
+
+        // 去重：两个旧键映射到同一新键时合并。
+        let deduplicated = DeviceGroupKeyMigration.migrate(
+            ["phone|pixel 9|mobile", " phone|pixel 9|mobile "],
+            sources: sources
+        )
+        try expect(
+            deduplicated.keys == ["1122334455667788"],
+            "two legacy keys resolving to one group collapse to a single key"
+        )
+    }
+
+    private static func testDeviceDisplayNameResolution() throws {
+        // 别名显示链：本地别名 > 对端 alias；空白别名视同未设。
+        try expect(
+            DeviceDisplayName.resolve(aliasTable: ["aabb": "My Phone"], groupKey: "aabb", peerAlias: "Phone") == "My Phone",
+            "a local alias beats the peer alias"
+        )
+        try expect(
+            DeviceDisplayName.resolve(aliasTable: [:], groupKey: "aabb", peerAlias: "Phone") == "Phone",
+            "without a local alias the peer alias shows"
+        )
+        try expect(
+            DeviceDisplayName.resolve(aliasTable: ["aabb": "   "], groupKey: "aabb", peerAlias: "Phone") == "Phone",
+            "a whitespace-only alias falls back to the peer alias"
+        )
+        try expect(
+            DeviceDisplayName.resolve(aliasTable: ["aabb": "Other"], groupKey: "ccdd", peerAlias: "Phone") == "Phone",
+            "an alias under a different key does not leak"
+        )
+    }
+
+    private static func testConfigurationV2UpgradeAndFields() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("airlane-config-v2-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = directory.appendingPathComponent("runtime-config.json")
+        let store = RuntimeConfigurationStore(fileURL: fileURL)
+
+        try expect(airLaneConfigurationVersion == 2, "the configuration version must be 2")
+
+        // v1 存量文件解码升级：缺失的 v2 字段取默认值、version 升到 2，
+        // 不判 unsupported 不丢文件。
+        var v1JSON: [String: Any] = [
+            "version": 1,
+            "preferredTargetID": "phone|pixel 9|mobile",
+            "manualPeers": [],
+            "trustedPeerFingerprints": [],
+            "receivePolicy": "full_access",
+            "clipboardSyncEnabled": false,
+            "clipboardImageSyncEnabled": false,
+            "screenshotSyncEnabled": true,
+            "launchAtLoginEnabled": false,
+            "downloadDestination": "~/Downloads",
+            "mediaDestination": "~/Downloads",
+            "transportPreference": "https",
+            "historyLimitPerDirection": 30,
+        ]
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: v1JSON).write(to: fileURL)
+        let upgraded = try await store.load()
+        try expect(upgraded.configuration.version == airLaneConfigurationVersion, "a v1 file upgrades to the current version")
+        try expect(upgraded.configuration.screenshotSyncEnabled, "v1 values survive the upgrade")
+        try expect(upgraded.configuration.deviceAliases.isEmpty, "the alias table defaults empty")
+        try expect(upgraded.configuration.deviceSelfAlias == nil, "the self alias defaults nil")
+        try expect(upgraded.configuration.screenshotSyncFilters.excludeNamePatterns.isEmpty, "the screenshot filters default empty")
+        try expect(upgraded.configuration.webSharePin == nil, "the web share pin defaults nil")
+        try expect(upgraded.warning == nil, "the v1 upgrade is not a recovery")
+        let upgradedJSON = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
+        try expect(upgradedJSON?["version"] as? Int == 2, "the upgraded file persists with version 2")
+
+        // 新字段 round-trip 与 normalized 清理。
+        var v2Configuration = upgraded.configuration
+        v2Configuration.deviceAliases = [
+            "aabbccddeeff0011": " My Phone ",
+            "   ": "Dangling",
+            "ccdd": "  "
+        ]
+        v2Configuration.deviceSelfAlias = " Little Mac "
+        v2Configuration.screenshotSyncFilters.excludeNamePatterns = ["Screenshot*", " 屏幕快照* ", ""]
+        v2Configuration.webSharePin = " 654321 "
+        try await store.save(v2Configuration)
+        let roundTrip = try await store.load()
+        try expect(
+            roundTrip.configuration.deviceAliases == ["aabbccddeeff0011": "My Phone"],
+            "aliases trim and empty keys or values drop"
+        )
+        try expect(
+            roundTrip.configuration.deviceSelfAlias == "Little Mac",
+            "the self alias trims"
+        )
+        try expect(
+            roundTrip.configuration.screenshotSyncFilters.excludeNamePatterns == ["Screenshot*", "屏幕快照*"],
+            "screenshot filter patterns trim and empty entries drop"
+        )
+        try expect(
+            roundTrip.configuration.webSharePin == "654321",
+            "the web share pin trims"
+        )
+
+        // 未来版本拒绝：高于当前版本号的文件按解码错误处理（走恢复路
+        // 径而不是静默降级）。
+        v1JSON["version"] = airLaneConfigurationVersion + 1
+        try JSONSerialization.data(withJSONObject: v1JSON).write(to: fileURL)
+        let future = try await store.load()
+        try expect(future.warning != nil, "a newer-than-supported version is reported as invalid")
+        try expect(future.recoveredFile != nil, "a newer-than-supported version is preserved for inspection")
     }
 
     private static func testTransferBatchProgressAggregation() throws {
@@ -681,7 +1025,7 @@ struct AirLaneRuntimeCoreSelfTests {
 
         configuration.preferredTargetID = "peer-1"
         configuration.receivePolicy = .trustedOnly
-        configuration.trustedPeerFingerprints = ["AA:BB", "aabb"]
+        configuration.trustedPeerFingerprints = ["  AABB  ", "aabb"]
         try await store.save(configuration)
         let loaded = try await store.load()
         try expect(loaded.configuration.preferredTargetID == "peer-1", "configuration should round-trip")
@@ -1200,6 +1544,394 @@ struct AirLaneRuntimeCoreSelfTests {
         try await store.clear(direction: .incoming)
         let clearedIncomingCount = try await store.count(direction: .incoming)
         try expect(clearedIncomingCount == 0, "directional history clear should work")
+    }
+
+    /// 历史检索三开关矩阵（含 regex/词界）：HistoryFilter 纯函数语义逐项
+    /// 锁定——大小写/全字/正则三开关全组合、方向、时间范围、六向排序与
+    /// ID 稳定次序（同构于 Windows HistoryFilter 的检索语义）。
+    private static func testHistoryFilterSearchMatrix() throws {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+
+        func day(_ offset: Int) -> Date {
+            calendar.date(byAdding: .day, value: offset, to: today)!
+        }
+
+        func fixture(
+            _ id: UUID = UUID(),
+            direction: TransferDirection,
+            peer: String,
+            files: [(name: String, sourcePath: String?, savedPath: String?, size: Int64)],
+            preview: String? = nil,
+            startedAt: Date
+        ) -> TransferRecord {
+            TransferRecord(
+                id: id,
+                direction: direction,
+                source: direction == .outgoing ? .filePicker : .remotePeer,
+                peer: PeerIdentity(id: peer, alias: peer),
+                files: files.map { file in
+                    TransferFileRecord(
+                        id: UUID().uuidString,
+                        name: file.name,
+                        mimeType: "application/octet-stream",
+                        size: file.size,
+                        transferredBytes: file.size,
+                        status: .completed,
+                        sourcePath: file.sourcePath,
+                        savedPath: file.savedPath
+                    )
+                },
+                status: .completed,
+                startedAt: startedAt,
+                endedAt: startedAt.addingTimeInterval(60),
+                previewText: preview
+            )
+        }
+
+        let report = fixture(
+            direction: .outgoing,
+            peer: "Alice",
+            files: [("Report.pdf", "/Users/me/Documents/Report.pdf", nil, 1_000)],
+            startedAt: day(0).addingTimeInterval(3_600)
+        )
+        let notes = fixture(
+            direction: .outgoing,
+            peer: "bob",
+            files: [
+                ("notes.txt", "/Users/me/Documents/notes.txt", nil, 200),
+                ("extra.md", "/Users/me/Documents/extra.md", nil, 100),
+            ],
+            startedAt: day(-3)
+        )
+        let annual = fixture(
+            direction: .incoming,
+            peer: "Carol",
+            files: [("annualreport.pdf", nil, "/Users/me/Downloads/annualreport.pdf", 3_000)],
+            preview: "Annual summary text",
+            startedAt: day(-40)
+        )
+        let data = fixture(
+            direction: .incoming,
+            peer: "Dave",
+            files: [("data.bin", nil, "/Users/me/Downloads/data.bin", 500)],
+            startedAt: day(-1)
+        )
+        let records = [report, notes, annual, data]
+
+        func ids(_ result: HistoryFilterResult<TransferRecord>) -> [UUID] {
+            result.entries.map(\.id)
+        }
+
+        func filtered(_ filter: HistoryFilter) -> HistoryFilterResult<TransferRecord> {
+            filter.applied(to: records, today: today, calendar: calendar)
+        }
+
+        // 三开关矩阵——空过滤器：全量保留并按最新优先排序。
+        try expect(
+            ids(filtered(HistoryFilter())) == [report.id, data.id, notes.id, annual.id],
+            "an inactive filter must keep every record in newest-first order"
+        )
+
+        // 纯文本默认不区分大小写：子串命中文件名（含 annualreport 的内嵌
+        // report）。
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "REPORT"))) == [report.id, annual.id],
+            "a plain search must match file names case-insensitively"
+        )
+
+        // 区分大小写：大写 REPORT 命中 0 条，首字母大写 Report 仅命中
+        // Report.pdf。
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "Report", matchCase: true))) == [report.id],
+            "a case-sensitive search must only match exact-case substrings"
+        )
+        try expect(
+            filtered(HistoryFilter(searchText: "REPORT", matchCase: true)).entries.isEmpty,
+            "a case-sensitive search must not match differently-cased names"
+        )
+
+        // 全字匹配（词界语义）：report 在 Report.pdf 命中（词界为串首与
+        // 句点），在 annualreport.pdf 不命中（前后均为字母）。
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "report", wholeWord: true))) == [report.id],
+            "a whole-word search must honor word boundaries"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "notes", wholeWord: true))) == [notes.id],
+            "a whole-word search must match a name before its extension"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "data", wholeWord: true))) == [data.id],
+            "a whole-word search must match the first token of a name"
+        )
+
+        // 会话级多文件记录：第二个文件名同样可搜（不截断到首文件）。
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "extra"))) == [notes.id],
+            "every file name of a multi-file record must be searchable"
+        )
+
+        // 正则开关：行锚 ^、串锚 $、大小写与预览文本各一。
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "^ann", useRegex: true))) == [annual.id],
+            "a regex search must support line anchors on names"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "pdf$", matchCase: true, useRegex: true))) == [report.id, annual.id],
+            "a case-sensitive regex must match names ending with the pattern"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "SUMMARY", useRegex: true))) == [annual.id],
+            "a case-insensitive regex must match the preview text"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "summar(?:y|ies)", useRegex: true))) == [annual.id],
+            "a regex search must support alternation groups"
+        )
+
+        // 非法正则：isSearchValid 为假，apply 返回 invalidPattern 与空集。
+        let invalidPattern = HistoryFilter(searchText: "(", useRegex: true)
+        try expect(!invalidPattern.isSearchValid, "an unclosed group must invalidate the search pattern")
+        let invalidResult = invalidPattern.applied(to: records, today: today, calendar: calendar)
+        try expect(
+            invalidResult.error == .invalidPattern && invalidResult.entries.isEmpty,
+            "an invalid pattern must yield an empty result with the invalidPattern error"
+        )
+        try expect(
+            HistoryFilter(searchText: "[", useRegex: true).applied(
+                to: records,
+                today: today,
+                calendar: calendar
+            ).error == .invalidPattern,
+            "an unclosed character class must invalidate the search pattern"
+        )
+
+        // 正则+全字叠加：词界包裹转义后的 pattern。
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "report", wholeWord: true, useRegex: true))) == [report.id],
+            "a regex wrapped in word boundaries must not match embedded words"
+        )
+
+        // 非正则输入做首尾空白裁剪；正则模式保留空白原样。
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "  report  "))) == [report.id, annual.id],
+            "a plain search must trim surrounding whitespace"
+        )
+        try expect(
+            filtered(HistoryFilter(searchText: " report", useRegex: true)).entries.isEmpty,
+            "a regex search must keep the pattern's whitespace as written"
+        )
+
+        // 仅开关、无搜索词：不构成过滤条件。
+        try expect(
+            filtered(HistoryFilter(matchCase: true, wholeWord: true, useRegex: true)).entries.count == 4,
+            "switches without a search term must not filter anything"
+        )
+
+        // 会话标题（"N items"）不是匹配目标——匹配面是文件名/对端/路径/
+        // 预览，标题只作排序键。
+        try expect(
+            filtered(HistoryFilter(searchText: "items")).entries.isEmpty,
+            "the synthesized session title must not be a search target"
+        )
+
+        // 方向过滤（对齐双 tab 语义）。
+        try expect(
+            ids(filtered(HistoryFilter(direction: .incoming))) == [data.id, annual.id],
+            "the direction filter must keep only incoming records"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(direction: .outgoing))) == [report.id, notes.id],
+            "the direction filter must keep only outgoing records"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(searchText: "report", direction: .incoming))) == [annual.id],
+            "the direction filter must compose with the text search"
+        )
+
+        // 时间范围（本地日历日粒度）。
+        try expect(
+            ids(filtered(HistoryFilter(timeRange: .today))) == [report.id],
+            "the today range must keep only same-day records"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(timeRange: .lastSevenDays))) == [report.id, data.id, notes.id],
+            "the seven-day range must cover the trailing week"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(timeRange: .lastThirtyDays))) == [report.id, data.id, notes.id],
+            "the thirty-day range must exclude the 40-day-old record"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(timeRange: .custom, customFrom: day(-2), customTo: day(0)))) == [report.id, data.id],
+            "a custom range must bound both ends by local calendar days"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(timeRange: .custom, customFrom: day(-5)))) == [report.id, data.id, notes.id],
+            "a custom range without an end date must stay open-ended"
+        )
+        let invalidRange = HistoryFilter(timeRange: .custom, customFrom: day(-1), customTo: day(-2))
+        try expect(!invalidRange.isDateRangeValid, "a reversed custom range must be flagged invalid")
+        try expect(
+            invalidRange.applied(to: records, today: today, calendar: calendar).entries.isEmpty,
+            "a reversed custom range must match nothing"
+        )
+
+        // 排序六向 + ID 稳定次序。
+        try expect(
+            ids(filtered(HistoryFilter(sortOrder: .oldest))) == [annual.id, notes.id, data.id, report.id],
+            "the oldest-first sort must reverse the newest order"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(sortOrder: .nameAscending))) == [notes.id, annual.id, data.id, report.id],
+            "the name sort must order titles case-insensitively"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(sortOrder: .nameDescending))) == [report.id, data.id, annual.id, notes.id],
+            "the descending name sort must mirror the ascending order"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(sortOrder: .sizeAscending))) == [notes.id, data.id, report.id, annual.id],
+            "the size sort must order by the total transfer size"
+        )
+        try expect(
+            ids(filtered(HistoryFilter(sortOrder: .sizeDescending))) == [annual.id, report.id, data.id, notes.id],
+            "the descending size sort must mirror the ascending order"
+        )
+
+        let tieA = fixture(
+            UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!,
+            direction: .outgoing,
+            peer: "Tie",
+            files: [("tie-a.bin", nil, nil, 100)],
+            startedAt: day(-10)
+        )
+        let tieB = fixture(
+            UUID(uuidString: "00000000-0000-0000-0000-00000000000B")!,
+            direction: .outgoing,
+            peer: "Tie",
+            files: [("tie-b.bin", nil, nil, 100)],
+            startedAt: day(-10)
+        )
+        try expect(
+            HistoryFilter(sortOrder: .newest).applied(
+                to: [tieB, tieA],
+                today: today,
+                calendar: calendar
+            ).entries.map(\.id) == [tieA.id, tieB.id],
+            "equal sort keys must fall back to id order for a deterministic sequence"
+        )
+    }
+
+    /// 历史检索落库链路：list() 解码后按 HistoryFilter 内存过滤，schema
+    /// 零迁移（版本仍为 1），非法正则以 invalidSearchPattern 抛出。
+    private static func testHistoryStoreFilteredListing() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("airlane-history-filter-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TransferHistoryStore(
+            fileURL: directory.appendingPathComponent("history.sqlite3"),
+            retentionLimitPerDirection: 30
+        )
+        try expect(
+            TransferHistoryStore.schemaVersion == 1,
+            "the history schema must stay at version 1 (zero migration for in-memory filtering)"
+        )
+
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        func day(_ offset: Int) -> Date {
+            calendar.date(byAdding: .day, value: offset, to: today)!
+        }
+
+        func persistedFixture(
+            direction: TransferDirection,
+            peer: String,
+            name: String,
+            sourcePath: String?,
+            savedPath: String?,
+            startedAt: Date
+        ) -> TransferRecord {
+            TransferRecord(
+                direction: direction,
+                source: direction == .outgoing ? .filePicker : .remotePeer,
+                peer: PeerIdentity(id: peer, alias: peer),
+                files: [
+                    TransferFileRecord(
+                        id: UUID().uuidString,
+                        name: name,
+                        mimeType: "application/octet-stream",
+                        size: 100,
+                        transferredBytes: 100,
+                        status: .completed,
+                        sourcePath: sourcePath,
+                        savedPath: savedPath
+                    )
+                ],
+                status: .completed,
+                startedAt: startedAt,
+                endedAt: startedAt.addingTimeInterval(30)
+            )
+        }
+
+        let invoice = persistedFixture(
+            direction: .outgoing,
+            peer: "Buyer",
+            name: "Invoice-2026.pdf",
+            sourcePath: "/Users/me/Documents/Invoice-2026.pdf",
+            savedPath: nil,
+            startedAt: day(-2)
+        )
+        let photo = persistedFixture(
+            direction: .incoming,
+            peer: "Alice",
+            name: "photo.jpg",
+            sourcePath: nil,
+            savedPath: "/Users/me/Downloads/photo.jpg",
+            startedAt: day(-1)
+        )
+        let note = persistedFixture(
+            direction: .incoming,
+            peer: "Bob",
+            name: "notes.txt",
+            sourcePath: nil,
+            savedPath: "/Users/me/Downloads/notes.txt",
+            startedAt: day(-4)
+        )
+        try await store.persist(invoice)
+        try await store.persist(photo)
+        try await store.persist(note)
+
+        let invoiceMatches = try await store.list(limit: 30, filter: HistoryFilter(searchText: "INVOICE"))
+        try expect(
+            invoiceMatches.map(\.id) == [invoice.id],
+            "post-decode filtering must match persisted file names case-insensitively"
+        )
+
+        let incoming = try await store.list(limit: 30, filter: HistoryFilter(direction: .incoming))
+        try expect(
+            incoming.map(\.id) == [photo.id, note.id],
+            "the direction filter must narrow decoded records"
+        )
+
+        let oldest = try await store.list(limit: 30, filter: HistoryFilter(sortOrder: .oldest))
+        try expect(
+            oldest.map(\.id) == [note.id, invoice.id, photo.id],
+            "the sort order must reorder decoded records"
+        )
+
+        do {
+            _ = try await store.list(limit: 30, filter: HistoryFilter(searchText: "(", useRegex: true))
+            throw TestFailure.assertion("an invalid regex must fail the filtered listing")
+        } catch TransferHistoryError.invalidSearchPattern {
+        }
+
+        let unfiltered = try await store.list(limit: 30)
+        try expect(
+            unfiltered.count == 3,
+            "a nil filter must keep the pre-existing unfiltered listing behavior"
+        )
     }
 
     private static func testTransferArtifactLifecycle() async throws {

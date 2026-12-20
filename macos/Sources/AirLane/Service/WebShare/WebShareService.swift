@@ -274,6 +274,24 @@ actor WebShareService {
         return autoAccept
     }
 
+    /// /t/{token} 路径令牌门（与表单/API 口令同一计数器）：token＝口
+    /// 令本体，经 `pinAllowed` 同门验证——错 token 与表单错口令同计数
+    /// 入 3 试锁定（锁定窗口内返回 rateLimited=true，命中页与 API 形
+    /// 态同被 429 拒）；口令未启用恒放行（任意旧 token 视同根路径语
+    /// 义）；命中清空该地址失败计数（与 API 口令命中同语义）。本方法
+    /// 供路由层出页判定，不抛错（出页/429 由调用方映射）。
+    func authorizeBrowserToken(address: String, token: String?) -> (authorized: Bool, rateLimited: Bool) {
+        guard pin != nil else { return (authorized: true, rateLimited: false) }
+        do {
+            try pinAllowed(address: address, submittedPin: token)
+            return (authorized: true, rateLimited: false)
+        } catch WebSharePinFailure.rateLimited {
+            return (authorized: false, rateLimited: true)
+        } catch {
+            return (authorized: false, rateLimited: false)
+        }
+    }
+
     // MARK: Snapshot
 
     func snapshot() -> WebShareState {

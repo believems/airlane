@@ -1,5 +1,6 @@
 import AppKit
 import AirLaneConsoleSupport
+import AirLaneRuntimeCore
 import SwiftUI
 
 private typealias AirLaneState<Value> = SwiftUI.State<Value>
@@ -239,6 +240,11 @@ struct AirLaneSettingsView: View {
     private var appearanceModeRaw = AirLaneAppearance.defaultMode.rawValue
 
     @AirLaneState private var transferHistoryFilter = AirLaneTransferHistoryFilter.outgoing
+    /// transfersActivity 检索态（三开关+时间范围+排序；方向由 Send/Receive
+    /// tab 承载，本态恒 nil）：过滤在视图层对快照条目即时执行——同构于
+    /// Windows HistoryPage 对已取条目的页内过滤，单一 HistoryFilter 纯
+    /// 函数双端共享。
+    @AirLaneState private var historySearch = HistoryFilter()
     @AirLaneState private var selectedTransferID: String?
     @AirLaneState private var quickLookAnchorRegistry = AirLaneQuickLookAnchorRegistry()
     @AirLaneState private var webShareQrURL: String?
@@ -278,8 +284,13 @@ struct AirLaneSettingsView: View {
     }
 
     private var selectedTransferActivity: [AirLaneTransferSummary] {
-        (selectedActiveTransfers + selectedTransferHistory)
-            .sorted { $0.startedAt > $1.startedAt }
+        // 活动传输与历史统一走 HistoryFilter（同一纯函数语义）：默认过滤
+        // 器等价于原先的 startedAt 降序（外加 ID 稳定次序），检索激活后
+        // 对两段条目一致收窄；非法正则返回空集并经面板内联提示呈现。
+        historySearch.applied(
+            to: selectedActiveTransfers + selectedTransferHistory,
+            today: Date()
+        ).entries
     }
 
     private var transferContentEntranceID: String {
@@ -740,6 +751,17 @@ struct AirLaneSettingsView: View {
                     order: startOrder
                 )
 
+            if !snapshot.deviceMigrationNotice.isEmpty {
+                SettingsMigrationNoticeRow(
+                    notice: snapshot.deviceMigrationNotice,
+                    dismissAction: { store.actions.dismissDeviceMigrationNotice() }
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=lan-migration-notice",
+                    order: startOrder + 1
+                )
+            }
+
             if snapshot.nearbyDevices.isEmpty {
                 SettingsEmptyStateRow(
                     title: "No devices found",
@@ -747,7 +769,7 @@ struct AirLaneSettingsView: View {
                 )
                 .settingsPageEntrance(
                     trigger: "\(trigger)|row=lan-empty",
-                    order: startOrder + 1
+                    order: startOrder + 2
                 )
             } else {
                 ForEach(Array(snapshot.nearbyDevices.enumerated()), id: \.element.id) { index, device in
@@ -756,11 +778,14 @@ struct AirLaneSettingsView: View {
                         isCompatibilityModeEnabled: snapshot.compatibilityModeEnabled,
                         selectAction: {
                             store.actions.selectDeviceTarget(device.id)
+                        },
+                        renameAction: { alias in
+                            store.actions.setDeviceAlias(device.id, alias)
                         }
                     )
                     .settingsPageEntrance(
                         trigger: "\(trigger)|row=lan-device-\(device.id)",
-                        order: startOrder + index + 1
+                        order: startOrder + index + 2
                     )
                 }
             }
@@ -810,12 +835,35 @@ struct AirLaneSettingsView: View {
             )
 
         case .transfersActivity:
+            let unfilteredTransferCount = selectedActiveTransfers.count + selectedTransferHistory.count
+            // 检索面板只在有可搜内容或检索已激活时出现——空历史的新装
+            // 形态保持原空态呈现，不加噪声。
+            if unfilteredTransferCount > 0 || historySearch.isActive {
+                SettingsTransferSearchPanel(
+                    filter: $historySearch,
+                    matchCount: selectedTransferActivity.count,
+                    totalCount: unfilteredTransferCount
+                )
+                .settingsPageEntrance(
+                    trigger: "\(trigger)|row=transfer-search",
+                    order: startOrder
+                )
+            }
+
             if selectedTransferActivity.isEmpty {
-                SettingsTransferEmptyState(direction: transferHistoryFilter)
-                    .settingsPageEntrance(
-                        trigger: "\(trigger)|row=transfer-activity-empty",
-                        order: startOrder
-                    )
+                if historySearch.isActive {
+                    SettingsTransferSearchEmptyState()
+                        .settingsPageEntrance(
+                            trigger: "\(trigger)|row=transfer-search-empty",
+                            order: startOrder
+                        )
+                } else {
+                    SettingsTransferEmptyState(direction: transferHistoryFilter)
+                        .settingsPageEntrance(
+                            trigger: "\(trigger)|row=transfer-activity-empty",
+                            order: startOrder
+                        )
+                }
             } else {
                 ScrollViewReader { scrollProxy in
                     ScrollView(.vertical) {
@@ -1047,6 +1095,15 @@ struct AirLaneSettingsView: View {
                 order: startOrder + 6
             )
 
+            SettingsScreenshotExclusionRow(
+                patterns: snapshot.screenshotExcludeNamePatterns,
+                commitAction: { store.actions.setScreenshotExcludeNamePatterns($0) }
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=automation-screenshot-exclusions",
+                order: startOrder + 7
+            )
+
             SettingsToggleRow(
                 title: "Operation Log",
                 detail: "Write a short entry to the local log for menu, receive, and settings actions.",
@@ -1057,7 +1114,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=automation-operation-log",
-                order: startOrder + 7
+                order: startOrder + 8
             )
 
         case .settingsReceiving:
@@ -1427,6 +1484,13 @@ struct AirLaneSettingsView: View {
                             trigger: "\(trigger)|row=webshare-pin-value",
                             order: startOrder + 7
                         )
+                    // 存量迁移提醒（口令启用即常显）：链接含访问令牌，旧
+                    // 明文链接不再直接可用（访客需输口令或用新链接）。
+                    SettingsWebSharePinNoticeRow()
+                        .settingsPageEntrance(
+                            trigger: "\(trigger)|row=webshare-pin-notice",
+                            order: startOrder + 8
+                        )
                 }
 
                 SettingsInlineCommandRow(
@@ -1436,7 +1500,7 @@ struct AirLaneSettingsView: View {
                 )
                 .settingsPageEntrance(
                     trigger: "\(trigger)|row=webshare-pin-set",
-                    order: startOrder + 8
+                    order: startOrder + 9
                 )
             }
 
@@ -1572,10 +1636,19 @@ struct AirLaneSettingsView: View {
             )
 
         case .settingsIdentity:
+            SettingsDeviceNameRow(
+                value: snapshot.deviceSelfAlias,
+                commitAction: { store.actions.setDeviceSelfAlias($0) }
+            )
+            .settingsPageEntrance(
+                trigger: "\(trigger)|row=identity-device-name",
+                order: startOrder
+            )
+
             SettingsValueRow(title: "Fingerprint", value: snapshot.fingerprintSuffix)
                 .settingsPageEntrance(
                     trigger: "\(trigger)|row=identity-fingerprint",
-                    order: startOrder
+                    order: startOrder + 1
                 )
 
             SettingsInlineCommandRow(
@@ -1586,7 +1659,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=identity-reset",
-                order: startOrder + 1
+                order: startOrder + 2
             )
 
             SettingsInlineCommandRow(
@@ -1597,7 +1670,7 @@ struct AirLaneSettingsView: View {
             )
             .settingsPageEntrance(
                 trigger: "\(trigger)|row=identity-clear-devices",
-                order: startOrder + 2
+                order: startOrder + 3
             )
 
         case .settingsAbout:
@@ -2794,10 +2867,157 @@ private struct SettingsDevicesSummaryRow: View {
     }
 }
 
+/// 设备名称输入行（Identity 节）：本机自别名——对端在发现宣告与传输
+/// 请求中看到的设备名。提交（回车或勾选按钮）即写配置并注入运行服
+/// 务；清空即回退电脑名。
+private struct SettingsDeviceNameRow: View {
+    let value: String
+    let commitAction: (String) -> Void
+
+    @AirLaneState private var draft: String?
+    @FocusState private var isFieldFocused: Bool
+
+    private var effectiveDraft: Binding<String> {
+        Binding(
+            get: { draft ?? value },
+            set: { draft = $0 }
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsGlowIcon(
+                symbolName: "macbook",
+                tint: Color(nsColor: .systemBlue),
+                size: 34,
+                cornerRadius: 11
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                AirLaneText("Device Name")
+                    .font(.system(size: 13, weight: .semibold))
+                AirLaneText("The name other devices see when discovering this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            TextField(
+                AirLaneLocalization.localized("Device Name"),
+                text: effectiveDraft
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .frame(width: 180)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(AirLaneSettingsInk.shade(light: 0.07, dark: 0.14))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(AirLaneSettingsInk.shade(light: 0.14, dark: 0.22))
+            )
+            .focused($isFieldFocused)
+            .onSubmit(commit)
+
+            Button(action: commit) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(Color(nsColor: .systemBlue))
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(AirLaneLocalization.localized("Save device name"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(.separator.opacity(0.22))
+                .frame(height: 1)
+        }
+    }
+
+    private func commit() {
+        guard let pendingDraft = draft else { return }
+        commitAction(pendingDraft)
+        draft = nil
+        isFieldFocused = false
+    }
+}
+
+/// 组键迁移一次性摘要行（devicesLAN 区顶部）：列出迁移中无匹配设备
+/// 而丢弃的收藏/多选/历史键；「知道了」清除摘要（重复启动不再呈现）。
+private struct SettingsMigrationNoticeRow: View {
+    let notice: [String]
+    let dismissAction: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            SettingsGlowIcon(
+                symbolName: "arrow.triangle.2.circlepath",
+                tint: Color(nsColor: .systemOrange),
+                size: 34,
+                cornerRadius: 11
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                AirLaneText("Device settings migrated")
+                    .font(.system(size: 13, weight: .semibold))
+                AirLaneText(
+                    "\(AirLaneLocalization.localized("Device keys with no matching device were discarded:")) \(notice.joined(separator: "; "))"
+                )
+                .font(.caption)
+                .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(action: dismissAction) {
+                AirLaneText("OK")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .systemBlue))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule().fill(AirLaneSettingsInk.shade(light: 0.08, dark: 0.16))
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(AirLaneLocalization.localized("Dismiss"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(AirLaneSettingsInk.shade(light: 0.05, dark: 0.06))
+        )
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(.separator.opacity(0.22))
+                .frame(height: 1)
+        }
+    }
+}
+
 private struct SettingsDeviceRow: View {
     let device: AirLaneSettingsDeviceSummary
     let isCompatibilityModeEnabled: Bool
     let selectAction: () -> Void
+    let renameAction: (String) -> Void
+
+    @AirLaneState private var isRenaming = false
+    @AirLaneState private var renameDraft = ""
+    @FocusState private var isRenameFieldFocused: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -2812,16 +3032,57 @@ private struct SettingsDeviceRow: View {
 
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
-                            AirLaneText(device.title)
+                            if isRenaming {
+                                TextField(
+                                    AirLaneLocalization.localized("Local alias"),
+                                    text: $renameDraft
+                                )
+                                .textFieldStyle(.plain)
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
+                                .frame(width: 150)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(AirLaneSettingsInk.shade(light: 0.07, dark: 0.14))
+                                )
+                                .focused($isRenameFieldFocused)
+                                .onSubmit(commitRename)
 
-                            if device.isSelected {
-                                SettingsBadge(title: "Selected", tone: .accent)
-                            }
-                            if device.isManual {
-                                SettingsBadge(title: "Manual", tone: .neutral)
+                                Button(action: commitRename) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 14, weight: .regular))
+                                        .foregroundStyle(Color(nsColor: .systemBlue))
+                                        .frame(width: 18, height: 18)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help(AirLaneLocalization.localized("Save local alias"))
+
+                                Button(action: cancelRename) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 14, weight: .regular))
+                                        .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                                        .frame(width: 18, height: 18)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help(AirLaneLocalization.localized("Cancel"))
+                            } else {
+                                AirLaneText(device.title)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                if device.isSelected {
+                                    SettingsBadge(title: "Selected", tone: .accent)
+                                }
+                                if device.isManual {
+                                    SettingsBadge(title: "Manual", tone: .neutral)
+                                }
+                                if device.localAlias != nil {
+                                    SettingsBadge(title: "Renamed", tone: .neutral)
+                                }
                             }
                         }
 
@@ -2850,6 +3111,18 @@ private struct SettingsDeviceRow: View {
                         .foregroundStyle(Color(nsColor: .systemBlue))
                         .frame(width: 18, height: 18)
                         .accessibilityLabel(AirLaneLocalization.localized("Selected target"))
+                }
+
+                if !isRenaming {
+                    Button(action: beginRename) {
+                        Image(systemName: "pencil.circle.fill")
+                            .font(.system(size: 14, weight: .regular))
+                            .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(AirLaneLocalization.localized("Rename device"))
                 }
 
                 AirLaneText("ID \(device.fingerprintSuffix)")
@@ -2891,6 +3164,25 @@ private struct SettingsDeviceRow: View {
         default:
             return "display"
         }
+    }
+
+    /// 本地别名编辑：草稿预填当前别名（未设别名时为空——placeholder 提
+    /// 示对端名）；空串提交即清除别名回退对端名。
+    private func beginRename() {
+        renameDraft = device.localAlias ?? ""
+        isRenaming = true
+        isRenameFieldFocused = true
+    }
+
+    private func commitRename() {
+        renameAction(renameDraft)
+        isRenaming = false
+        isRenameFieldFocused = false
+    }
+
+    private func cancelRename() {
+        isRenaming = false
+        isRenameFieldFocused = false
     }
 
     @ViewBuilder
@@ -3174,6 +3466,288 @@ private struct SettingsTransferEmptyState: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
         .padding(.vertical, 22)
+    }
+}
+
+/// transfersActivity 检索面板（区顶搜索行+过滤条）：搜索行对齐 Windows
+/// HistorySearchBox 形态——文本框+Aa/ab/.* 三紧凑开关；过滤条承载时间
+/// 范围与排序，自定义范围展开双日期。过滤即时生效（无草稿/应用两段），
+/// 与设置窗其余控件的一致交互口径。
+private struct SettingsTransferSearchPanel: View {
+    @Binding var filter: HistoryFilter
+    let matchCount: Int
+    let totalCount: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                SettingsTransferSearchField(searchText: $filter.searchText)
+
+                SettingsTransferSearchOption(label: "Aa", help: "Match Case", isOn: $filter.matchCase)
+                SettingsTransferSearchOption(label: "ab", help: "Whole Word", isOn: $filter.wholeWord)
+                SettingsTransferSearchOption(label: ".*", help: "Regular Expression", isOn: $filter.useRegex)
+
+                Spacer(minLength: 0)
+            }
+
+            if !filter.isSearchValid {
+                SettingsTransferSearchNotice(text: "Invalid search pattern")
+            }
+
+            HStack(spacing: 8) {
+                Picker(AirLaneLocalization.localized("Time Range"), selection: timeRangeSelection) {
+                    ForEach(HistoryTimeRange.allCases, id: \.self) { range in
+                        AirLaneText(range.title).tag(range)
+                    }
+                }
+                .pickerStyle(.menu)
+                .frame(width: 148)
+                .labelsHidden()
+
+                Picker(AirLaneLocalization.localized("Sort Order"), selection: sortOrderSelection) {
+                    ForEach(HistorySortOrder.allCases, id: \.self) { order in
+                        AirLaneText(order.title).tag(order)
+                    }
+                }
+                .pickerStyle(.menu)
+                .frame(width: 158)
+                .labelsHidden()
+
+                Spacer(minLength: 8)
+
+                if filter.isActive && filter.isValid {
+                    AirLaneText(matchCountLabel)
+                        .font(.caption)
+                        .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                }
+
+                if filter.isActive {
+                    Button {
+                        filter = HistoryFilter()
+                    } label: {
+                        AirLaneText("Reset")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(.link)
+                    .help(AirLaneLocalization.localized("Reset filters and sort"))
+                }
+            }
+
+            if filter.timeRange == .custom {
+                HStack(spacing: 8) {
+                    DatePicker(
+                        AirLaneLocalization.localized("From Date"),
+                        selection: customFromSelection,
+                        displayedComponents: .date
+                    )
+
+                    DatePicker(
+                        AirLaneLocalization.localized("To Date"),
+                        selection: customToSelection,
+                        displayedComponents: .date
+                    )
+
+                    Spacer(minLength: 8)
+
+                    if !filter.isDateRangeValid {
+                        SettingsTransferSearchNotice(text: "Invalid date range")
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, AirLaneSettingsMetrics.cardContentInset)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(.separator.opacity(0.28))
+                .frame(height: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var matchCountLabel: String {
+        AirLaneLocalization.currentLanguage == .simplifiedChinese
+            ? "显示 \(matchCount)/\(totalCount) 条"
+            : "\(matchCount) of \(totalCount) shown"
+    }
+
+    /// 切入自定义范围时日期为空则落到「最近一周」默认段——DatePicker
+    /// 的选择值非空，空态由该默认段承担。
+    private var timeRangeSelection: Binding<HistoryTimeRange> {
+        Binding(
+            get: { filter.timeRange },
+            set: { range in
+                if range == .custom, filter.customFrom == nil, filter.customTo == nil {
+                    let calendar = Calendar.current
+                    let today = calendar.startOfDay(for: Date())
+                    filter.customFrom = calendar.date(byAdding: .day, value: -6, to: today)
+                    filter.customTo = today
+                }
+                filter.timeRange = range
+            }
+        )
+    }
+
+    private var sortOrderSelection: Binding<HistorySortOrder> {
+        Binding(
+            get: { filter.sortOrder },
+            set: { filter.sortOrder = $0 }
+        )
+    }
+
+    private var customFromSelection: Binding<Date> {
+        Binding(
+            get: { filter.customFrom ?? Date() },
+            set: { filter.customFrom = $0 }
+        )
+    }
+
+    private var customToSelection: Binding<Date> {
+        Binding(
+            get: { filter.customTo ?? Date() },
+            set: { filter.customTo = $0 }
+        )
+    }
+}
+
+private struct SettingsTransferSearchField: View {
+    @Binding var searchText: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(AirLaneSettingsTextTone.secondary)
+
+            TextField(
+                AirLaneLocalization.localized("Search transfers"),
+                text: $searchText
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(AirLaneLocalization.localized("Clear search"))
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(AirLaneSettingsInk.shade(light: 0.07, dark: 0.14))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(AirLaneSettingsInk.shade(light: 0.14, dark: 0.22))
+        )
+    }
+}
+
+/// 检索三开关的紧凑切换（对齐 Win HistorySearchBox 的 Aa/ab/.* Toggle
+/// 形态）：选中呈系统蓝填充，帮助文案承载语义。
+private struct SettingsTransferSearchOption: View {
+    let label: String
+    let help: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            Text(verbatim: label)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(isOn ? Color.white : AirLaneSettingsTextTone.secondary)
+                .frame(width: 30, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            isOn
+                                ? Color(nsColor: .systemBlue)
+                                : AirLaneSettingsInk.shade(light: 0.07, dark: 0.14)
+                        )
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(AirLaneLocalization.localized(help))
+        .accessibilityLabel(AirLaneLocalization.localized(help))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+private struct SettingsTransferSearchNotice: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10))
+            AirLaneText(text)
+                .font(.caption)
+        }
+        .foregroundStyle(Color(nsColor: .systemRed))
+    }
+}
+
+private struct SettingsTransferSearchEmptyState: View {
+    var body: some View {
+        VStack(spacing: 9) {
+            SettingsGlowIcon(
+                symbolName: "magnifyingglass",
+                tint: Color(nsColor: .systemBlue),
+                size: 42,
+                cornerRadius: 12
+            )
+
+            AirLaneText("No matching transfers")
+                .font(.system(size: 13, weight: .semibold))
+
+            AirLaneText("Adjust the search text or filters to see more transfers.")
+                .font(.caption)
+                .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 22)
+    }
+}
+
+extension HistoryTimeRange {
+    /// 过滤条下拉文案（中文措辞对齐 Windows 筛选面板）。
+    var title: String {
+        switch self {
+        case .all: "Any Time"
+        case .today: "Today"
+        case .lastSevenDays: "Last 7 Days"
+        case .lastThirtyDays: "Last 30 Days"
+        case .custom: "Custom Range"
+        }
+    }
+}
+
+extension HistorySortOrder {
+    /// 排序下拉文案（中文措辞对齐 Windows 筛选面板）。
+    var title: String {
+        switch self {
+        case .newest: "Newest First"
+        case .oldest: "Oldest First"
+        case .nameAscending: "Name A-Z"
+        case .nameDescending: "Name Z-A"
+        case .sizeAscending: "Smallest First"
+        case .sizeDescending: "Largest First"
+        }
     }
 }
 
@@ -3907,6 +4481,30 @@ private struct SettingsWebShareNoticeRow: View {
     }
 }
 
+/// Web 分享口令启用即常显的存量迁移提醒（决策 27）：分享链接携带
+/// `/t/<token>` 访问令牌，口令化之前的旧明文链接不再直接可用（访客
+/// 需输口令或用新链接）。
+private struct SettingsWebSharePinNoticeRow: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "link")
+                .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                .frame(width: 18, height: 18)
+            AirLaneText(
+                AirLaneLocalization.localized(
+                    "Share links carry an access token: visitors open them without typing the PIN. Plain links from before no longer work."
+                )
+            )
+            .font(.caption)
+            .foregroundStyle(AirLaneSettingsTextTone.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+}
+
 /// One share link row with a copy button, copied feedback, and a QR panel
 /// trigger.
 private struct SettingsWebShareLinkRow: View {
@@ -4267,6 +4865,108 @@ private struct SettingsPinStatusRow: View {
         )
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+    }
+}
+
+/// 截图同步排除模式编辑列表（增删行）：行=模式文本+删除按钮，底部
+/// =输入框+添加按钮。提交走整表回写（写入侧归一化去空幂等）；空列
+/// 表＝全发（向后兼容语义），空态行如实提示。
+private struct SettingsScreenshotExclusionRow: View {
+    let patterns: [String]
+    let commitAction: ([String]) -> Void
+
+    @AirLaneState private var draft = ""
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            SettingsGlowIcon(
+                symbolName: "line.3.horizontal.decrease.circle",
+                tint: Color(nsColor: .systemIndigo),
+                size: 34,
+                cornerRadius: 11
+            )
+
+            VStack(alignment: .leading, spacing: 6) {
+                AirLaneText("Screenshot Exclusions")
+                    .font(.system(size: 13, weight: .semibold))
+                AirLaneText("Filename patterns (glob: * and ?) that skip automatic sending. Patterns match the whole filename.")
+                    .font(.caption)
+                    .foregroundStyle(AirLaneSettingsTextTone.secondary)
+
+                if patterns.isEmpty {
+                    AirLaneText("No patterns — every screenshot is sent.")
+                        .font(.caption)
+                        .foregroundStyle(AirLaneSettingsTextTone.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(patterns.indices, id: \.self) { index in
+                            HStack(spacing: 8) {
+                                AirLaneText(patterns[index])
+                                    .font(.system(size: 12, weight: .medium))
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Button(role: .destructive) {
+                                    var updated = patterns
+                                    updated.remove(at: index)
+                                    commitAction(updated)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .frame(width: 18, height: 18)
+                                }
+                                .buttonStyle(.plain)
+                                .help(AirLaneLocalization.localized("Remove exclusion pattern"))
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(AirLaneSettingsInk.shade(light: 0.06, dark: 0.10))
+                            )
+                        }
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    TextField(
+                        AirLaneLocalization.localized("Add pattern, e.g. Screenshot*"),
+                        text: $draft
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(AirLaneSettingsInk.shade(light: 0.07, dark: 0.14))
+                    )
+                    .onSubmit(commitDraft)
+
+                    Button(action: commitDraft) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 14, weight: .regular))
+                            .foregroundStyle(Color(nsColor: .systemBlue))
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(AirLaneLocalization.localized("Add exclusion pattern"))
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(.separator.opacity(0.24))
+                .frame(height: 1)
+        }
+    }
+
+    private func commitDraft() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        commitAction(patterns + [trimmed])
+        draft = ""
     }
 }
 

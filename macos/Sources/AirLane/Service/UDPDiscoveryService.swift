@@ -33,7 +33,10 @@ final class UDPDiscoveryService: @unchecked Sendable {
     var onTransportFailure: ((String) -> Void)?
 
     private let fingerprint: String
-    private let alias = Host.current().localizedName ?? "AirLane"
+    /// 对端可见的本机设备名（announce/register 的 alias 字段——协议自
+    /// 由取值字段）：装配层注入（配置自别名>电脑名），设置窗改名经
+    /// `setAlias` 即时生效，下一次宣告自然携带新值。
+    private var alias: String
     private let deviceModel = "macOS"
     private let deviceType = DeviceType.desktop
     let protocolType: ProtocolType
@@ -49,9 +52,16 @@ final class UDPDiscoveryService: @unchecked Sendable {
         label: "com.airlane.discovery.announce-port",
         qos: .utility
     )
+    /// alias 的状态队列（main 线程写、NW 队列读——与 announcedPort 同
+    /// 一隔离形态）。
+    private let aliasStateQueue = DispatchQueue(
+        label: "com.airlane.discovery.alias",
+        qos: .utility
+    )
 
-    init(fingerprint: String, protocolType: ProtocolType = .https) {
+    init(fingerprint: String, alias: String? = nil, protocolType: ProtocolType = .https) {
         self.fingerprint = fingerprint
+        self.alias = alias ?? Host.current().localizedName ?? "AirLane"
         self.protocolType = protocolType
         announcedPort = Int(NetworkPorts.transferPort)
     }
@@ -64,9 +74,25 @@ final class UDPDiscoveryService: @unchecked Sendable {
         }
     }
 
+    /// 本机设备名更新（设置窗改名路径）：下一次 announce/register 即携
+    /// 带新值，无需重启发现服务。
+    func setAlias(_ newAlias: String) {
+        let trimmed = newAlias.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        aliasStateQueue.sync {
+            alias = trimmed
+        }
+    }
+
     private var currentAnnouncedPort: Int? {
         announcedPortStateQueue.sync {
             announcedPort
+        }
+    }
+
+    private var currentAlias: String {
+        aliasStateQueue.sync {
+            alias
         }
     }
 
@@ -210,7 +236,7 @@ final class UDPDiscoveryService: @unchecked Sendable {
         // 口宣告会误导对端连接，直接停发（与传输监听死亡一致）。
         guard let announcedPort = currentAnnouncedPort else { return }
         let dto = MulticastDto(
-            alias: alias,
+            alias: currentAlias,
             version: AirLaneAppMetadata.version,
             deviceModel: deviceModel,
             deviceType: deviceType.rawValue,
@@ -549,7 +575,7 @@ final class UDPDiscoveryService: @unchecked Sendable {
         // 宣告端口回连/register 本机，失效端口同样误导）。
         guard let announcedPort = currentAnnouncedPort else { return }
         let registerDto = RegisterDto(
-            alias: alias,
+            alias: currentAlias,
             version: AirLaneAppMetadata.version,
             deviceModel: deviceModel,
             deviceType: deviceType.rawValue,

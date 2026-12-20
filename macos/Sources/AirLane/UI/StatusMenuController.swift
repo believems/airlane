@@ -16,44 +16,39 @@ extension AppDelegate {
         let key: String
         let primary: Device
         let candidates: [Device]
-        let isConflict: Bool
     }
 
+    /// 设备组键（决策 25+29）：HTTPS 对端按归一化指纹成键（对端改名不
+    /// 漂移），HTTP 对端（指纹跨启动随机漂移）降级 alias|model|type 复合
+    /// 键保稳定。实现与迁移器同源（AirLaneRuntimeCore DeviceGroupKey）。
     func deviceGroupKey(for device: Device) -> String {
-        let alias = normalizeGroupComponent(device.alias)
-        let model = normalizeGroupComponent(device.deviceModel)
-        let type = normalizeGroupComponent(device.deviceType)
-        return "\(alias)|\(model)|\(type)"
+        DeviceGroupKey.key(
+            fingerprint: device.id,
+            alias: device.alias,
+            deviceModel: device.deviceModel,
+            deviceType: device.deviceType,
+            https: device.https
+        )
     }
 
-    private func sortedCandidates(for groupKey: String, devices: [Device]) -> [Device] {
-        let preferred = preferredDeviceIdsByGroup[groupKey]
-        return devices.sorted { lhs, rhs in
-            let lhsPreferred = (lhs.id == preferred)
-            let rhsPreferred = (rhs.id == preferred)
-            if lhsPreferred != rhsPreferred { return lhsPreferred }
-            return lhs.lastSeen > rhs.lastSeen
-        }
-    }
-    
     func buildDeviceGroups() -> [DeviceGroupViewModel] {
-        let now = Date()
         let remoteDevices = devices.values.filter {
             !DiscoveryIdentity.fingerprintsMatch($0.id, fingerprint)
         }
         let grouped = Dictionary(grouping: remoteDevices, by: { deviceGroupKey(for: $0) })
         let groups: [DeviceGroupViewModel] = grouped.compactMap { groupKey, candidates in
-            let sorted = sortedCandidates(for: groupKey, devices: candidates)
+            // 组内候选按 lastSeen 降序：主候选（组行呈现与勾选对勾落
+            // 点）取最新一台；指纹键组恒单候选，复合键组（HTTP 对端同
+            // 名设备）可多候选分行呈现。
+            let sorted = candidates.sorted { $0.lastSeen > $1.lastSeen }
             guard let primary = sorted.first else { return nil }
-            let onlineCount = sorted.filter { now.timeIntervalSince($0.lastSeen) <= deviceConflictOnlineWindow }.count
             return DeviceGroupViewModel(
                 key: groupKey,
                 primary: primary,
-                candidates: sorted,
-                isConflict: onlineCount > 1
+                candidates: sorted
             )
         }
-        
+
         return groups.sorted {
             let lhsName = $0.primary.alias.lowercased()
             let rhsName = $1.primary.alias.lowercased()
@@ -84,10 +79,11 @@ extension AppDelegate {
         "\(candidate.ip) • \(shortFingerprint(candidate.id))"
     }
 
-    // Favorite groups persist by device group key (alias|model|type), the
-    // same key the remembered-device history and the selection state use, so
-    // the pinning marker survives restarts and matches how menu rows are
-    // grouped.
+    // Favorite groups persist by device group key (normalized fingerprint
+    // for HTTPS peers, composite alias|model|type for HTTP peers), the same
+    // key the remembered-device history and the selection state use, so the
+    // pinning marker survives restarts and peer renames while matching how
+    // menu rows are grouped.
     func isFavoriteGroup(_ groupKey: String) -> Bool {
         runtimeConfiguration.favoriteDevices.contains(groupKey)
     }
@@ -104,7 +100,7 @@ extension AppDelegate {
                 StatusMenuTransferCard(
                     id: record.id,
                     isOutgoing: record.direction == .outgoing,
-                    peerName: record.peer.alias,
+                    peerName: displayName(forPeer: record.peer),
                     isQueued: record.status == .queued
                 )
             }
@@ -128,7 +124,9 @@ extension AppDelegate {
         )
     }
 
-    /// 设备分组到快照镜像的整形（快照与发送摘要共用）。
+    /// 设备分组到快照镜像的整形（快照与发送摘要共用）。多候选组（HTTP
+    /// 对端同名复合键组）与单候选组同构；分行与否由
+    /// `StatusMenuRowPlan` 按候选数决定。
     private func makeStatusMenuDeviceGroups() -> [StatusMenuDeviceGroup] {
         buildDeviceGroups().map { group in
             StatusMenuDeviceGroup(
@@ -136,7 +134,6 @@ extension AppDelegate {
                 title: displayTitle(for: group),
                 subtitle: displaySubtitle(for: group),
                 deviceType: group.primary.deviceType ?? "",
-                isConflict: group.isConflict,
                 primaryID: group.primary.id,
                 candidates: group.candidates.map { candidate in
                     StatusMenuDeviceCandidate(
@@ -832,16 +829,16 @@ extension AppDelegate {
     }
 
     /// 原位重算一行设备行的连接态：离线最优先，其次连接中（行状态模型
-    /// 保留，点击路径不触发），再次勾选态（集合含该组键即带对勾，
-    /// 冲突组仅主候选行带对勾——多组勾选并存）；组已从发现快照消失的
-    /// 行按离线呈现。
+    /// 保留，点击路径不触发），再次勾选态（集合含该组键即带对勾，多候
+    /// 选组仅主候选行带对勾——多组勾选并存）；组已从发现快照消失的行
+    /// 按离线呈现。
     private func deviceRowViewState(
         for row: DeviceMenuItemView.RowInputs,
         groupsByKey: [String: DeviceGroupViewModel]
     ) -> DeviceMenuItemView.ConnectionState {
         guard let group = groupsByKey[row.groupKey] else { return .offline }
         let device: Device?
-        if group.isConflict {
+        if group.candidates.count > 1 {
             device = group.candidates.first {
                 deviceSelectionActionKey($0.id) == row.actionKey
             }

@@ -28,8 +28,97 @@ struct AirLaneAutomationSupportSelfTests {
         _ = gate.shouldDeliver("text:d", now: start.addingTimeInterval(3))
         try expect(gate.entryCount == 3, "Delivery deduplication cache should remain bounded")
 
+        try testScreenshotSyncNameFilterGlobMatrix()
+
         try testPasteboardImageWriteRoundTrip()
         print("AirLaneAutomationSupportSelfTests passed")
+    }
+
+    /// 截图同步排除规则的 glob 模式样例表（设计稿 §2.4 钉死集）：
+    /// 整名匹配（含扩展名）、`*` 任意序列、`?` 恰一字符、大小写不敏
+    /// 感、零模式全放行、多模式取首个命中。
+    private static func testScreenshotSyncNameFilterGlobMatrix() throws {
+        // 前缀类：macOS 默认英文截图名。
+        try expect(
+            ScreenshotSyncNameFilter.matches(pattern: "Screenshot*", filename: "Screenshot 2026-12-19 at 10.00.00.png"),
+            "macOS default screenshot name should match the Screenshot* prefix pattern"
+        )
+        // 前缀类：中文默认截图名。
+        try expect(
+            ScreenshotSyncNameFilter.matches(pattern: "屏幕快照*", filename: "屏幕快照 2026-12-19 上午10.00.00.png"),
+            "Chinese default screenshot name should match the 屏幕快照* prefix pattern"
+        )
+        // 品牌类（包含匹配）。
+        try expect(
+            ScreenshotSyncNameFilter.matches(pattern: "*CleanShot*", filename: "CleanShot 2026-12-19.png"),
+            "CleanShot export name should match the *CleanShot* brand pattern"
+        )
+        try expect(
+            ScreenshotSyncNameFilter.matches(pattern: "*Snipaste*", filename: "Snipaste-2026-12-19-10-00-00.png"),
+            "Snipaste export name should match the *Snipaste* brand pattern"
+        )
+        // 全排除＝事实关停。
+        try expect(
+            ScreenshotSyncNameFilter.matches(pattern: "*", filename: "Screenshot 2026-12-19.png"),
+            "the lone * pattern should exclude every filename"
+        )
+        // 单字符通配示例：`?` 各消耗恰一个字符。
+        try expect(
+            ScreenshotSyncNameFilter.matches(pattern: "Scr??nshot*", filename: "Screenshot 2026-12-19.png"),
+            "Scr??nshot* should match via single-character wildcards"
+        )
+        // 中文包含类。
+        try expect(
+            ScreenshotSyncNameFilter.matches(pattern: "*私人文档*", filename: "2026-12-19 私人文档 v2.png"),
+            "the Chinese containment pattern should match anywhere in the filename"
+        )
+        // 大小写不敏感：小写品牌模式命中混合大小写导出名。
+        try expect(
+            ScreenshotSyncNameFilter.matches(pattern: "*cleanshot*", filename: "CleanShot 2026-12-19.png"),
+            "matching is case-insensitive so lowercase brand patterns still hit"
+        )
+        // 整名语义：模式不含扩展名亦可命中（`*` 吞掉日期与扩展名）。
+        try expect(
+            ScreenshotSyncNameFilter.matches(pattern: "Screenshot 2026-12-19*", filename: "Screenshot 2026-12-19 at 10.00.00.png"),
+            "patterns match the full filename including the extension"
+        )
+
+        // 不命中样例。
+        try expect(
+            !ScreenshotSyncNameFilter.matches(pattern: "Screenshot*", filename: "holiday-photo.png"),
+            "ordinary image names must not match the screenshot prefix pattern"
+        )
+        try expect(
+            !ScreenshotSyncNameFilter.matches(pattern: "*CleanShot*", filename: "holiday-photo.png"),
+            "ordinary image names must not match brand patterns"
+        )
+        try expect(
+            !ScreenshotSyncNameFilter.matches(pattern: "Scr??nshot*", filename: "Scrnshot 1.png"),
+            "each ? must consume exactly one character"
+        )
+        try expect(
+            !ScreenshotSyncNameFilter.matches(pattern: "*.jpg", filename: "Screenshot 1.png"),
+            "extension participates in the full-name match"
+        )
+        try expect(
+            !ScreenshotSyncNameFilter.matches(pattern: "屏幕快照*", filename: "IMG_4096.png"),
+            "camera import names must not match the Chinese screenshot pattern"
+        )
+
+        // 零模式＝全放行（默认维持全发）。
+        try expect(
+            ScreenshotSyncNameFilter.firstExcludedPattern(in: "Screenshot 1.png", patterns: []) == nil,
+            "an empty pattern list must exclude nothing"
+        )
+        // 多模式取列表中首个命中（供跳过活动展示命中的规则）。
+        try expect(
+            ScreenshotSyncNameFilter.firstExcludedPattern(in: "CleanShot 1.png", patterns: ["Screenshot*", "*CleanShot*"]) == "*CleanShot*",
+            "the first matching pattern in list order wins"
+        )
+        try expect(
+            ScreenshotSyncNameFilter.firstExcludedPattern(in: "Screenshot 1.png", patterns: ["Screenshot*", "*CleanShot*"]) == "Screenshot*",
+            "the first matching pattern in list order wins (prefix case)"
+        )
     }
 
     /// 图片写回回环原语 case（「仅本机自测」）：环境变量

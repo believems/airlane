@@ -1,6 +1,10 @@
 import Foundation
 
-public let airLaneConfigurationVersion = 1
+/// 配置文件版本。v2 新增设备别名域（`deviceAliases`/`deviceSelfAlias`）、
+/// 截图同步过滤规则（`screenshotSyncFilters`）与 Web 分享口令
+/// （`webSharePin`）；旧版本文件在解码时升级（缺失字段取默认值），不
+/// 会被当作不支持版本而丢弃。
+public let airLaneConfigurationVersion = 2
 
 public enum ReceivePolicy: String, Codable, Sendable, CaseIterable {
     case fullAccess = "full_access"
@@ -48,6 +52,17 @@ public extension ReceivePolicy {
 public enum TransportPreference: String, Codable, Sendable, CaseIterable {
     case https
     case httpCompatibility = "http_compatibility"
+}
+
+/// 截图同步的文件名排除规则（任务域：截图同步范围过滤）。当前承载
+/// glob 模式列表（`*`/`?` 通配，整名匹配，不含扩展名亦可命中）；默认
+/// 零规则＝维持全发。
+public struct ScreenshotSyncFilters: Codable, Equatable, Sendable {
+    public var excludeNamePatterns: [String]
+
+    public init(excludeNamePatterns: [String] = []) {
+        self.excludeNamePatterns = excludeNamePatterns
+    }
 }
 
 public struct ManualPeer: Codable, Hashable, Sendable, Identifiable {
@@ -160,6 +175,17 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
     public var webShareNotificationsEnabled: Bool
     public var pinEnabled: Bool
     public var favoriteDevices: [String]
+    /// 设备组键（HTTPS 对端=归一化指纹、HTTP 对端=复合键）到本地别名
+    /// 的映射：纯显示层（本地别名 > 对端 alias），不参与协议宣告。
+    public var deviceAliases: [String: String]
+    /// 本机自别名：announce/register 与 Web 分享面向对端呈现的设备名；
+    /// nil 时回退 `Host.current().localizedName`。
+    public var deviceSelfAlias: String?
+    /// 截图同步文件名排除规则（glob 模式列表；默认零规则=全发）。
+    public var screenshotSyncFilters: ScreenshotSyncFilters
+    /// Web 分享口令（nil=未设置；值仅在本机配置与链接 token 内出现，
+    /// 不入日志）。
+    public var webSharePin: String?
     public var operationLogEnabled: Bool
 
     public init(
@@ -183,6 +209,10 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         webShareNotificationsEnabled: Bool = true,
         pinEnabled: Bool = false,
         favoriteDevices: [String] = [],
+        deviceAliases: [String: String] = [:],
+        deviceSelfAlias: String? = nil,
+        screenshotSyncFilters: ScreenshotSyncFilters = ScreenshotSyncFilters(),
+        webSharePin: String? = nil,
         operationLogEnabled: Bool = true
     ) {
         self.version = version
@@ -205,19 +235,37 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         self.webShareNotificationsEnabled = webShareNotificationsEnabled
         self.pinEnabled = pinEnabled
         self.favoriteDevices = favoriteDevices
+        self.deviceAliases = deviceAliases
+        self.deviceSelfAlias = deviceSelfAlias
+        self.screenshotSyncFilters = screenshotSyncFilters
+        self.webSharePin = webSharePin
         self.operationLogEnabled = operationLogEnabled
     }
 
     // Configurations persisted before the notification master switch, its
     // four category flags, the PIN gate switch, and the favorite device
     // fields existed lack those keys; they decode with the defaults instead
-    // of failing the strict decode and discarding the whole file. The PIN
-    // secret itself lives in the keychain (PinSecretStoring), never in this
-    // file; a legacy pinCode key is an unknown key and is ignored here.
-    // All other keys stay strict.
+    // of failing the strict decode and discarding the whole file. The v2
+    // fields (device alias domain, screenshot filters, web share PIN)
+    // follow the same decodeIfPresent contract. Version decoding upgrades
+    // any stored version up to the current one so legacy files keep their
+    // data; a file from a newer runtime than this decoder (version above
+    // airLaneConfigurationVersion) is refused here instead of being
+    // silently normalized away. The PIN secret itself lives in the keychain
+    // (PinSecretStoring), never in this file; a legacy pinCode key is an
+    // unknown key and is ignored here. All other keys stay strict.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = try container.decode(Int.self, forKey: .version)
+        let storedVersion = try container.decode(Int.self, forKey: .version)
+        guard storedVersion <= airLaneConfigurationVersion else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(
+                    codingPath: container.codingPath,
+                    debugDescription: "Configuration version \(storedVersion) is newer than the supported version \(airLaneConfigurationVersion)."
+                )
+            )
+        }
+        version = airLaneConfigurationVersion
         preferredTargetID = try container.decodeIfPresent(String.self, forKey: .preferredTargetID)
         manualPeers = try container.decode([ManualPeer].self, forKey: .manualPeers)
         trustedPeerFingerprints = try container.decode([String].self, forKey: .trustedPeerFingerprints)
@@ -237,6 +285,10 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
         webShareNotificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .webShareNotificationsEnabled) ?? true
         pinEnabled = try container.decodeIfPresent(Bool.self, forKey: .pinEnabled) ?? false
         favoriteDevices = try container.decodeIfPresent([String].self, forKey: .favoriteDevices) ?? []
+        deviceAliases = try container.decodeIfPresent([String: String].self, forKey: .deviceAliases) ?? [:]
+        deviceSelfAlias = try container.decodeIfPresent(String.self, forKey: .deviceSelfAlias)
+        screenshotSyncFilters = try container.decodeIfPresent(ScreenshotSyncFilters.self, forKey: .screenshotSyncFilters) ?? ScreenshotSyncFilters()
+        webSharePin = try container.decodeIfPresent(String.self, forKey: .webSharePin)
         operationLogEnabled = try container.decodeIfPresent(Bool.self, forKey: .operationLogEnabled) ?? true
     }
 
@@ -256,6 +308,24 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
         ).sorted()
+        let deviceSelfAlias = deviceSelfAlias?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let webSharePin = webSharePin?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let deviceAliases = Dictionary(
+            deviceAliases
+                .map { entry in
+                    (
+                        entry.key.trimmingCharacters(in: .whitespacesAndNewlines),
+                        entry.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    )
+                }
+                .filter { !$0.0.isEmpty && !$0.1.isEmpty },
+            uniquingKeysWith: { current, _ in current }
+        )
+        let screenshotSyncFilters = ScreenshotSyncFilters(
+            excludeNamePatterns: screenshotSyncFilters.excludeNamePatterns
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
         guard !downloadDestination.isEmpty else {
             throw RuntimeConfigurationError.invalidDestination("downloadDestination")
         }
@@ -276,12 +346,14 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
                 alias: alias,
                 address: address,
                 port: peer.port,
-                fingerprint: normalizeFingerprint(peer.fingerprint)
+                fingerprint: PeerFingerprintNormalization.normalizedOptional(peer.fingerprint)
             )
             peersByEndpoint["\(address.lowercased()):\(peer.port)"] = normalizedPeer
         }
 
-        let trusted = Set(trustedPeerFingerprints.compactMap { normalizeFingerprint($0) }).sorted()
+        let trusted = Set(
+            trustedPeerFingerprints.compactMap { PeerFingerprintNormalization.normalizedOptional($0) }
+        ).sorted()
         return AirLaneRuntimeConfiguration(
             preferredTargetID: preferredTargetID,
             manualPeers: peersByEndpoint.values.sorted { $0.id < $1.id },
@@ -302,6 +374,10 @@ public struct AirLaneRuntimeConfiguration: Codable, Equatable, Sendable {
             webShareNotificationsEnabled: webShareNotificationsEnabled,
             pinEnabled: pinEnabled,
             favoriteDevices: favoriteDevices,
+            deviceAliases: deviceAliases,
+            deviceSelfAlias: deviceSelfAlias,
+            screenshotSyncFilters: screenshotSyncFilters,
+            webSharePin: webSharePin,
             operationLogEnabled: operationLogEnabled
         )
     }
@@ -368,7 +444,15 @@ public actor RuntimeConfigurationStore {
             let data = try Data(contentsOf: fileURL)
             let decoded = try decoder.decode(AirLaneRuntimeConfiguration.self, from: data)
             let normalized = try decoded.normalized()
-            if normalized != decoded {
+            // 旧版本文件在解码时升级（version 升到当前值），装载后即落
+            // 盘 v2 形态——等值短路只作用于已是当前版本的文件。
+            let storedVersion: Int?
+            if let jsonObject = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                storedVersion = jsonObject["version"] as? Int
+            } else {
+                storedVersion = nil
+            }
+            if normalized != decoded || storedVersion != airLaneConfigurationVersion {
                 try save(normalized)
             }
             return ConfigurationLoadOutcome(configuration: normalized)
@@ -403,13 +487,6 @@ public actor RuntimeConfigurationStore {
         return fileURL.deletingLastPathComponent()
             .appendingPathComponent("runtime-config.corrupt-\(stamp).json", isDirectory: false)
     }
-}
-
-private func normalizeFingerprint(_ value: String?) -> String? {
-    value?
-        .lowercased()
-        .filter(\.isHexDigit)
-        .nilIfEmpty
 }
 
 private extension String {
