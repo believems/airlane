@@ -6,7 +6,7 @@
 - 快照 commit：`7af38d2c877d39f9dc3395165c3085fdb606d1b6`
 - 许可证：MIT（Copyright (c) 2026 Thom Yorke & Contributors，全文归档于本仓 `macos/LICENSE`，锁上游 7af38d2 原文）
 - 取入/砍除范围：取来源仓 `AirSend-macOS/` 目录全量；砍除 `RELEASE_NOTES_v2.1.md`、`SPARKLE_RELEASE.md`、`.hidden_artifacts/`、`.codex/`，及 Sparkle 自更新链（条件编译死分支与其 CodexBar 来源声明一并不取，更新能力恒走 DisabledUpdaterController）
-- 使用声明：本仓依 MIT 许可证取用上述快照，仅作自用开发基线，不对外分发；对外分发时须保留原作者版权与许可证声明，并标注相对快照的修改。义务口径分两层：
+- 使用声明：本仓依 MIT 许可证取用上述快照并公开分发，保留原作者版权与许可声明，标注相对快照的修改（以快照 commit 锚定+仓库 git 历史为完整修改记录）。义务口径分两层：
   - 法定义务（MIT 条款，仅两项）：保留原作者版权声明、随附许可全文（MIT 条款无 modification notice 义务）
   - 项目自设（保守口径）：「标注相对快照的修改」为本仓自设承诺，非 MIT 法定义务；实务以快照 commit 锚定（见上）加分发物内修改声明（指向仓库 git 历史为完整修改记录）落实，不逐文件罗列
 
@@ -16,12 +16,13 @@
 - 快照 commit：`8de1b9da3bcd5c695e2ada0aeb5a8d5335b463ea`
 - 许可证：Apache-2.0（Copyright 2026 kusutori and contributors，全文与上游 NOTICE 原样归档于 `windows/LICENSE`、`windows/NOTICE`）
 - 取入/砍除范围：取 `src/` 六项目（LocalSendDotNet.Core、Tonarink.App、Tonarink.Application、Tonarink.CommandLine、Tonarink.ExplorerCommand、LocalSendDotNet.Resources）、根级构建文件（两个 slnx、Directory.Build.props、Directory.Packages.props、NuGet.Config、global.json）、两测试项目（LocalSendDotNet.Core.Tests、Tonarink.App.WinUI.Tests）、其硬依赖的 TestSupport 支撑库（Tonarink.TestSupport）与 tests 级构建配置（tests/Directory.Build.props）；砍除 Web/Widget/Cli/Hybrid 等边角项目及根级文档、网站、商店、工具类杂物；tools/ 仅保留 LocalSendDotNet.ApiSurface/ApiSurface.cs（Core.Tests 编译依赖）
-- 使用声明：本仓依 Apache-2.0 许可证取用上述快照，仅作自用开发基线，不对外分发；对外分发时须随附 LICENSE 与 NOTICE（含 NOTICE 内第三方声明保留），并标注相对快照的修改——随附 LICENSE＝§4(a)、随附 NOTICE＝§4(d)、标注修改＝§4(b)，均为 Apache-2.0 §4 法定义务（与 AirSend 节「项目自设」口径形成对照）；实务以快照 commit 锚定加分发物内修改声明（指向仓库 git 历史为完整修改记录）落实，不逐文件罗列
+- 使用声明：本仓依 Apache-2.0 许可证取用上述快照并公开分发，保留原作者版权与许可声明（随附 LICENSE 与 NOTICE，含 NOTICE 内第三方声明保留），标注相对快照的修改——随附 LICENSE＝§4(a)、随附 NOTICE＝§4(d)、标注修改＝§4(b)，均为 Apache-2.0 §4 法定义务（与 AirSend 节「项目自设」口径形成对照）；实务以快照 commit 锚定加分发物内修改声明（指向仓库 git 历史为完整修改记录）落实，不逐文件罗列
 
 ## 仓内许可归档索引
 
-本仓为 AirSend（MIT）与 Tonarink（Apache-2.0）双上游混合改造体，自身许可未定档（自用/小范围形态），根级不建单一 LICENSE 文件以免误导为本仓整体授权形态——根级许可组织由本文件承担。仓内许可归档件：
+本仓自身许可定档 **Apache-2.0**（根级 LICENSE，Copyright 2026 AirLane Contributors），对齐上游 LocalSend/Tonarink 的 Apache-2.0；AirSend MIT 部分依 MIT 许可并入 Apache-2.0 作品，保留原作者版权声明与许可全文（`macos/LICENSE`）。根级 LICENSE 为本仓整体授权，本文件为上游义务声明清单与归档索引。仓内许可归档件：
 
+- `LICENSE`（根级）：本仓 Apache-2.0 许可全文（Copyright 2026 AirLane Contributors，本仓整体授权）
 - `macos/LICENSE`：AirSend MIT 许可原文（锁上游 `7af38d2` 字节形态；macOS 分发物合规件来源）
 - `windows/LICENSE`：Tonarink Apache-2.0 许可原文（Windows 分发物合规件来源）
 - `windows/NOTICE`：Tonarink 上游 NOTICE 原文（内含 Material Icons、PowerToys、QuickLook 随附声明与 LocalSend 非关联非背书声明；Windows 分发物合规件来源）

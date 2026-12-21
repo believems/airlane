@@ -2,6 +2,8 @@
 
 原生（非跨平台框架）局域网文件互传工具，兼容 [LocalSend](https://github.com/localsend/localsend) v2.2 协议。macOS 与 Windows 双端均已实现并发布，当前版本 **1.1.0**。
 
+开源许可 **Apache-2.0**，详见 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
 本项目为独立开发的非官方 LocalSend 协议兼容客户端，与 LocalSend 官方项目无关联、未获其背书；LocalSend 名称仅用于协议兼容与识别说明。
 
 ## 目标
@@ -71,7 +73,9 @@ swift run AirLaneDiscoverySupportSelfTests
 
 ### Windows
 
-以下命令需在 Windows 环境执行（macOS 侧无法本机验证）：
+`windows/` 为 [Tonarink](https://github.com/kusutori/Tonarink) 的 vendored fork
+（Apache-2.0），品牌化为 AirLane。以下命令需在 Windows 环境执行（macOS 侧
+无法本机验证）：
 
 ```powershell
 cd windows
@@ -81,6 +85,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-dist.ps1 -Ri
 ```
 
 出包产物：`windows/dist/AirLane-win-x64-<版本>.zip`。
+
+## 上游项目与许可
+
+本仓自身许可 **Apache-2.0**（根级 [LICENSE](LICENSE)，Copyright 2026
+AirLane Contributors）。
+
+致谢上游项目：
+
+| 项目 | 作者 | 许可证 | 用途 |
+|---|---|---|---|
+| [LocalSend](https://github.com/localsend/localsend) | Tien Do Nam 及贡献者 | Apache-2.0 | 协议参照，本仓兼容其 v2.2 协议 |
+| [AirSend](https://github.com/Avi7ii/AirSend) | Thom Yorke 及贡献者 | MIT | macOS 端 vendored fork 基线 |
+| [Tonarink](https://github.com/kusutori/Tonarink) | kusutori 及贡献者 | Apache-2.0 | Windows 端 vendored fork 基线 |
+
+本仓为独立开发的非官方 LocalSend 协议兼容客户端，与
+LocalSend/AirSend/Tonarink 官方项目无关联、未获其背书；名称仅用于协议
+兼容与来源识别。上游许可与修改声明详见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 分发与签名
 
@@ -122,10 +144,11 @@ airlane/
 | Windows | `windows/src/AirLane.App/Package.appxmanifest` | 1.1.0.0 |
 | Windows | `windows/src/AirLane.App/AirLane.App.csproj` | Version 1.1.0 |
 
-鸿蒙客户端：设计就绪、规划中（HarmonyOS 7 基线），设计稿见
-`docs/superpowers/specs/2026-12-20-harmonyos-*`。
+鸿蒙客户端：HarmonyOS 7 基线，5 阶段路线推进中（PoC ✅ → 协议引擎 ✅ →
+核心收发批 MVP 施工中 → 功能补齐 → 联调终验），设计稿见
+`docs/superpowers/specs/2026-12-20-harmonyos-*`，开发总纲见 GitHub issue #14。
 
-仓库：GitHub（私有）+ Gitee 双仓。
+仓库：GitHub + Gitee 双仓。
 
 ## 文档指针
 
