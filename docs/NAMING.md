@@ -245,6 +245,26 @@ docs/superpowers/specs/2026-12-14-intel-usability-design.md 六表 +
 | `dismissDropZonePreview()` / `restoreDropZonePreviewReadiness()` | app · main.swift 收口 | 拖放预览退场统一收口（大窗退场后兑现被抑制的 HUD 待呈现）与预览就绪复位（清残留传输进行位，无批次驱动的落放收尾路径归位干净预览态） | — |
 | `notifyOutboundBatchBusy()` | app · main.swift 通知 helper | 批次重入拒绝通知（单槽载体=单批）：批次进行期间任一入口再发起被拒，「已在发送中」提示走传输结果分类门控 | — |
 
+## 鸿蒙域首批命名（HarmonyOS PoC）
+
+工程与身份（技术标识，英文直白）：
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `harmonyos/` | 工程目录 | 鸿蒙端独立工程（单 HAP Stage 模型），不碰 macos/windows |
+| `com.believems.hmos.airlane` | bundleName | 应用包名（BOSS 定档，开发者反域前缀）；AGC APP ID 6917624980057098645 |
+| `PocLog` / `PocText` | PoC 基础 | 自检台日志环 / UTF-8 编解码薄层 |
+| `PocDeviceInfo` / `PocPeerRegistry` / `PocMulticast` | 发现域 | LocalSend 设备信息 DTO / 对端注册表 / 组播 announce+监听 |
+| `PocIdentity` / `PocFingerprint` | 身份域 | 预置自签证书加载 / 证书 DER SHA-256 指纹 |
+| `PocTlsServer` / `PocTlsClient` / `PocHttpCompare` | 传输域 | TLS 双向服务端 / 出站指纹自比客户端 / http 模块对照通道 |
+| `PocTransferMachine` / `PocStaging` / `PocPlainHttpServer` | 传输域 | 9 态状态机 / staging 落盘 / 53319 明文 TCP 最小服务 |
+| `PocDiscovery` | PoC 页 | 发现+握手自检台（开发验证面，文案不走产品 i18n 键表） |
+
+航空系隐喻沿用组件映射表（塔台=发现、信标=announce、航班=session、
+摆渡=transfer、航空执照=identity）；PoC 类名以 `Poc` 前缀标记验证态，
+转正式引擎批时按六域模块名（discovery/transfer/identity/security/session/
+history）重命名入宪。
+
 ## 使用规则
 
 1. **品牌层**（README 标题、App 名称、文档封面）：用「AirLane」

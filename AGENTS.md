@@ -2,9 +2,10 @@
 
 ## 项目形态
 
-AirLane：原生双平台局域网文件互传工具（macOS + Windows），兼容 LocalSend v2.2
-协议，与现有 LocalSend 客户端（含手机端）直接互传。纯原生 UI——macOS 走
-SwiftUI、Windows 走 WinUI 3，拒绝跨平台套壳。演进全在本仓 git 历史。
+AirLane：原生多平台局域网文件互传工具（macOS + Windows，HarmonyOS 第三端
+PoC 在研），兼容 LocalSend v2.2 协议，与现有 LocalSend 客户端（含手机端）
+直接互传。纯原生 UI——macOS 走 SwiftUI、Windows 走 WinUI 3、HarmonyOS 走
+ArkTS+ArkUI，拒绝跨平台套壳。演进全在本仓 git 历史。
 
 ## 平台与验证环境
 
@@ -12,8 +13,9 @@ SwiftUI、Windows 走 WinUI 3，拒绝跨平台套壳。演进全在本仓 git �
 |---|---|---|
 | macOS | Swift + SwiftUI（NSStatusItem 菜单栏，SwiftUI 负责设置与主窗口面），HTTP 层 Network.framework（NWListener）自实现，UDP 组播；macos/ 为 AirSend vendored fork，SwiftPM 零外部依赖 | 本机（ARM Mac）闭环验证 |
 | Windows | C# + WinUI 3（Windows App SDK），托盘 H.NotifyIcon，HTTP 层 ASP.NET Core Kestrel | 本机无 Windows——代码产出标注「未本机验证」，由持 Windows 环境的协作者回执编译/测试结果 |
+| HarmonyOS | ArkTS + ArkUI（Stage 模型，单 HAP），协议栈收编 App 进程（架构甲）；harmonyos/ 独立工程 | Windows 开发机 + DevEco Studio 26 / HarmonyOS 7 模拟器（需 Hyper-V）；真机验收延后 |
 
-最低支持：macOS 13（universal x86_64+arm64 构建，设置窗 14/15+ SwiftUI API 已条件化降级，Info.plist LSMinimumSystemVersion=13.0）/ Windows 10 1809（WinAppSDK）。
+最低支持：macOS 13（universal x86_64+arm64 构建，设置窗 14/15+ SwiftUI API 已条件化降级，Info.plist LSMinimumSystemVersion=13.0）/ Windows 10 1809（WinAppSDK）/ HarmonyOS 7（API 26，唯一基线不向下兼容）。
 
 ## GitHub 访问分工（本协作线铁律）
 
@@ -104,12 +106,17 @@ Bug 修复不经本链路，直接走 Bug 修复纪律。
   打包 `bash build.sh` 产出 `dist/AirLane.app`
 - Windows 域：`cd windows && dotnet build && dotnet test`（需 Windows 环境，
   本机不可达时如实标注「未本机验证」）
+- HarmonyOS 域：`cd harmonyos && DEVECO_SDK_HOME='<DevEco>/sdk' node
+  '<DevEco>/tools/hvigor/bin/hvigorw.js' assembleHap --mode module -p
+  product=default`（DEVECO_SDK_HOME 须显式注入，shell 不继承用户级变量；
+  SignHap 无签名配置跳过属预期——模拟器装机免签名，真机才需调试 Profile）；
+  模拟器运行前置 Hyper-V（Windows 特性，启用后需重启）
 - 协议联调冒烟：本机起 macOS 端 + 手机 LocalSend 发/收各一次
 
 ## Commit 规范
 
 `<type>(<scope>): <中文描述>`——type=`feat|fix|docs|refactor|test|chore`，
-scope=`macos|windows|shared|docs`，中文描述写最终结论；Bug 修复写具体问题
+scope=`macos|windows|hmos|shared|docs`，中文描述写最终结论；Bug 修复写具体问题
 与根因；禁过程叙事。
 
 ## Bug 修复纪律

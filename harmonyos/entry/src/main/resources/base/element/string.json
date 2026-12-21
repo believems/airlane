@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "AirLane entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "AirLane main ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "AirLane"
+    },
+    {
+      "name": "PocFormAbility_label",
+      "value": "AirLane service card"
+    },
+    {
+      "name": "PocFormAbility_desc",
+      "value": "AirLane PoC service card provider"
+    },
+    {
+      "name": "PocCard2x2_display_name",
+      "value": "AirLane 2x2"
+    },
+    {
+      "name": "PocCard2x2_desc",
+      "value": "Online device count and latest transfer"
+    },
+    {
+      "name": "PocCard2x4_display_name",
+      "value": "AirLane 2x4"
+    },
+    {
+      "name": "PocCard2x4_desc",
+      "value": "Quick send to devices and recent transfers"
+    },
+    {
+      "name": "poc_read_media_reason",
+      "value": "Watch screenshots in the media library for AirLane transfer PoC"
+    },
+    {
+      "name": "share_extension_label",
+      "value": "AirLane"
+    },
+    {
+      "name": "share_extension_desc",
+      "value": "Receive shared text and files for AirLane transfer PoC"
+    }
+  ]
+}
