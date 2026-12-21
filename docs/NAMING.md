@@ -265,6 +265,166 @@ docs/superpowers/specs/2026-12-14-intel-usability-design.md 六表 +
 转正式引擎批时按六域模块名（discovery/transfer/identity/security/session/
 history）重命名入宪。
 
+## 鸿蒙域阶段 2 命名（协议引擎）
+
+阶段 2 协议引擎全批命名一次入宪，全部为技术标识（英文直白），无航空
+隐喻词。分层铁律：core 零 UI、零设备 API 直依、零 PoC 设施依赖（文件
+系统/摘要/存储/时钟经注入接口）；policy 为策略注入接口层；netstack 为
+设备 API 薄壳集成层（逻辑下沉 core）。PoC 转正按六域模块名落位（兑现
+首批命名的重命名条款）。
+
+### 目录与分层
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `core/` | 逻辑层根目录 | 协议引擎逻辑层（宿主机 hypium 单测可验） |
+| `core/discovery/` | 发现域目录 | 设备信息模型与对端注册表 |
+| `core/transfer/` | 传输域目录 | 协议消息 DTO/staging 编排/出站队列 |
+| `core/identity/` | 身份域目录 | 指纹计算与身份供给契约 |
+| `core/security/` | 安全域目录 | 门卫四档/PIN 接收门/发送侧 PIN 记忆 |
+| `core/session/` | 会话域目录 | 传输状态机/重试规格/事件总线 |
+| `core/history/` | 历史域目录 | 每方向限额剪枝纯函数 |
+| `policy/` | 策略注入层目录 | 接收策略注入接口（实现方=UI 装配批） |
+| `netstack/` | 集成层目录 | 设备 API 薄壳（组播/TLS 路由/出站/证书持久化/设备环境） |
+
+### core/Text 与发现域（core/discovery）
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `Text` | core 模块 | UTF-8 编解码纯函数层（字节/文本转换单源，纯 ArkTS 零依赖——host 单测运行时 util 编解码为桩，纯函数形态保证宿主机可验） |
+| `encodeUtf8` / `decodeUtf8` | core 纯函数 | 字符串→UTF-8 字节 / UTF-8 字节→字符串（WHATWG 语义：代理对合成补充平面码点，孤立代理项/非法字节 U+FFFD 容错） |
+| `DeviceInfo` | core 接口 | LocalSend v2.2 设备信息对象（register/announce 通用，字段集=protocol.md，零私有扩展） |
+| `deviceInfoToJson` / `deviceInfoFromJson` | core 纯函数 | 设备信息 JSON 序列化 / 容错解析（坏包与缺必需字段 null 丢弃，可选字段缺省兜底） |
+| `isOwnAnnouncement` | core 纯函数 | 组播自滤判定（指纹 trim+lowercase 容错比对，loopback 开时滤本机 announce） |
+| `makeOwnDeviceInfo` | core 纯函数 | 本机设备信息构造（alias/port 调用方注入，协议常量取钉值） |
+| `DISCOVERY_PORT` / `MULTICAST_GROUP` | core 常量 | 组播发现口 53317 / 组播组 224.0.0.167（protocol.md 钉值） |
+| `TRANSFER_PORT` | core 常量 | 鸿蒙默认传输口 53317（可配置，advertised 权威） |
+| `PROTOCOL_VERSION` / `DEVICE_TYPE_MOBILE` / `DEFAULT_PROTOCOL` | core 常量 | 协议版本 '2.2' / 设备类型 'mobile' / 默认传输协议 'https' |
+| `PeerRegistry` | core 类 | 对端注册表（指纹键控+lastSeen+信任/收藏位+自滤不入表） |
+| `PeerRecord` | core 接口 | 设备表记录（info/address/lastSeenMs/trusted/favorite） |
+
+### 会话域（core/session）
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `TransferMachine` | core 类 | 9 态传输状态机（三不变量+100ms 节流，PocTransferMachine 转正名） |
+| `TransferSessionState` / `TransferFileState` | core 枚举 | 会话 9 态 / 文件级 5 态 |
+| `TransferEventKind` | core 枚举 | 会话级事件类（transfer_changed/transfer_progress） |
+| `PROGRESS_THROTTLE_MS` / `PROGRESS_FULL` | core 常量 | 进度节流窗 100ms / 满进度 100（传满立即发） |
+| `RetrySpec` | core 模块 | 重试规格（retryable 判定+决策超时判定+PIN 弹窗策略） |
+| `decisionTimedOut` / `isRetryableFailure` / `retryFailureReason` | core 纯函数 | 入站 awaiting 60s 超时判定 / 失败码可重试矩阵（file_not_found 不可重试）/ 超时 declined 原因单源 |
+| `INCOMING_DECISION_TIMEOUT_SECS` | core 常量 | 入站决策超时 60s（超时=declined，原因 decision_timeout） |
+| `PinPromptPolicy` | core 枚举 | 会话级 PIN 策略（prompt 单台弹窗重试 / fail_fast 群发直接失败） |
+| `EventHub` | core 类 | 引擎事件总线（五事件+heartbeat，全局单调序号单源） |
+| `EventKind` / `EngineEvent` | core 枚举/接口 | 引擎事件六类（含 heartbeat）/ 事件载荷（kind/sequence/payload） |
+| `HEARTBEAT_PERIOD_SECS` | core 常量 | 心跳周期 10s |
+| `acceptsEvent` | core 纯函数 | 消费侧乱序丢弃判定（sequence 严格大于 lastSeen 才收） |
+
+### 传输域（core/transfer）
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `ProtocolMessages` | core 模块 | prepare-upload 请求/响应 DTO 与 token 生成 |
+| `FileMetadata` / `FileMetadataTimes` | core 接口 | 文件元数据（字段集=protocol.md）/ 可选时间戳（modified/accessed） |
+| `PrepareUploadRequest` / `PrepareUploadResponse` | core 接口 | 上传协商请求（info+files）/ 响应（sessionId+被接受文件 id→token，部分接收语义） |
+| `makeFileMetadata` | core 纯函数 | 文件元数据构造（可选字段缺 null） |
+| `generateToken` | core 纯函数 | UUID v4 token 生成（随机源参数化，host 注入确定性假源） |
+| `acceptedFileIds` | core 纯函数 | 响应 token 子集提取（发送侧只对有 token 的文件发起 upload） |
+| `Staging` | core 类 | staging 落盘编排（.part→fsync→摘要比对→冲突重命名→原子改名，环境注入） |
+| `StagingFs` / `StagingDigest` / `StagingEnv` | core 接口 | 文件系统注入面 / 摘要注入面 / 环境聚合（host 假实现与设备真实现同构） |
+| `StagingResult` | core 接口 | 落盘结果（finalPath/renamed/sha256Hex/sha256Matched） |
+| `makeConflictFreeName` | core 纯函数 | 冲突重命名「stem (N).ext」循环探测 |
+| `sha256ExpectationMatches` | core 纯函数 | 摘要期望比对容错单源（null/空期望=无比对，非空双侧 trim+lowercase） |
+| `InboundUploadStream` | core 类 | 入站 upload 流式落盘编排（逐块喂 Staging.writeChunk 增量摘要复用，定长完成/超定长/超上限拒收清 .part，settlement 注入回调） |
+| `UploadStreamResult` | core 接口 | 流式落盘收尾结果（outcome completed/oversize/error + StagingResult + errorText） |
+| `OutboundQueue` | core 类 | 出站队列调度器（K=3 并行窗+取消分档+失败隔离） |
+| `OUTBOUND_SESSION_LIMIT` | core 常量 | 出站并发上限 3（macOS OutboundTransferQueue 同值） |
+| `OutboundSessionKind` | core 枚举 | 出站会话位态（queued/in_flight） |
+| `OutboundSpec` | core 接口 | 出站会话完整载荷（兼重试规格，重试=原 spec 重新入队） |
+| `OutboundResult` / `OutboundExecutor` | core 接口 | 会话执行结果 / 协议交互执行器抽象（真实实现=TlsOutboundClient） |
+| `CancelOutcome` | core 接口 | 取消分档结果（queued 本地撤销零报文 / inFlight 远端 cancel，二值互斥） |
+| `SendBatchSummaryInput` / `SendBatchOutcomeKind` / `summarizeBatch` | core 接口/枚举/纯函数 | 批次汇总输入 / 三态（全成/部分/全败，空输入=全败）/ 汇总判定 |
+
+### 身份域（core/identity）
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `Fingerprint` | core 模块 | 指纹计算（hex 纯函数+DER 摘要编排+比对容错） |
+| `bytesToHex` | core 纯函数 | 字节→小写 hex（PocFingerprint pocBytesToHex 转正名） |
+| `fingerprintOfDer` | core 异步纯函数 | DER→SHA-256→hex 编排（摘要器注入，设备调用归 netstack） |
+| `DigestSource` | core 接口 | SHA-256 摘要供给面（设备侧=CryptoDigestSource，host=假实现） |
+| `fingerprintsMatch` | core 纯函数 | 指纹比对容错单源（双侧 trim+lowercase，空指纹不可判匹配） |
+| `IdentitySource` | core 接口/模块 | 身份供给契约（certPem/keyPem/fingerprintHex，出站与监听同一张证书） |
+
+### 安全域（core/security）
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `AccessPolicy` | core 模块 | 门卫四档决策纯函数 |
+| `AccessGate` / `AccessDecision` | core 枚举 | 门卫四档（off/trusted_only/ask/full_access）/ 决策三态（REJECT/AWAIT_DECISION/ALLOW） |
+| `evaluateAccess` | core 纯函数 | 四档×信任态决策矩阵 |
+| `ReceiverPinGate` | core 模块 | 接收 PIN 门纯函数（三分支） |
+| `PinCheckInputs` / `checkReceiverPin` | core 接口/纯函数 | PIN 校验输入 / 三分支判定（关→放行；启用有码→比对；启用码不可得→放行 fail-open 防锁死） |
+| `inboundRejectStatus` | core 纯函数 | 入站拒绝判序单源（403 指纹先于 401 PIN 先于门卫，0=放行） |
+| `PeerPinMemory` | core 类 | 发送侧按指纹 PIN 记忆（四 API+401 自动作废） |
+| `PinStore` | core 接口 | PIN 存储注入面（load/save/delete/listFingerprints，设备侧 asset 实现后置） |
+
+### 历史域（core/history）与策略层（policy）
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `HistoryPrune` | core 模块 | 每方向限额剪枝纯函数 |
+| `HistoryEntryRecord` | core 接口 | 终态历史记录（方向/对端/文件/终态/原因） |
+| `pruneRecent` | core 纯函数 | 每方向保留最近 limit 条（方向独立剪枝，输入即终态持久集） |
+| `HISTORY_LIMIT_PER_DIRECTION` | core 常量 | 每方向默认限额 500（双端 OutgoingHistoryStore 同值） |
+| `IncomingTransferHandler` | policy 接口 | 接收策略注入面（authorize/stagingPath/progress/completed/failed/cancelled 六方法） |
+| `IncomingRequest` | policy 接口 | 入站请求载荷（sender/remoteAddress/files/submittedPin） |
+| `AuthorizationDecision` / `AuthorizationResult` | policy 枚举/接口 | 授权四态（REJECT/AWAIT_DECISION/ACCEPT/ACCEPT_PARTIAL）/ 授权结果（含接受文件集） |
+| `AcceptedFile` / `SavedFileSummary` | policy 接口 | 接受文件（fileId+token）/ 落盘文件摘要（完成回调载荷） |
+
+### 集成层（netstack）
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `MulticastAnnouncer` | netstack 类 | 组播 announce+监听承载（bind/加组/TTL255/loopback，日志注入回调） |
+| `nextAnnounceIntervalMs` | netstack 纯函数 | announce 自适应间隔（无对端 5s/有对端 30s） |
+| `HttpWire` | netstack 模块 | HTTP/1.1 报文解析/构造纯函数 |
+| `parseHttpRequest` / `buildHttpRequest` / `buildHttpResponse` | netstack 纯函数 | 请求解析（Content-Length 定长收拢，不完整 null）/ 请求拼装 / 响应拼装（Connection: close） |
+| `HttpRequestParts` | netstack 接口 | 请求解析结果（method/path/headers 小写键/body） |
+| `HttpServerSubset` | netstack 类 | TLSSocketServer 五端点路由（双向认证+指纹提取，PocTlsServer 转正扩展） |
+| `V2_API_PREFIX` / `HTTP_BODY_LIMIT_BYTES` | netstack 常量 | 端点前缀 '/api/localsend/v2/' / body 上限 1GiB（超限归 400） |
+| `UploadRoute` / `uploadRequestRoute` / `cancelRequestRoute` | netstack 接口/纯函数 | upload 三参路由（sessionId/fileId/token）/ 解析判定 / cancel 会话路由解析 |
+| `routePrepareUploadSecurity` / `RouteSecurityInputs` | netstack 纯函数/接口 | prepare-upload 安全门判序（400 解析/超限→403 指纹→401 PIN→0 放行） |
+| `awaitFingerprintFailClosed` | netstack 异步纯函数 | 入站指纹就绪等待（await 证书指纹 Promise，超时/失败置空→403 fail-closed；受控 Promise 注入 host 复现竞态） |
+| `contentLengthAcceptable` | netstack 纯函数 | Content-Length 合法性守卫（有限非负且不超 body 上限，非法→400 断防 NaN 挂死/无限 body） |
+| `isInfoRequestPath` | netstack 纯函数 | GET /info 路由前缀匹配（带 query 的旧发现路由亦命中不 404） |
+| `buildPrepareUploadResponse` / `PreparedResponse` | netstack 纯函数/接口 | 授权结果→wire（拒收/空接受集 403，接受 200+token 映射）/ 响应载荷 |
+| `buildRegisterResponse` | netstack 纯函数 | register 响应构造（双向：可解析→200+本机 DeviceInfo JSON，不可解析→400；对齐 protocol.md/macOS 母本） |
+| `uploadTokenValid` | netstack 纯函数 | token 闸（会话在+文件在接受集+token 匹配） |
+| `TlsOutboundClient` | netstack 类 | 出站 TLSSocket 客户端（三请求+E2 指纹自比断连，PocTlsClient 转正扩展） |
+| `candidateOutboundPorts` | netstack 纯函数 | 出站候选口序（[advertised,53317,53318,53319] 去重保序，advertised 权威） |
+| `prepareUploadPath` | netstack 纯函数 | prepare-upload 路径拼装（?pin= encodeURIComponent） |
+| `shouldDisconnectOnFingerprintMismatch` | netstack 纯函数 | E2 单档语义钉死（指纹不匹配必断开，无容忍档） |
+| `streamUploadBody` / `UPLOAD_CHUNK_BYTES` | netstack 异步纯函数/常量 | upload body 流式编排（逐块读+送 offset 递进，短读抛错防死循环）/ 分块粒度 1MiB |
+| `readFileChunk` | netstack 注入面 | 出站文件分块读取契约（fileId/offset/length→ArrayBuffer，调用方注入真 fs 实现，避免全量读入） |
+| `ExchangeOutcome` | netstack 接口 | 出站单请求 TLS 交换结果（ok/指纹自比/状态码/响应文本/超时标记） |
+| `IdentityVault` | netstack 类 | asset 身份持久化（沙箱临时文件用后即删，身份恒定防指纹漂移） |
+| `CertIssuer` | netstack 接口 | 证书签发注入面（NDK OpenSSL FFI 实现与预置联调形态同归此接口） |
+| `DeviceStagingEnv` | netstack 类 | StagingFs/StagingDigest 设备真实现（fileIo/cryptoFramework 薄壳） |
+| `CertDigest` | netstack 模块 | DigestSource 的 cryptoFramework 实现+证书 DER 指纹封装 |
+| `CryptoDigestSource` / `fingerprintOfEncodingBlob` | netstack 类/异步函数 | createMd('SHA256') 封装 / EncodingBlob→DER→指纹（设备 API 承载） |
+
+备注：
+- PocDeviceInfo 转正为 `DeviceInfo`（poc/discovery/PocDeviceInfo.ets 删除，
+  六个消费文件改指 core/discovery/DeviceInfo）；PocText 逻辑归 `core/Text`，
+  poc/PocText.ets 为兼容壳（`pocEncodeUtf8`/`pocDecodeUtf8` 旧名入口供
+  自检台保留件消费，消费归零后删壳）。
+- `POC_ALIAS`：自检台设备别名常量（poc 侧局部常量，值 'AirLane-PoC'，
+  makeOwnDeviceInfo 注入值；非引擎命名）。
+- 两层序号独立：TransferMachine 会话内序号（节流/排序内部用）与 EventHub
+  引擎级全局序号各自单源，阶段 2 不交互（接线归 UI 装配批）。
+- 执行席逐任务落地后回补被跨模块消费的私有辅助符号（仅当跨模块消费时入宪）。
+
 ## 使用规则
 
 1. **品牌层**（README 标题、App 名称、文档封面）：用「AirLane」

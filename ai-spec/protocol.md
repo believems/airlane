@@ -41,10 +41,16 @@ announce（仅组播 announce 携带，true 才触发对端回应）
 
 文件传输为纯二进制 body，无 multipart。
 
+`/register` 响应形态（双向）：接收方回 **200 + 本机 DeviceInfo JSON**（与请求体
+同构的设备信息对象，回应方亦出示自身信息），非 204 空体；请求体不可解析回 400。
+官方 LocalSend 与 macOS 母本 `HTTPTransferServer` register（200+RegisterDto）同形态。
+
 ## prepare-upload 结构
 
 - 请求：`info`（设备信息）+ `files` 映射：`id`、`fileName`、`size`、`fileType`、
-  `sha256`（可空）、`preview`（可空）、`metadata`（可空，含 modified/accessed）
+  `sha256`（可空）、`preview`（可空）、`metadata`（可空，含 modified/accessed——
+  均为可空 **ISO 8601 日期时间字符串**，如 `"2021-01-01T12:34:56Z"`，非数值时间戳；
+  官方规范 localsend/protocol 钉值，Windows 母本 `FileMetadataDto` 以 `ToString("O")` 同形态）
 - 响应：`sessionId` + 文件 ID→token 映射
 - 接收方可全收/部分收/拒绝（只回接受的文件 token）
 

@@ -4,19 +4,27 @@
  * 属开发验证面：文案不走产品 i18n 键表。
  */
 import { common } from '@kit.AbilityKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import { PocLog } from '../poc/PocLog';
 import { pocEncodeUtf8 } from '../poc/PocText';
-import { PocDeviceInfo, POC_TRANSFER_PORT, makeOwnDeviceInfo, pocDeviceModel } from '../poc/discovery/PocDeviceInfo';
-import { PocPeerRecord, PocPeerRegistry } from '../poc/discovery/PocPeerRegistry';
-import { PocMulticast } from '../poc/discovery/PocMulticast';
+import { DeviceInfo, TRANSFER_PORT, makeOwnDeviceInfo, deviceInfoToJson } from '../core/discovery/DeviceInfo';
+import { PeerRecord, PeerRegistry } from '../core/discovery/PeerRegistry';
+import { MulticastAnnouncer } from '../netstack/MulticastAnnouncer';
 import { PocIdentity } from '../poc/identity/PocIdentity';
-import { PocExchangeResult, pocFetchInfoViaTls, pocRegisterViaTls } from '../poc/tls/PocTlsClient';
+import { TlsOutboundClient, ExchangeOutcome } from '../netstack/TlsOutboundClient';
+import { CryptoDigestSource } from '../netstack/CertDigest';
+import { IdentityVault } from '../netstack/IdentityVault';
+import { PocCertIssuer } from '../poc/identity/PocCertIssuer';
 import { PocHttpCompareResult, pocRegisterViaHttpModule } from '../poc/tls/PocHttpCompare';
-import { PocTlsServer } from '../poc/tls/PocTlsServer';
+import { HttpServerSubset } from '../netstack/HttpServerSubset';
+import { IncomingTransferHandler, IncomingRequest, AuthorizationResult, AuthorizationDecision,
+  AcceptedFile, SavedFileSummary } from '../policy/IncomingTransferHandler';
+import { generateToken } from '../core/transfer/ProtocolMessages';
 import { PocPlainHttpServer, POC_WEB_SHARE_PORT } from '../poc/webshare/PocPlainHttpServer';
-import { PocTransferMachine, PocTransferSessionState, PocTransferEventKind } from '../poc/transfer/PocTransferMachine';
-import { PocStaging, PocStagingResult } from '../poc/transfer/PocStaging';
+import { TransferMachine, TransferSessionState, TransferEventKind } from '../core/session/TransferMachine';
+import { Staging, StagingResult } from '../core/transfer/Staging';
+import { DeviceStagingEnv } from '../netstack/DeviceStagingEnv';
 import { PocLiveView } from '../poc/liveview/PocLiveView';
 import { PocBackgroundTask } from '../poc/bgtask/PocBackgroundTask';
 import { PocNotify } from '../poc/notify/PocNotify';
@@ -29,19 +37,64 @@ import { PocShareSender } from '../poc/share/PocShareSender';
 import PocShareReceiver from '../poc/share/PocShareReceiver';
 
 const POC_PAGE_LOG_LIMIT = 150;
+// 自检台设备别名（makeOwnDeviceInfo 注入值）
+const POC_ALIAS = 'AirLane-PoC';
+
+/**
+ * 自检台接收处理器桩（full_access 全收形态）：authorize 逐文件发 token 全收，
+ * stagingPath 落 cacheDir 接收目录，进度/完成/失败/取消打点入控制台。
+ * 生产策略实现（门卫四档+信任链+确认卡）归阶段 3 UI 装配。
+ */
+class PocIncomingHandler implements IncomingTransferHandler {
+  private stagingDir: string;
+
+  constructor(stagingDir: string) {
+    this.stagingDir = stagingDir;
+  }
+
+  authorize(request: IncomingRequest): AuthorizationResult {
+    const accepted: AcceptedFile[] = [];
+    for (const file of request.files) {
+      const entry: AcceptedFile = { fileId: file.id, token: generateToken() };
+      accepted.push(entry);
+    }
+    const result: AuthorizationResult = { decision: AuthorizationDecision.ACCEPT, acceptedFiles: accepted };
+    PocLog.append('tls-server', `authorize 全收 ${accepted.length} 文件 from ${request.sender.alias}`);
+    return result;
+  }
+
+  stagingPath(request: IncomingRequest, fileId: string): string {
+    return this.stagingDir;
+  }
+
+  onProgress(sessionId: string, fileId: string, progressPercent: number): void {
+    PocLog.append('tls-server', `progress ${sessionId} ${fileId} ${progressPercent}%`);
+  }
+
+  onCompleted(sessionId: string, saved: SavedFileSummary[]): void {
+    PocLog.append('tls-server', `completed ${sessionId} ${saved.length} 文件`);
+  }
+
+  onFailed(sessionId: string, reason: string): void {
+    PocLog.append('tls-server', `failed ${sessionId}: ${reason}`);
+  }
+
+  onCancelled(sessionId: string): void {
+    PocLog.append('tls-server', `cancelled ${sessionId}`);
+  }
+}
 
 @Entry
 @Component
 struct PocDiscovery {
   @State logLines: string[] = [];
-  @State peers: PocPeerRecord[] = [];
+  @State peers: PeerRecord[] = [];
   @State running: boolean = false;
   @State announceCount: number = 0;
   @State serverRunning: boolean = false;
   @State identityFp: string = '';
   @State host: string = '';
   @State portText: string = '53317';
-  @State useSelfCa: boolean = true;
   @State busy: boolean = false;
   @State webShareRunning: boolean = false;
   @State liveViewRunning: boolean = false;
@@ -58,9 +111,27 @@ struct PocDiscovery {
   @State sharePendingCount: number = 0;
 
   private identity: PocIdentity = new PocIdentity();
-  private registry: PocPeerRegistry = new PocPeerRegistry();
-  private multicast: PocMulticast = new PocMulticast();
-  private tlsServer: PocTlsServer = new PocTlsServer();
+  private identityVault: IdentityVault | null = null;
+  private registry: PeerRegistry = new PeerRegistry(null, '');
+  private multicast: MulticastAnnouncer = new MulticastAnnouncer(
+    (address: string, port: number, own: DeviceInfo): Promise<void> => {
+      return this.registerToPeer(address, port, own);
+    },
+    (line: string): void => {
+      PocLog.append('discovery', line);
+    });
+  private tlsServer: HttpServerSubset = new HttpServerSubset();
+  private incomingHandler: PocIncomingHandler | null = null;
+  private outbound: TlsOutboundClient = new TlsOutboundClient(
+    this.identity,
+    new CryptoDigestSource(),
+    (): DeviceInfo => makeOwnDeviceInfo(this.identity.fingerprintHex, deviceInfo.productModel, false,
+      POC_ALIAS, TRANSFER_PORT),
+    (fingerprint: string): string | null => null,
+    (fileId: string, offset: number, length: number): Promise<ArrayBuffer> => Promise.resolve(new ArrayBuffer(0)),
+    (line: string): void => {
+      PocLog.append('tls-client', line);
+    });
   private webShareServer: PocPlainHttpServer = new PocPlainHttpServer();
   private bgTask: PocBackgroundTask = new PocBackgroundTask();
   private liveView: PocLiveView | null = null;
@@ -76,18 +147,16 @@ struct PocDiscovery {
         this.logLines.splice(0, this.logLines.length - POC_PAGE_LOG_LIMIT);
       }
       this.announceCount = this.multicast.getAnnounceCount();
-    });
-    this.logLines = PocLog.snapshot();
-    this.registry.setListener(() => {
+      // 设备表刷新随日志打点（发现/register 入表均有打点行）
       this.peers = this.registry.snapshot();
     });
+    this.logLines = PocLog.snapshot();
     this.peers = this.registry.snapshot();
     this.init();
   }
 
   aboutToDisappear(): void {
     PocLog.setListener(null);
-    this.registry.setListener(null);
     this.clipboard.stopWatching();
     const watcher: PocScreenshotWatcher | null = this.screenshotWatcher;
     if (watcher !== null && watcher.isRunning()) {
@@ -103,6 +172,7 @@ struct PocDiscovery {
 
   private async init(): Promise<void> {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.incomingHandler = new PocIncomingHandler(`${context.cacheDir}/poc-incoming`);
     this.liveView = new PocLiveView(context);
     this.notify = new PocNotify(context);
     this.shareSender = new PocShareSender(context);
@@ -116,8 +186,21 @@ struct PocDiscovery {
     try {
       await this.identity.load(context);
       this.identityFp = this.identity.fingerprintHex;
+      // 注册表自滤需本机指纹：身份加载完成后以指纹重建（构造期空表无损失）
+      this.registry = new PeerRegistry(null, this.identity.fingerprintHex);
+      this.peers = this.registry.snapshot();
     } catch (err) {
       PocLog.append('page', `身份加载失败: ${(err as Error).message}`);
+    }
+    // 身份保险库生产形态联调（D1 甲：CertIssuer 注入+预置证书签发入 asset；
+    // asset 持久化运行挂真机，加载失败显式打点不静默）
+    try {
+      const vault: IdentityVault = new IdentityVault(new PocCertIssuer(context));
+      await vault.load(context);
+      this.identityVault = vault;
+      PocLog.append('identity', `身份保险库就绪 fp=${vault.fingerprintHex.slice(0, 16)}…`);
+    } catch (err) {
+      PocLog.append('identity', `身份保险库加载失败（asset 运行挂真机）: ${(err as Error).message}`);
     }
   }
 
@@ -356,11 +439,27 @@ struct PocDiscovery {
     this.busy = true;
     try {
       if (!this.serverRunning) {
-        await this.tlsServer.start(this.identity, this.registry, pocDeviceModel(), this.useSelfCa);
-        this.serverRunning = this.tlsServer.isRunning();
+        const handler: PocIncomingHandler | null = this.incomingHandler;
+        if (handler === null) {
+          PocLog.append('page', '接收处理器未初始化');
+        } else {
+          await this.tlsServer.start(this.identity, handler, this.registry,
+            (submittedPin: string | null): boolean => true,
+            deviceInfo.productModel,
+            (fingerprint: string, model: string, announce: boolean): string => {
+              return deviceInfoToJson(makeOwnDeviceInfo(fingerprint, model, announce, POC_ALIAS, TRANSFER_PORT));
+            },
+            (line: string): void => {
+              PocLog.append('tls-server', line);
+            });
+          this.serverRunning = this.tlsServer.isRunning();
+        }
       }
       if (!this.running) {
-        await this.multicast.start(this.identity, this.registry, pocDeviceModel());
+        await this.multicast.start(this.identity, this.registry, deviceInfo.productModel,
+          (fingerprint: string, model: string, announce: boolean): string => {
+            return deviceInfoToJson(makeOwnDeviceInfo(fingerprint, model, announce, POC_ALIAS, TRANSFER_PORT));
+          });
         this.running = this.multicast.isRunning();
       }
     } catch (err) {
@@ -409,17 +508,17 @@ struct PocDiscovery {
     try {
       const events: string[] = [];
       let progressEventCount: number = 0;
-      const machine: PocTransferMachine = new PocTransferMachine('poc-selfcheck',
-        (kind: PocTransferEventKind, sequence: number, payload: string): void => {
+      const machine: TransferMachine = new TransferMachine('poc-selfcheck',
+        (kind: TransferEventKind, sequence: number, payload: string): void => {
           events.push(`#${sequence} ${kind} ${payload}`);
-          if (kind === PocTransferEventKind.TRANSFER_PROGRESS) {
+          if (kind === TransferEventKind.TRANSFER_PROGRESS) {
             progressEventCount += 1;
           }
         }, null);
       machine.addFile('demo.txt', 'demo.txt');
-      machine.transition(PocTransferSessionState.QUEUED);
-      machine.transition(PocTransferSessionState.PREPARING);
-      machine.transition(PocTransferSessionState.TRANSFERRING);
+      machine.transition(TransferSessionState.QUEUED);
+      machine.transition(TransferSessionState.PREPARING);
+      machine.transition(TransferSessionState.TRANSFERRING);
       machine.setFileProgress('demo.txt', 30);
       machine.setFileProgress('demo.txt', 60);
       machine.setFileProgress('demo.txt', 100);
@@ -459,18 +558,19 @@ struct PocDiscovery {
       const name: string = `selfcheck-${Date.now()}.txt`;
       const chunkHead: Uint8Array = pocEncodeUtf8('AirLane PoC staging ');
       const chunkTail: Uint8Array = pocEncodeUtf8('self-check payload');
-      const first: PocStaging = new PocStaging();
+      const env: DeviceStagingEnv = new DeviceStagingEnv();
+      const first: Staging = new Staging(env);
       await first.openStaging(dir, name);
       await first.writeChunk(chunkHead);
       await first.writeChunk(chunkTail);
-      const resultFirst: PocStagingResult = await first.finish(null);
+      const resultFirst: StagingResult = await first.finish(null);
       PocLog.append('staging',
         `首件 ${resultFirst.finalPath} renamed=${resultFirst.renamed} sha256=${resultFirst.sha256Hex.slice(0, 16)}…`);
-      const second: PocStaging = new PocStaging();
+      const second: Staging = new Staging(env);
       await second.openStaging(dir, name);
       await second.writeChunk(chunkHead);
       await second.writeChunk(chunkTail);
-      const resultSecond: PocStagingResult = await second.finish(resultFirst.sha256Hex);
+      const resultSecond: StagingResult = await second.finish(resultFirst.sha256Hex);
       PocLog.append('staging',
         `同名校验 ${resultSecond.finalPath} renamed=${resultSecond.renamed} ` +
         `sha256Matched=${resultSecond.sha256Matched}（期望 renamed=true / matched=true）`);
@@ -483,7 +583,7 @@ struct PocDiscovery {
 
   private portValue(): number {
     const parsed: number = Number(this.portText);
-    return Number.isFinite(parsed) && parsed > 0 && parsed < 65536 ? Math.floor(parsed) : POC_TRANSFER_PORT;
+    return Number.isFinite(parsed) && parsed > 0 && parsed < 65536 ? Math.floor(parsed) : TRANSFER_PORT;
   }
 
   private selectedPeerFingerprint(): string {
@@ -495,7 +595,7 @@ struct PocDiscovery {
     return '';
   }
 
-  private logResult(label: string, result: PocExchangeResult): void {
+  private logResult(label: string, result: ExchangeOutcome): void {
     PocLog.append('page',
       `${label} ${result.ok ? 'ok' : '失败'} fp=${result.fingerprintHex.slice(0, 8)}… matches=${result.fingerprintMatches}`);
     if (result.ok) {
@@ -511,7 +611,7 @@ struct PocDiscovery {
     }
     this.busy = true;
     try {
-      const result: PocExchangeResult = await pocFetchInfoViaTls(this.host, this.portValue(), this.identity,
+      const result: ExchangeOutcome = await this.outbound.fetchInfo(this.host, this.portValue(),
         this.selectedPeerFingerprint());
       this.logResult('TLSSocket GET /info', result);
     } catch (err) {
@@ -527,14 +627,33 @@ struct PocDiscovery {
     }
     this.busy = true;
     try {
-      const own: PocDeviceInfo = makeOwnDeviceInfo(this.identity.fingerprintHex, pocDeviceModel(), false);
-      const result: PocExchangeResult = await pocRegisterViaTls(this.host, this.portValue(), this.identity, own,
+      const own: DeviceInfo = makeOwnDeviceInfo(this.identity.fingerprintHex, deviceInfo.productModel, false,
+        POC_ALIAS, TRANSFER_PORT);
+      const result: ExchangeOutcome = await this.outbound.register(this.host, this.portValue(), own,
         this.selectedPeerFingerprint());
       this.logResult('TLSSocket POST /register', result);
     } catch (err) {
       PocLog.append('page', `POST /register 异常: ${(err as Error).message}`);
     } finally {
       this.busy = false;
+    }
+  }
+
+  /**
+   * 组播 announce=true 对端的 register 回应（MulticastAnnouncer 注入回调）：
+   * 按地址从设备表取对端指纹供出站比对，经 TLS 出站通道发 POST /register。
+   */
+  private async registerToPeer(address: string, port: number, own: DeviceInfo): Promise<void> {
+    let expectedFp: string = '';
+    for (const peer of this.registry.snapshot()) {
+      if (peer.address === address) {
+        expectedFp = peer.info.fingerprint;
+        break;
+      }
+    }
+    const result: ExchangeOutcome = await this.outbound.register(address, port, own, expectedFp);
+    if (!result.ok) {
+      PocLog.append('discovery', `回 register 失败 → ${address}:${port}: ${result.errorText}`);
     }
   }
 
@@ -545,7 +664,8 @@ struct PocDiscovery {
     this.busy = true;
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const own: PocDeviceInfo = makeOwnDeviceInfo(this.identity.fingerprintHex, pocDeviceModel(), false);
+      const own: DeviceInfo = makeOwnDeviceInfo(this.identity.fingerprintHex, deviceInfo.productModel, false,
+        POC_ALIAS, TRANSFER_PORT);
       const result: PocHttpCompareResult = await pocRegisterViaHttpModule(context, this.host, this.portValue(),
         this.identity, own);
       if (result.ok) {
@@ -590,11 +710,11 @@ struct PocDiscovery {
         Text(`announce 已发 ${this.announceCount} 次 · 对端 ${this.peers.length} 台`)
           .fontSize(12)
         Column({ space: 2 }) {
-          ForEach(this.peers, (peer: PocPeerRecord) => {
+          ForEach(this.peers, (peer: PeerRecord) => {
             Text(`${peer.info.alias} · ${peer.info.fingerprint.slice(0, 8)}… · ${peer.address}:${peer.info.port}`)
               .fontSize(10)
               .fontFamily('monospace')
-          }, (peer: PocPeerRecord) => peer.info.fingerprint)
+          }, (peer: PeerRecord) => peer.info.fingerprint)
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -630,13 +750,6 @@ struct PocDiscovery {
             .enabled(!this.busy)
             .onClick(() => {
               this.runHttpCompare();
-            })
-        }
-        Row({ space: 8 }) {
-          Text('服务端 useSelfCa（自签证书当 CA）').fontSize(12)
-          Toggle({ type: ToggleType.Switch, isOn: this.useSelfCa })
-            .onChange((value: boolean) => {
-              this.useSelfCa = value;
             })
         }
 

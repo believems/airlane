@@ -2,7 +2,7 @@ import { http } from '@kit.NetworkKit';
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { PocIdentity } from '../identity/PocIdentity';
-import { PocDeviceInfo, pocDeviceInfoToJson } from '../discovery/PocDeviceInfo';
+import { DeviceInfo, deviceInfoToJson } from '../../core/discovery/DeviceInfo';
 import { PocLog } from '../PocLog';
 
 export interface PocHttpCompareResult {
@@ -30,7 +30,7 @@ function writeTextFile(path: string, content: string): void {
  * TLS 校验不通过属预期对照结论，如实记录。
  */
 export async function pocRegisterViaHttpModule(context: common.UIAbilityContext, host: string, port: number,
-  identity: PocIdentity, own: PocDeviceInfo): Promise<PocHttpCompareResult> {
+  identity: PocIdentity, own: DeviceInfo): Promise<PocHttpCompareResult> {
   const result: PocHttpCompareResult = {
     ok: false,
     statusCode: -1,
@@ -50,7 +50,7 @@ export async function pocRegisterViaHttpModule(context: common.UIAbilityContext,
     const clientCert: http.ClientCert = { certPath: certPath, keyPath: keyPath };
     const options: http.HttpRequestOptions = {
       method: http.RequestMethod.POST,
-      extraData: pocDeviceInfoToJson(own),
+      extraData: deviceInfoToJson(own),
       header: header,
       connectTimeout: 1000,
       readTimeout: 3000,
