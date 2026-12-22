@@ -1,0 +1,605 @@
+/**
+ * S01 设备首页（tab=home）：强调型标题头（大标题+副题+刷新钮）→本机身份卡
+ * （渐变头像+别名+机型+改名 chip）→快捷操作行（多选群发单钮，单目标发送经
+ * 设备行点击承载）→在线设备节（计数+设备卡列表：收藏置顶/离线 62% 透明沉底，
+ * online 判定=快照投影 PEER_ONLINE_TIMEOUT_MS 单源）→空态卡（重新扫描/手动
+ * 添加双 chip）→引擎错误行（容错呈现）→页脚门卫摘要。
+ * 多选模式底部浮出 selbar（已选 N 台+取消+发送）；下拉刷新=快照重建（D10）。
+ * 手动添加半模态：IP+端口+完整指纹三字段（D7）格式校验→单播 register 探测。
+ * 快照/动作面经宿主注入（AppViewModel+AppDispatch）；Toast 宿主挂装配层。
+ */
+import { common } from '@kit.AbilityKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
+import { AppViewModel } from '../ui/AppModels';
+import { AppDispatch } from '../ui/viewmodel/AppDispatch';
+import { HomeViewModel, sortedPeerViews, manualPeerInputError } from '../ui/viewmodel/HomeViewModel';
+import { ComposeNavParam, DeviceDetailNavParam } from '../ui/viewmodel/NavParams';
+import { PeerView } from '../runtime/Snapshot';
+import { ManualPeerOutcome } from '../runtime/EngineRuntime';
+import { AccessGate } from '../core/security/AccessPolicy';
+import { DeviceCard } from '../ui/components/DeviceCard';
+import { RenameSheet } from '../ui/components/RenameSheet';
+import { TokenColorMode, tokenColor, brandGradientColors,
+  RADIUS_CARD, RADIUS_ICON, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
+  SCREEN_MARGIN_H, SCREEN_MARGIN_TOP, SPACE_28,
+  FONT_TITLE_LARGE, FONT_TITLE_LARGE_WEIGHT, FONT_CARD_TITLE, FONT_CARD_TITLE_WEIGHT,
+  FONT_BODY, FONT_SUBTITLE, FONT_MONOSPACE, MATERIAL_SHEET, SCRIM_COLOR } from '../ui/theme/Token';
+import { localeString, localeStringFormat } from '../ui/theme/LocaleText';
+
+@ComponentV2
+export struct HomePage {
+  @Param model: AppViewModel = new AppViewModel();
+  @Param dispatch: AppDispatch | null = null;
+  @Param navStack: NavPathStack | null = null;
+  @Param mode: TokenColorMode = 'light';
+  @Local vm: HomeViewModel = new HomeViewModel();
+  @Local manualAddress: string = '';
+  @Local manualPort: string = '53317';
+  @Local manualFingerprint: string = '';
+  @Local manualTried: boolean = false;
+
+  aboutToAppear(): void {
+    if (this.model.snapshot === null && this.dispatch !== null) {
+      this.model.applySnapshot(this.dispatch.getSnapshot());
+    }
+  }
+
+  private peers(): PeerView[] {
+    const snapshot = this.model.snapshot;
+    return snapshot !== null ? sortedPeerViews(snapshot.peers) : [];
+  }
+
+  private onlineCount(): number {
+    let count: number = 0;
+    for (const peer of this.peers()) {
+      if (peer.online) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private runtimeError(): string {
+    const snapshot = this.model.snapshot;
+    return snapshot !== null ? snapshot.runtimeError : '';
+  }
+
+  private stringOf(res: Resource): string {
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    return localeString(context, res);
+  }
+
+  private toast(res: Resource): void {
+    this.model.enqueueToast(this.stringOf(res));
+  }
+
+  private selfAlias(): string {
+    const snapshot = this.model.snapshot;
+    if (snapshot !== null && snapshot.settings.alias !== '') {
+      return snapshot.settings.alias;
+    }
+    return this.stringOf($r('app.string.rename_self_fallback'));
+  }
+
+  private gateNameRes(gate: AccessGate): Resource {
+    if (gate === AccessGate.FULL_ACCESS) {
+      return $r('app.string.gate_full_access');
+    }
+    if (gate === AccessGate.TRUSTED_ONLY) {
+      return $r('app.string.gate_trusted_only');
+    }
+    if (gate === AccessGate.OFF) {
+      return $r('app.string.gate_off');
+    }
+    return $r('app.string.gate_ask');
+  }
+
+  /** 页脚门卫摘要：门卫档名+接收 PIN 开关态（null 提交恒过 ⟺ 未开启）。 */
+  private gateSummary(): string {
+    const snapshot = this.model.snapshot;
+    const gate: AccessGate = snapshot !== null ? snapshot.settings.gate : AccessGate.ASK;
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const gateText: string = localeStringFormat(context, $r('app.string.home_footer_gate'),
+      this.stringOf(this.gateNameRes(gate)));
+    const pinOn: boolean = this.dispatch !== null ? !this.dispatch.pinGate(null) : false;
+    const pinText: string = this.stringOf(pinOn ? $r('app.string.home_footer_pin_on') :
+      $r('app.string.home_footer_pin_off'));
+    return `${gateText} · ${pinText}`;
+  }
+
+  private pushCompose(targets: string[]): void {
+    const param: ComposeNavParam = { targets: targets };
+    if (this.navStack !== null) {
+      this.navStack.pushPath({ name: 'ComposePage', param: param });
+    }
+  }
+
+  /** 设备行点击：多选=勾选（离线不可选）；常态=在线进 S04 单目标/离线 Toast。 */
+  private onPeerTap(peer: PeerView): void {
+    if (this.vm.multiSelect) {
+      if (peer.online) {
+        this.vm.toggleSelected(peer.fingerprint);
+      } else {
+        this.toast($r('app.string.home_device_offline_toast'));
+      }
+      return;
+    }
+    if (peer.online) {
+      this.pushCompose([peer.fingerprint]);
+    } else {
+      this.toast($r('app.string.home_device_offline_toast'));
+    }
+  }
+
+  private onPeerInfo(peer: PeerView): void {
+    const param: DeviceDetailNavParam = { fingerprint: peer.fingerprint };
+    if (this.navStack !== null) {
+      this.navStack.pushPath({ name: 'DeviceDetailPage', param: param });
+    }
+  }
+
+  private manualErrorRes(): Resource | null {
+    if (!this.manualTried) {
+      return null;
+    }
+    const key: string = manualPeerInputError(this.manualAddress, this.manualPort, this.manualFingerprint);
+    if (key === 'manual_err_address') {
+      return $r('app.string.manual_err_address');
+    }
+    if (key === 'manual_err_port') {
+      return $r('app.string.manual_err_port');
+    }
+    if (key === 'manual_err_fingerprint') {
+      return $r('app.string.manual_err_fingerprint');
+    }
+    return null;
+  }
+
+  private submitManual(): void {
+    this.manualTried = true;
+    if (manualPeerInputError(this.manualAddress, this.manualPort, this.manualFingerprint) !== '') {
+      return;
+    }
+    this.vm.submitManual(this.dispatch, this.manualAddress, this.manualPort, this.manualFingerprint)
+      .then((outcome: ManualPeerOutcome | null): void => {
+        if (outcome === null) {
+          return;
+        }
+        if (outcome.ok) {
+          this.toast($r('app.string.home_manual_ok'));
+          this.manualAddress = '';
+          this.manualFingerprint = '';
+          this.manualTried = false;
+        } else {
+          this.model.enqueueToast(`${this.stringOf($r('app.string.home_manual_failed'))} · ${outcome.errorText}`);
+        }
+      });
+  }
+
+  @Builder
+  quickButton(icon: Resource, label: Resource, action: () => void) {
+    Column({ space: SPACE_4 }) {
+      SymbolGlyph(icon)
+        .fontSize(20)
+        .fontColor([tokenColor('brand', this.mode)])
+      Text(label)
+        .fontSize(FONT_SUBTITLE)
+        .fontColor(tokenColor('textPrimary', this.mode))
+    }
+    .layoutWeight(1)
+    .padding({ top: SPACE_12, bottom: SPACE_12 })
+    .borderRadius(RADIUS_CARD)
+    .backgroundColor(tokenColor('cardBackground', this.mode))
+    .onClick(() => {
+      action();
+    })
+  }
+
+  @Builder
+  emptyCard() {
+    Column({ space: SPACE_8 }) {
+      SymbolGlyph($r('sys.symbol.magnifyingglass'))
+        .fontSize(40)
+        .fontColor([tokenColor('textTertiary', this.mode)])
+      Text($r('app.string.home_empty_title'))
+        .fontSize(FONT_CARD_TITLE)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(tokenColor('textPrimary', this.mode))
+      Text($r('app.string.home_empty_hint_lan'))
+        .fontSize(FONT_SUBTITLE)
+        .fontColor(tokenColor('textSecondary', this.mode))
+      Text($r('app.string.home_empty_hint_app'))
+        .fontSize(FONT_SUBTITLE)
+        .fontColor(tokenColor('textSecondary', this.mode))
+      Row({ space: SPACE_12 }) {
+        Row({ space: SPACE_4 }) {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+            .fontSize(14)
+            .fontColor([tokenColor('brand', this.mode)])
+          Text($r('app.string.home_empty_rescan'))
+            .fontSize(FONT_SUBTITLE)
+            .fontColor(tokenColor('brand', this.mode))
+        }
+        .padding({ left: SPACE_12, right: SPACE_12, top: SPACE_8, bottom: SPACE_8 })
+        .borderRadius(RADIUS_BUTTON)
+        .backgroundColor(tokenColor('selected', this.mode))
+        .onClick(() => {
+          this.vm.refresh(this.model, this.dispatch);
+        })
+
+        Row({ space: SPACE_4 }) {
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(14)
+            .fontColor([tokenColor('brand', this.mode)])
+          Text($r('app.string.home_empty_manual'))
+            .fontSize(FONT_SUBTITLE)
+            .fontColor(tokenColor('brand', this.mode))
+        }
+        .padding({ left: SPACE_12, right: SPACE_12, top: SPACE_8, bottom: SPACE_8 })
+        .borderRadius(RADIUS_BUTTON)
+        .backgroundColor(tokenColor('selected', this.mode))
+        .onClick(() => {
+          this.vm.openManual();
+        })
+      }
+      .margin({ top: SPACE_4 })
+    }
+    .width('100%')
+    .padding({ top: SPACE_28, bottom: SPACE_28, left: SPACE_16, right: SPACE_16 })
+    .borderRadius(RADIUS_CARD)
+    .backgroundColor(tokenColor('cardBackground', this.mode))
+  }
+
+  @Builder
+  manualSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(SCRIM_COLOR)
+        .onClick(() => {
+          this.vm.closeManual();
+        })
+
+      Column({ space: SPACE_12 }) {
+        Row()
+          .width(36)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor(tokenColor('groupBackground', this.mode))
+
+        Column({ space: SPACE_4 }) {
+          Text($r('app.string.home_manual_title'))
+            .fontSize(18)
+            .fontWeight(700)
+            .fontColor(tokenColor('textPrimary', this.mode))
+          Text($r('app.string.home_manual_hint'))
+            .fontSize(FONT_SUBTITLE)
+            .fontColor(tokenColor('textSecondary', this.mode))
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        TextInput({ text: this.manualAddress, placeholder: $r('app.string.home_manual_address') })
+          .height(48)
+          .borderRadius(RADIUS_BUTTON)
+          .backgroundColor(tokenColor('pageBackground', this.mode))
+          .fontColor(tokenColor('textPrimary', this.mode))
+          .onChange((value: string) => {
+            this.manualAddress = value;
+          })
+        TextInput({ text: this.manualPort, placeholder: $r('app.string.home_manual_port') })
+          .height(48)
+          .type(InputType.Number)
+          .borderRadius(RADIUS_BUTTON)
+          .backgroundColor(tokenColor('pageBackground', this.mode))
+          .fontColor(tokenColor('textPrimary', this.mode))
+          .onChange((value: string) => {
+            this.manualPort = value;
+          })
+        TextInput({ text: this.manualFingerprint, placeholder: $r('app.string.home_manual_fingerprint') })
+          .height(48)
+          .maxLength(64)
+          .borderRadius(RADIUS_BUTTON)
+          .backgroundColor(tokenColor('pageBackground', this.mode))
+          .fontColor(tokenColor('textPrimary', this.mode))
+          .fontFamily(FONT_MONOSPACE)
+          .fontSize(FONT_SUBTITLE)
+          .onChange((value: string) => {
+            this.manualFingerprint = value;
+          })
+
+        if (this.manualErrorRes() !== null) {
+          Text(this.manualErrorRes() as Resource)
+            .fontSize(FONT_SUBTITLE)
+            .fontColor(tokenColor('danger', this.mode))
+        }
+
+        Row({ space: SPACE_12 }) {
+          Button($r('app.string.confirm_cancel'))
+            .layoutWeight(1)
+            .height(44)
+            .borderRadius(RADIUS_BUTTON)
+            .backgroundColor(tokenColor('groupBackground', this.mode))
+            .fontColor(tokenColor('textPrimary', this.mode))
+            .fontSize(FONT_BODY)
+            .onClick(() => {
+              this.vm.closeManual();
+            })
+          Button($r('app.string.home_manual_add'))
+            .layoutWeight(1)
+            .height(44)
+            .borderRadius(RADIUS_BUTTON)
+            .backgroundColor(tokenColor('brand', this.mode))
+            .fontColor(Color.White)
+            .fontSize(FONT_BODY)
+            .enabled(!this.vm.manualBusy && this.dispatch !== null)
+            .onClick(() => {
+              this.submitManual();
+            })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding({ left: SPACE_16, right: SPACE_16, top: SPACE_8, bottom: SPACE_16 + SPACE_8 })
+      .borderRadius({ topLeft: 32, topRight: 32 })
+      .backgroundColor(tokenColor('cardBackground', this.mode))
+      .backgroundBlurStyle(MATERIAL_SHEET)
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  selbar() {
+    Row({ space: SPACE_12 }) {
+      Text($r('app.string.home_selbar_count', this.vm.selected.length))
+        .fontSize(FONT_BODY)
+        .fontColor(Color.White)
+        .layoutWeight(1)
+      Button($r('app.string.confirm_cancel'))
+        .height(36)
+        .borderRadius(RADIUS_BUTTON)
+        .backgroundColor('#33FFFFFF')
+        .fontColor(Color.White)
+        .fontSize(FONT_SUBTITLE + 1)
+        .onClick(() => {
+          this.vm.exitMultiSelect();
+        })
+      Button($r('app.string.home_selbar_send'))
+        .height(36)
+        .borderRadius(RADIUS_BUTTON)
+        .backgroundColor(tokenColor('brand', this.mode))
+        .fontColor(Color.White)
+        .fontSize(FONT_SUBTITLE + 1)
+        .enabled(this.vm.selected.length > 0)
+        .onClick(() => {
+          const targets: string[] = this.vm.selected.slice();
+          this.vm.exitMultiSelect();
+          this.pushCompose(targets);
+        })
+    }
+    .width('100%')
+    .padding({ left: SPACE_16, right: SPACE_16, top: SPACE_8, bottom: SPACE_8 })
+    .borderRadius(RADIUS_BUTTON)
+    .backgroundColor('#CC191A1C')
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Refresh({ refreshing: this.vm.refreshing }) {
+        Scroll() {
+          Column({ space: SPACE_12 }) {
+            Row() {
+              Column({ space: SPACE_4 }) {
+                Text($r('app.string.tab_home'))
+                  .fontSize(FONT_TITLE_LARGE)
+                  .fontWeight(FONT_TITLE_LARGE_WEIGHT)
+                  .fontColor(tokenColor('textPrimary', this.mode))
+                Text($r('app.string.home_subtitle'))
+                  .fontSize(FONT_SUBTITLE)
+                  .fontColor(tokenColor('textSecondary', this.mode))
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Column() {
+                SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                  .fontSize(20)
+                  .fontColor([tokenColor('textSecondary', this.mode)])
+              }
+              .width(40)
+              .height(40)
+              .justifyContent(FlexAlign.Center)
+              .onClick(() => {
+                this.vm.refresh(this.model, this.dispatch);
+              })
+            }
+            .width('100%')
+
+            Row({ space: SPACE_8 }) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.phone'))
+                  .fontSize(22)
+                  .fontColor([Color.White])
+              }
+              .width(44)
+              .height(44)
+              .borderRadius(RADIUS_ICON)
+              .linearGradient({
+                angle: 135,
+                colors: [[brandGradientColors(this.mode)[0], 0.0], [brandGradientColors(this.mode)[1], 1.0]]
+              })
+              .justifyContent(FlexAlign.Center)
+
+              Column({ space: SPACE_4 }) {
+                Text(this.selfAlias())
+                  .fontSize(FONT_CARD_TITLE)
+                  .fontWeight(FONT_CARD_TITLE_WEIGHT)
+                  .fontColor(tokenColor('textPrimary', this.mode))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(deviceInfo.productModel)
+                  .fontSize(FONT_SUBTITLE)
+                  .fontColor(tokenColor('textSecondary', this.mode))
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Row({ space: SPACE_4 }) {
+                SymbolGlyph($r('sys.symbol.square_and_pencil'))
+                  .fontSize(12)
+                  .fontColor([tokenColor('brand', this.mode)])
+                Text($r('app.string.home_rename_chip'))
+                  .fontSize(FONT_SUBTITLE)
+                  .fontColor(tokenColor('brand', this.mode))
+              }
+              .padding({ left: SPACE_8 + 2, right: SPACE_8 + 2, top: SPACE_4 + 2, bottom: SPACE_4 + 2 })
+              .borderRadius(RADIUS_BUTTON)
+              .backgroundColor(tokenColor('selected', this.mode))
+              .onClick(() => {
+                this.vm.renameVisible = true;
+              })
+            }
+            .width('100%')
+            .padding({ top: SPACE_12, bottom: SPACE_12, left: SPACE_16, right: SPACE_16 })
+            .borderRadius(RADIUS_CARD)
+            .backgroundColor(tokenColor('cardBackground', this.mode))
+
+            Row({ space: SPACE_8 }) {
+              this.quickButton($r('sys.symbol.checkmark_square'), $r('app.string.home_quick_multiselect'),
+                (): void => {
+                  this.vm.enterMultiSelect();
+                })
+            }
+            .width('100%')
+
+            Row() {
+              Text($r('app.string.home_sec_online', this.onlineCount()))
+                .fontSize(FONT_BODY)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(tokenColor('textPrimary', this.mode))
+            }
+            .width('100%')
+            .margin({ top: SPACE_4 })
+
+            if (this.peers().length === 0) {
+              this.emptyCard()
+            } else {
+              List({ space: SPACE_8 }) {
+                ForEach(this.peers(), (peer: PeerView) => {
+                  ListItem() {
+                    Row({ space: SPACE_8 }) {
+                      if (this.vm.multiSelect) {
+                        Checkbox()
+                          .select(this.vm.isSelected(peer.fingerprint))
+                          .selectedColor(tokenColor('brand', this.mode))
+                          .width(20)
+                          .height(20)
+                          .enabled(peer.online)
+                          .onChange((checked: boolean) => {
+                            if (peer.online && checked !== this.vm.isSelected(peer.fingerprint)) {
+                              this.vm.toggleSelected(peer.fingerprint);
+                            }
+                          })
+                      }
+                      Column() {
+                        DeviceCard({
+                          peer: peer,
+                          mode: this.mode,
+                          onTap: (): void => {
+                            this.onPeerTap(peer);
+                          },
+                          onInfo: (): void => {
+                            this.onPeerInfo(peer);
+                          }
+                        })
+                      }
+                      .layoutWeight(1)
+                      .opacity(peer.online ? 1 : 0.62)
+                    }
+                    .width('100%')
+                    .alignItems(VerticalAlign.Center)
+                  }
+                }, (peer: PeerView) => `${peer.fingerprint}:${peer.online}:${peer.trusted}:${peer.favorite}:${peer.noteAlias ?? ''}`)
+              }
+              .width('100%')
+              .scrollBar(BarState.Off)
+            }
+
+            if (this.runtimeError() !== '') {
+              Row({ space: SPACE_8 }) {
+                SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                  .fontSize(16)
+                  .fontColor([tokenColor('warning', this.mode)])
+                Column({ space: 2 }) {
+                  Text($r('app.string.home_engine_error'))
+                    .fontSize(FONT_SUBTITLE)
+                    .fontColor(tokenColor('warning', this.mode))
+                  Text(this.runtimeError())
+                    .fontSize(FONT_SUBTITLE - 1)
+                    .fontColor(tokenColor('textSecondary', this.mode))
+                    .fontFamily(FONT_MONOSPACE)
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .padding(SPACE_12)
+              .borderRadius(RADIUS_CARD)
+              .backgroundColor(tokenColor('warningSoft', this.mode))
+            }
+
+            Text(this.gateSummary())
+              .fontSize(FONT_SUBTITLE)
+              .fontColor(tokenColor('textTertiary', this.mode))
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .margin({ top: SPACE_8, bottom: SPACE_28 })
+          }
+          .width('100%')
+          .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, top: SCREEN_MARGIN_TOP })
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .height('100%')
+        .scrollBar(BarState.Auto)
+        .align(Alignment.TopStart)
+      }
+      .onRefreshing(() => {
+        this.vm.refresh(this.model, this.dispatch);
+      })
+
+      if (this.vm.multiSelect) {
+        Column() {
+          this.selbar()
+        }
+        .width('100%')
+        .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, bottom: SPACE_12 })
+      }
+
+      if (this.vm.renameVisible) {
+        RenameSheet({
+          scenario: 'self',
+          currentName: this.selfAlias(),
+          mode: this.mode,
+          onSave: (newName: string): void => {
+            this.vm.renameSelf(this.model, this.dispatch, newName);
+            this.toast($r('app.string.home_rename_saved'));
+          },
+          onCancel: (): void => {
+            this.vm.renameVisible = false;
+          }
+        })
+      }
+
+      if (this.vm.manualVisible) {
+        this.manualSheet()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(tokenColor('pageBackground', this.mode))
+  }
+}

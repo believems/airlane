@@ -144,18 +144,21 @@ export class TlsOutboundClient implements OutboundExecutor {
   private loadPin: (fingerprint: string) => string | null;
   private readFileChunk: (fileId: string, offset: number, length: number) => Promise<ArrayBuffer>;
   private log: (line: string) => void;
+  private onUploadProgress: ((sessionId: string, fileId: string, percent: number) => void) | null;
   private activeSessions: Map<string, ActiveTarget> = new Map();
 
   constructor(identity: IdentitySource, digest: DigestSource, ownInfo: () => DeviceInfo,
     loadPin: (fingerprint: string) => string | null,
     readFileChunk: (fileId: string, offset: number, length: number) => Promise<ArrayBuffer>,
-    log: (line: string) => void) {
+    log: (line: string) => void,
+    onUploadProgress: ((sessionId: string, fileId: string, percent: number) => void) | null) {
     this.identity = identity;
     this.digest = digest;
     this.ownInfo = ownInfo;
     this.loadPin = loadPin;
     this.readFileChunk = readFileChunk;
     this.log = log;
+    this.onUploadProgress = onUploadProgress;
   }
 
   async start(spec: OutboundSpec, sessionId: string): Promise<OutboundResult> {
@@ -219,9 +222,8 @@ export class TlsOutboundClient implements OutboundExecutor {
     return { sessionId: sessionId, success: false, failureCode: failureCode };
   }
 
-  // M6 出站取消终态映射归阶段 3 编排接线：cancelInFlight 仅发 POST /cancel，
-  // 取消后会话终态（cancelled）与在途 upload 的收尾映射由编排层（OutboundQueue
-  // +状态机）阶段 3 装配，本薄壳不持有终态判定。
+  // cancelInFlight 仅发 POST /cancel；取消后会话终态（cancelled）与在途 upload
+  // 迟到失败的收尾映射由编排层 OutboundCoordinator 承担，本薄壳不持有终态判定。
   async cancelInFlight(sessionId: string): Promise<void> {
     const target: ActiveTarget | undefined = this.activeSessions.get(sessionId);
     if (target === undefined) {
@@ -269,13 +271,22 @@ export class TlsOutboundClient implements OutboundExecutor {
     const header: string = `POST ${path} HTTP/1.1\r\nHost: ${target.address}:${target.port}\r\n` +
       `Content-Type: ${UPLOAD_CONTENT_TYPE}\r\nContent-Length: ${fileMeta.size}\r\nConnection: close\r\n\r\n`;
     let readFailed: boolean = false;
+    let sentBytes: number = 0;
     const outcome: ExchangeOutcome = await this.exchangeWithSender(target.address, target.port, target.fingerprint,
       async (tls: socket.TLSSocket): Promise<void> => {
         await tls.send(header);
         try {
           await streamUploadBody(fileMeta.size, UPLOAD_CHUNK_BYTES,
             (offset: number, length: number): Promise<ArrayBuffer> => this.readFileChunk(fileId, offset, length),
-            (data: ArrayBuffer): Promise<void> => tls.send(data));
+            async (data: ArrayBuffer): Promise<void> => {
+              await tls.send(data);
+              // 累计已发送字节/文件总长计 percent（streamUploadBody 签名与循环不改）
+              sentBytes += data.byteLength;
+              if (this.onUploadProgress !== null && fileMeta.size > 0) {
+                const percent: number = Math.min(100, Math.round(sentBytes * 100 / fileMeta.size));
+                this.onUploadProgress(sessionId, fileId, percent);
+              }
+            });
         } catch (err) {
           readFailed = true;
           this.log(`读取文件失败 ${fileId}: ${(err as Error).message}`);

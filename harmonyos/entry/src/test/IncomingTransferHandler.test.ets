@@ -32,7 +32,7 @@ class RecordingHandler implements IncomingTransferHandler {
 
   stagingPath(request: IncomingRequest, fileId: string): string {
     this.calls.push(`stagingPath:${fileId}`);
-    return `/sandbox/staging/${fileId}`;
+    return '/sandbox/staging';
   }
 
   onProgress(sessionId: string, fileId: string, progressPercent: number): void {
@@ -80,8 +80,8 @@ export default function incomingTransferHandlerTest() {
       expect(authorization.acceptedFiles[0].token).assertEqual('token-f1');
       expect(authorization.acceptedFiles[1].fileId).assertEqual('f2');
       expect(authorization.acceptedFiles[1].token).assertEqual('token-f2');
-      // stagingPath：按文件定位落盘路径
-      expect(handler.stagingPath(request, 'f1')).assertEqual('/sandbox/staging/f1');
+      // stagingPath：目录消费契约——返 staging 目录，fileName 由服务器消费方传入 Staging 编排拼接+冲突重命名
+      expect(handler.stagingPath(request, 'f1')).assertEqual('/sandbox/staging');
       // 进度/完成/失败/取消回调全轨迹
       handler.onProgress('s-1', 'f1', 40);
       const saved: SavedFileSummary[] = [

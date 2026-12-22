@@ -47,6 +47,1002 @@
     {
       "name": "share_extension_desc",
       "value": "AirLane 传输 PoC 接收分享文本与文件"
+    },
+    {
+      "name": "app_name",
+      "value": "AirLane"
+    },
+    {
+      "name": "tab_home",
+      "value": "设备"
+    },
+    {
+      "name": "tab_history",
+      "value": "历史"
+    },
+    {
+      "name": "tab_settings",
+      "value": "设置"
+    },
+    {
+      "name": "home_subtitle",
+      "value": "端口 53317 · LocalSend v2.2 兼容"
+    },
+    {
+      "name": "home_empty_title",
+      "value": "未发现设备"
+    },
+    {
+      "name": "home_empty_hint_lan",
+      "value": "两台设备需连接同一局域网"
+    },
+    {
+      "name": "home_empty_hint_app",
+      "value": "确保对端已打开 AirLane 或 LocalSend"
+    },
+    {
+      "name": "history_subtitle",
+      "value": "接收与发送的传输记录"
+    },
+    {
+      "name": "history_empty_title",
+      "value": "暂无传输记录"
+    },
+    {
+      "name": "history_empty_hint",
+      "value": "完成的传输会记录在这里"
+    },
+    {
+      "name": "settings_group_about",
+      "value": "关于"
+    },
+    {
+      "name": "settings_dev_console",
+      "value": "开发自检台"
+    },
+    {
+      "name": "settings_dev_console_desc",
+      "value": "协议与传输链路开发验证面"
+    },
+    {
+      "name": "device_online",
+      "value": "在线"
+    },
+    {
+      "name": "device_offline",
+      "value": "离线"
+    },
+    {
+      "name": "badge_completed",
+      "value": "成功"
+    },
+    {
+      "name": "badge_failed",
+      "value": "失败"
+    },
+    {
+      "name": "badge_cancelled",
+      "value": "已取消"
+    },
+    {
+      "name": "badge_declined",
+      "value": "已拒绝"
+    },
+    {
+      "name": "receive_confirm_title",
+      "value": "接收确认"
+    },
+    {
+      "name": "receive_confirm_subtitle",
+      "value": "%s 请求向你发送内容"
+    },
+    {
+      "name": "receive_confirm_reject",
+      "value": "拒绝"
+    },
+    {
+      "name": "receive_confirm_accept",
+      "value": "接受"
+    },
+    {
+      "name": "peer_pin_title",
+      "value": "需要 PIN"
+    },
+    {
+      "name": "peer_pin_message",
+      "value": "%s 接收前需要 PIN。输入 PIN 后重试传输。"
+    },
+    {
+      "name": "peer_pin_placeholder",
+      "value": "输入 PIN"
+    },
+    {
+      "name": "peer_pin_error",
+      "value": "PIN 不正确"
+    },
+    {
+      "name": "peer_pin_remember",
+      "value": "记住此设备的 PIN"
+    },
+    {
+      "name": "peer_pin_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "peer_pin_send",
+      "value": "发送"
+    },
+    {
+      "name": "confirm_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "confirm_ok",
+      "value": "确定"
+    },
+    {
+      "name": "confirm_untrust_title",
+      "value": "取消信任？"
+    },
+    {
+      "name": "confirm_untrust_message",
+      "value": "取消后该设备不再受信任，其 PIN 记忆将保留。"
+    },
+    {
+      "name": "rename_self_title",
+      "value": "修改设备名"
+    },
+    {
+      "name": "rename_peer_title",
+      "value": "修改备注名"
+    },
+    {
+      "name": "rename_self_hint",
+      "value": "对端将看到这个名字（announce 别名）"
+    },
+    {
+      "name": "rename_peer_hint",
+      "value": "仅本地显示 · 优先于对端别名"
+    },
+    {
+      "name": "rename_self_fallback",
+      "value": "我的鸿蒙设备"
+    },
+    {
+      "name": "rename_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "rename_save",
+      "value": "保存"
+    },
+    {
+      "name": "picker_title_multi",
+      "value": "选择目标设备"
+    },
+    {
+      "name": "picker_subtitle_multi",
+      "value": "可多选群发 · 并行上限 3 台"
+    },
+    {
+      "name": "picker_title_single",
+      "value": "选择受信任设备"
+    },
+    {
+      "name": "picker_subtitle_single",
+      "value": "自动化仅发往受信任设备"
+    },
+    {
+      "name": "picker_empty_multi",
+      "value": "暂无在线设备。请确保对端已打开 AirLane 或 LocalSend，并连接同一局域网。"
+    },
+    {
+      "name": "picker_empty_single",
+      "value": "暂无受信任设备。无人值守接收与自动化功能需要信任设备；请只信任你控制的设备。"
+    },
+    {
+      "name": "picker_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "picker_confirm",
+      "value": "确定"
+    },
+    {
+      "name": "reject_bubble_title",
+      "value": "已拒绝接收请求"
+    },
+    {
+      "name": "reject_bubble_subtitle",
+      "value": "%s · 仅信任设备可发送"
+    },
+    {
+      "name": "reject_bubble_trust",
+      "value": "去信任"
+    },
+    {
+      "name": "home_rename_chip",
+      "value": "改名"
+    },
+    {
+      "name": "home_quick_multiselect",
+      "value": "多选群发"
+    },
+    {
+      "name": "home_sec_online",
+      "value": "在线设备（%d）"
+    },
+    {
+      "name": "home_empty_rescan",
+      "value": "重新扫描"
+    },
+    {
+      "name": "home_empty_manual",
+      "value": "手动添加"
+    },
+    {
+      "name": "home_manual_title",
+      "value": "手动添加设备"
+    },
+    {
+      "name": "home_manual_hint",
+      "value": "录入对端 IP、端口与完整指纹；连接时指纹自比校验，失配即断连"
+    },
+    {
+      "name": "home_manual_address",
+      "value": "IP 地址"
+    },
+    {
+      "name": "home_manual_port",
+      "value": "端口"
+    },
+    {
+      "name": "home_manual_fingerprint",
+      "value": "完整指纹（64 位十六进制）"
+    },
+    {
+      "name": "home_manual_add",
+      "value": "添加"
+    },
+    {
+      "name": "manual_err_address",
+      "value": "IP 地址格式不正确"
+    },
+    {
+      "name": "manual_err_port",
+      "value": "端口需为 1-65535 的整数"
+    },
+    {
+      "name": "manual_err_fingerprint",
+      "value": "指纹需为 64 位十六进制"
+    },
+    {
+      "name": "home_manual_ok",
+      "value": "设备已添加"
+    },
+    {
+      "name": "home_manual_failed",
+      "value": "添加失败"
+    },
+    {
+      "name": "home_selbar_count",
+      "value": "已选 %d 台"
+    },
+    {
+      "name": "home_selbar_send",
+      "value": "发送"
+    },
+    {
+      "name": "home_device_offline_toast",
+      "value": "设备离线 · 上线后可发送"
+    },
+    {
+      "name": "home_footer_gate",
+      "value": "接收门卫：%s"
+    },
+    {
+      "name": "home_footer_pin_on",
+      "value": "接收 PIN 已开启"
+    },
+    {
+      "name": "home_footer_pin_off",
+      "value": "接收 PIN 未设置"
+    },
+    {
+      "name": "gate_full_access",
+      "value": "完全访问"
+    },
+    {
+      "name": "gate_ask",
+      "value": "每次询问"
+    },
+    {
+      "name": "gate_trusted_only",
+      "value": "仅信任设备"
+    },
+    {
+      "name": "gate_off",
+      "value": "关闭"
+    },
+    {
+      "name": "home_engine_error",
+      "value": "引擎异常"
+    },
+    {
+      "name": "home_rename_saved",
+      "value": "设备名已更新"
+    },
+    {
+      "name": "compose_title",
+      "value": "发送"
+    },
+    {
+      "name": "compose_add_device",
+      "value": "添加设备"
+    },
+    {
+      "name": "compose_no_target",
+      "value": "尚未选择目标设备"
+    },
+    {
+      "name": "compose_tab_file",
+      "value": "文件"
+    },
+    {
+      "name": "compose_tab_text",
+      "value": "文本"
+    },
+    {
+      "name": "compose_pick_files",
+      "value": "选择文件"
+    },
+    {
+      "name": "compose_file_empty",
+      "value": "尚未选择文件"
+    },
+    {
+      "name": "compose_text_placeholder",
+      "value": "输入要发送的文本"
+    },
+    {
+      "name": "compose_text_hint",
+      "value": "以 clipboard.txt 负载发送（text/plain）"
+    },
+    {
+      "name": "compose_summary_files",
+      "value": "%d 个文件 · %s"
+    },
+    {
+      "name": "compose_summary_text",
+      "value": "文本 · %d 字 → clipboard.txt"
+    },
+    {
+      "name": "compose_summary_batch",
+      "value": "群发 %d 台"
+    },
+    {
+      "name": "compose_send",
+      "value": "发送"
+    },
+    {
+      "name": "batch_title",
+      "value": "批次传输"
+    },
+    {
+      "name": "batch_queue_note",
+      "value": "并行上限 3 台，超出排队"
+    },
+    {
+      "name": "batch_chip_sending",
+      "value": "发送中"
+    },
+    {
+      "name": "batch_chip_all_success",
+      "value": "全部成功"
+    },
+    {
+      "name": "batch_chip_all_failed",
+      "value": "全部失败"
+    },
+    {
+      "name": "batch_chip_partial",
+      "value": "部分成功 %d/%d"
+    },
+    {
+      "name": "batch_state_queued",
+      "value": "排队中 · 等待并行槽位"
+    },
+    {
+      "name": "batch_state_sending",
+      "value": "发送中 %d%% · %s"
+    },
+    {
+      "name": "batch_state_success",
+      "value": "发送成功"
+    },
+    {
+      "name": "batch_state_failed",
+      "value": "失败 · %s"
+    },
+    {
+      "name": "batch_state_cancelled",
+      "value": "已取消"
+    },
+    {
+      "name": "batch_state_declined",
+      "value": "已拒绝"
+    },
+    {
+      "name": "batch_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "batch_retry",
+      "value": "重试"
+    },
+    {
+      "name": "batch_cancel_all",
+      "value": "全部取消"
+    },
+    {
+      "name": "batch_done",
+      "value": "完成"
+    },
+    {
+      "name": "batch_view_result",
+      "value": "查看结果"
+    },
+    {
+      "name": "batch_cancel_local",
+      "value": "已本地撤销（未发远端）"
+    },
+    {
+      "name": "batch_cancel_remote",
+      "value": "已发取消请求"
+    },
+    {
+      "name": "batch_cancel_rejected",
+      "value": "该会话已结束，无法取消"
+    },
+    {
+      "name": "batch_retry_unavailable",
+      "value": "无可重试规格"
+    },
+    {
+      "name": "batch_peer_multi",
+      "value": "%d 台设备"
+    },
+    {
+      "name": "batch_partial_reason",
+      "value": "部分成功 %d/%d"
+    },
+    {
+      "name": "receive_title",
+      "value": "接收中"
+    },
+    {
+      "name": "receive_live_badge",
+      "value": "实况窗同步中"
+    },
+    {
+      "name": "receive_from",
+      "value": "来自 %s"
+    },
+    {
+      "name": "receive_peer_meta",
+      "value": "%s · %d 个文件 · %s"
+    },
+    {
+      "name": "receive_lock_hint",
+      "value": "系统实况窗正在同步进度"
+    },
+    {
+      "name": "receive_note",
+      "value": "返回不中断接收 · 接收中无取消（入站取消由对端发起）"
+    },
+    {
+      "name": "done_receive_title",
+      "value": "接收完成"
+    },
+    {
+      "name": "done_send_title",
+      "value": "发送完成"
+    },
+    {
+      "name": "done_failed_title",
+      "value": "传输失败"
+    },
+    {
+      "name": "done_file_count",
+      "value": "%d 个文件"
+    },
+    {
+      "name": "done_saved_badge",
+      "value": "已保存到 Download/AirLane"
+    },
+    {
+      "name": "done_renamed_title",
+      "value": "同名冲突自动重命名"
+    },
+    {
+      "name": "done_renamed_line",
+      "value": "%s → %s"
+    },
+    {
+      "name": "done_retry",
+      "value": "重试"
+    },
+    {
+      "name": "done_view_history",
+      "value": "查看历史"
+    },
+    {
+      "name": "done_done",
+      "value": "完成"
+    },
+    {
+      "name": "history_clear",
+      "value": "清空"
+    },
+    {
+      "name": "history_clear_incoming_title",
+      "value": "清除已接收历史记录？"
+    },
+    {
+      "name": "history_clear_incoming_message",
+      "value": "仅清除接收方向的本地记录，不影响已保存的文件。"
+    },
+    {
+      "name": "history_clear_outgoing_title",
+      "value": "清除已发送历史记录？"
+    },
+    {
+      "name": "history_clear_outgoing_message",
+      "value": "仅清除发送方向的本地记录，不影响已发送的文件。"
+    },
+    {
+      "name": "history_cleared",
+      "value": "历史记录已清空"
+    },
+    {
+      "name": "history_dir_incoming",
+      "value": "接收"
+    },
+    {
+      "name": "history_dir_outgoing",
+      "value": "发送"
+    },
+    {
+      "name": "history_search_placeholder",
+      "value": "搜索文件名或设备名"
+    },
+    {
+      "name": "history_time_all",
+      "value": "全部"
+    },
+    {
+      "name": "history_time_today",
+      "value": "今天"
+    },
+    {
+      "name": "history_time_week",
+      "value": "近 7 天"
+    },
+    {
+      "name": "history_type_all",
+      "value": "全部"
+    },
+    {
+      "name": "history_type_image",
+      "value": "图片"
+    },
+    {
+      "name": "history_type_video",
+      "value": "视频"
+    },
+    {
+      "name": "history_type_document",
+      "value": "文档"
+    },
+    {
+      "name": "history_type_archive",
+      "value": "压缩包"
+    },
+    {
+      "name": "history_type_clipboard",
+      "value": "剪贴板"
+    },
+    {
+      "name": "history_from_prefix",
+      "value": "来自"
+    },
+    {
+      "name": "history_to_prefix",
+      "value": "发往"
+    },
+    {
+      "name": "history_filter_empty_title",
+      "value": "暂无匹配记录"
+    },
+    {
+      "name": "history_filter_empty_hint",
+      "value": "调整搜索词或筛选条件试试"
+    },
+    {
+      "name": "history_retry",
+      "value": "重试"
+    },
+    {
+      "name": "history_retry_started",
+      "value": "重试已入队"
+    },
+    {
+      "name": "history_retry_unavailable",
+      "value": "无可重试规格"
+    },
+    {
+      "name": "settings_group_gate",
+      "value": "接收门卫"
+    },
+    {
+      "name": "gate_full_access_desc",
+      "value": "任何设备无需确认直接接收"
+    },
+    {
+      "name": "gate_ask_desc",
+      "value": "未信任设备需确认后接收"
+    },
+    {
+      "name": "gate_trusted_only_desc",
+      "value": "仅受信任设备可发送"
+    },
+    {
+      "name": "gate_off_desc",
+      "value": "拒绝所有接收请求"
+    },
+    {
+      "name": "settings_group_security",
+      "value": "安全"
+    },
+    {
+      "name": "settings_receive_pin",
+      "value": "接收 PIN"
+    },
+    {
+      "name": "settings_pin_on",
+      "value": "已开启"
+    },
+    {
+      "name": "settings_pin_off",
+      "value": "未设置"
+    },
+    {
+      "name": "settings_trust_manage",
+      "value": "信任设备管理"
+    },
+    {
+      "name": "settings_trust_summary",
+      "value": "%d 台受信任 · %d 台已记 PIN"
+    },
+    {
+      "name": "settings_group_notify",
+      "value": "通知"
+    },
+    {
+      "name": "settings_notify_request",
+      "value": "接收请求通知"
+    },
+    {
+      "name": "settings_notify_complete",
+      "value": "传输完成通知"
+    },
+    {
+      "name": "settings_notify_fail",
+      "value": "传输失败通知"
+    },
+    {
+      "name": "settings_group_general",
+      "value": "通用"
+    },
+    {
+      "name": "settings_device_name",
+      "value": "设备名"
+    },
+    {
+      "name": "settings_language",
+      "value": "语言"
+    },
+    {
+      "name": "settings_language_zh",
+      "value": "简体中文"
+    },
+    {
+      "name": "settings_language_en",
+      "value": "English"
+    },
+    {
+      "name": "settings_language_changed",
+      "value": "语言已切换"
+    },
+    {
+      "name": "settings_version",
+      "value": "版本"
+    },
+    {
+      "name": "settings_protocol",
+      "value": "协议版本"
+    },
+    {
+      "name": "settings_protocol_value",
+      "value": "LocalSend v2.2 兼容"
+    },
+    {
+      "name": "settings_opensource",
+      "value": "开源声明"
+    },
+    {
+      "name": "settings_opensource_title",
+      "value": "开源声明"
+    },
+    {
+      "name": "settings_opensource_message",
+      "value": "AirLane 以 MIT 许可发布；LocalSend 协议参考归属见 NOTICE。"
+    },
+    {
+      "name": "settings_saved",
+      "value": "设置已保存"
+    },
+    {
+      "name": "settings_background_note",
+      "value": "前台使用期全程监听；传输期实况窗持续更新；空闲后台不承诺常收，依赖通知点按唤起。"
+    },
+    {
+      "name": "pin_title",
+      "value": "设置接收 PIN"
+    },
+    {
+      "name": "pin_new_placeholder",
+      "value": "新 PIN（4-16 位数字）"
+    },
+    {
+      "name": "pin_confirm_placeholder",
+      "value": "确认新 PIN"
+    },
+    {
+      "name": "pin_save",
+      "value": "保存"
+    },
+    {
+      "name": "pin_disable",
+      "value": "关闭 PIN"
+    },
+    {
+      "name": "pin_err_length",
+      "value": "PIN 须为 4-16 位数字"
+    },
+    {
+      "name": "pin_err_mismatch",
+      "value": "两次输入不一致"
+    },
+    {
+      "name": "pin_err_empty",
+      "value": "空保存请使用关闭 PIN 钮"
+    },
+    {
+      "name": "pin_saved",
+      "value": "PIN 已安全存储于系统 Asset"
+    },
+    {
+      "name": "pin_disabled",
+      "value": "接收 PIN 已关闭"
+    },
+    {
+      "name": "pin_already_off",
+      "value": "接收 PIN 已是关闭状态"
+    },
+    {
+      "name": "pin_disable_confirm_title",
+      "value": "关闭接收 PIN？"
+    },
+    {
+      "name": "pin_disable_confirm_message",
+      "value": "关闭后发送方可无需 PIN 直接上传。"
+    },
+    {
+      "name": "pin_note",
+      "value": "PIN 存储于系统 Asset（设备锁绑定）；修改后旧 PIN 立即失效，对端已记住的 PIN 自动作废需重记。"
+    },
+    {
+      "name": "trust_title",
+      "value": "信任与 PIN 管理"
+    },
+    {
+      "name": "trust_group_trusted",
+      "value": "受信任设备"
+    },
+    {
+      "name": "trust_group_pinned",
+      "value": "已记住 PIN 的设备"
+    },
+    {
+      "name": "trust_empty",
+      "value": "暂无受信任设备。无人值守接收与自动化功能需要信任设备；请只信任你控制的设备。"
+    },
+    {
+      "name": "trust_pinned_empty",
+      "value": "暂无已记住的 PIN。向开启 PIN 的对端发送时可勾选记住。"
+    },
+    {
+      "name": "trust_pin_clear",
+      "value": "清除"
+    },
+    {
+      "name": "trust_pin_cleared",
+      "value": "PIN 记忆已清除"
+    },
+    {
+      "name": "trust_note",
+      "value": "信任与 PIN 记忆相互独立；对端改 PIN 后发送遇 401 自动作废记忆并重新弹窗。管理面不显示 PIN 值。"
+    },
+    {
+      "name": "detail_title",
+      "value": "设备详情"
+    },
+    {
+      "name": "detail_send",
+      "value": "发送文件"
+    },
+    {
+      "name": "detail_offline_hint",
+      "value": "设备离线 · 上线后可发送"
+    },
+    {
+      "name": "detail_group_attrs",
+      "value": "属性"
+    },
+    {
+      "name": "detail_note_name",
+      "value": "备注名"
+    },
+    {
+      "name": "detail_note_unset",
+      "value": "未设置"
+    },
+    {
+      "name": "detail_favorite",
+      "value": "收藏"
+    },
+    {
+      "name": "detail_trust",
+      "value": "信任"
+    },
+    {
+      "name": "detail_pin",
+      "value": "对端 PIN"
+    },
+    {
+      "name": "detail_pin_remembered",
+      "value": "已记住 PIN · 不显示 PIN 值"
+    },
+    {
+      "name": "detail_pin_unknown",
+      "value": "未知"
+    },
+    {
+      "name": "detail_group_conn",
+      "value": "连接信息"
+    },
+    {
+      "name": "detail_conn_address",
+      "value": "地址"
+    },
+    {
+      "name": "detail_conn_protocol",
+      "value": "协议"
+    },
+    {
+      "name": "detail_conn_protocol_value",
+      "value": "HTTPS · LocalSend v2"
+    },
+    {
+      "name": "detail_conn_type",
+      "value": "设备类型"
+    },
+    {
+      "name": "detail_conn_fingerprint",
+      "value": "指纹"
+    },
+    {
+      "name": "detail_copy",
+      "value": "复制"
+    },
+    {
+      "name": "detail_copied",
+      "value": "指纹已复制"
+    },
+    {
+      "name": "detail_note",
+      "value": "取消信任不影响已记住的 PIN；PIN 记忆按设备指纹保存。"
+    },
+    {
+      "name": "notify_request_title",
+      "value": "接收请求"
+    },
+    {
+      "name": "notify_request_text",
+      "value": "%s 请求发送 %d 个文件"
+    },
+    {
+      "name": "notify_accept",
+      "value": "接受"
+    },
+    {
+      "name": "notify_reject",
+      "value": "拒绝"
+    },
+    {
+      "name": "notify_result_completed",
+      "value": "传输完成"
+    },
+    {
+      "name": "notify_result_failed",
+      "value": "传输失败"
+    },
+    {
+      "name": "notify_result_cancelled",
+      "value": "传输已取消"
+    },
+    {
+      "name": "notify_result_summary",
+      "value": "%s · %d 个文件"
+    },
+    {
+      "name": "notify_timeout",
+      "value": "已超时自动拒绝"
+    },
+    {
+      "name": "liveview_receiving",
+      "value": "接收中"
+    },
+    {
+      "name": "liveview_sending",
+      "value": "发送中"
+    },
+    {
+      "name": "liveview_receiving_progress",
+      "value": "接收中 %d%%"
+    },
+    {
+      "name": "liveview_sending_progress",
+      "value": "发送中 %d%%"
+    },
+    {
+      "name": "liveview_complete",
+      "value": "传输完成"
+    },
+    {
+      "name": "liveview_failed",
+      "value": "传输失败"
+    },
+    {
+      "name": "liveview_peer_files",
+      "value": "%s · %d 个文件"
+    },
+    {
+      "name": "menu_running_title",
+      "value": "AirLane 运行中"
+    },
+    {
+      "name": "menu_running_text",
+      "value": "%d 台设备在线 · 点按打开"
+    },
+    {
+      "name": "receive_reject_toast",
+      "value": "已拒绝该接收请求"
+    },
+    {
+      "name": "peer_pin_cancel_toast",
+      "value": "已取消发送"
     }
   ]
 }

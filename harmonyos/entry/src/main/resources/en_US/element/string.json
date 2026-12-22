@@ -47,6 +47,1002 @@
     {
       "name": "share_extension_desc",
       "value": "Receive shared text and files for AirLane transfer PoC"
+    },
+    {
+      "name": "app_name",
+      "value": "AirLane"
+    },
+    {
+      "name": "tab_home",
+      "value": "Devices"
+    },
+    {
+      "name": "tab_history",
+      "value": "History"
+    },
+    {
+      "name": "tab_settings",
+      "value": "Settings"
+    },
+    {
+      "name": "home_subtitle",
+      "value": "Port 53317 · LocalSend v2.2 compatible"
+    },
+    {
+      "name": "home_empty_title",
+      "value": "No devices found"
+    },
+    {
+      "name": "home_empty_hint_lan",
+      "value": "Both devices must be on the same local network"
+    },
+    {
+      "name": "home_empty_hint_app",
+      "value": "Make sure AirLane or LocalSend is open on the other device"
+    },
+    {
+      "name": "history_subtitle",
+      "value": "Incoming and outgoing transfer records"
+    },
+    {
+      "name": "history_empty_title",
+      "value": "No transfers yet"
+    },
+    {
+      "name": "history_empty_hint",
+      "value": "Finished transfers will appear here"
+    },
+    {
+      "name": "settings_group_about",
+      "value": "About"
+    },
+    {
+      "name": "settings_dev_console",
+      "value": "Developer test bench"
+    },
+    {
+      "name": "settings_dev_console_desc",
+      "value": "Protocol and transfer verification surface"
+    },
+    {
+      "name": "device_online",
+      "value": "Online"
+    },
+    {
+      "name": "device_offline",
+      "value": "Offline"
+    },
+    {
+      "name": "badge_completed",
+      "value": "Success"
+    },
+    {
+      "name": "badge_failed",
+      "value": "Failed"
+    },
+    {
+      "name": "badge_cancelled",
+      "value": "Cancelled"
+    },
+    {
+      "name": "badge_declined",
+      "value": "Declined"
+    },
+    {
+      "name": "receive_confirm_title",
+      "value": "Receive request"
+    },
+    {
+      "name": "receive_confirm_subtitle",
+      "value": "%s wants to send you content"
+    },
+    {
+      "name": "receive_confirm_reject",
+      "value": "Reject"
+    },
+    {
+      "name": "receive_confirm_accept",
+      "value": "Accept"
+    },
+    {
+      "name": "peer_pin_title",
+      "value": "PIN required"
+    },
+    {
+      "name": "peer_pin_message",
+      "value": "%s requires a PIN before receiving. Enter the PIN to retry the transfer."
+    },
+    {
+      "name": "peer_pin_placeholder",
+      "value": "Enter PIN"
+    },
+    {
+      "name": "peer_pin_error",
+      "value": "Incorrect PIN"
+    },
+    {
+      "name": "peer_pin_remember",
+      "value": "Remember this device's PIN"
+    },
+    {
+      "name": "peer_pin_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "peer_pin_send",
+      "value": "Send"
+    },
+    {
+      "name": "confirm_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "confirm_ok",
+      "value": "OK"
+    },
+    {
+      "name": "confirm_untrust_title",
+      "value": "Remove trust?"
+    },
+    {
+      "name": "confirm_untrust_message",
+      "value": "This device will no longer be trusted. Its remembered PIN will be kept."
+    },
+    {
+      "name": "rename_self_title",
+      "value": "Change device name"
+    },
+    {
+      "name": "rename_peer_title",
+      "value": "Change note name"
+    },
+    {
+      "name": "rename_self_hint",
+      "value": "Other devices will see this name (announce alias)"
+    },
+    {
+      "name": "rename_peer_hint",
+      "value": "Local display only · overrides the peer's alias"
+    },
+    {
+      "name": "rename_self_fallback",
+      "value": "My HarmonyOS device"
+    },
+    {
+      "name": "rename_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "rename_save",
+      "value": "Save"
+    },
+    {
+      "name": "picker_title_multi",
+      "value": "Select target devices"
+    },
+    {
+      "name": "picker_subtitle_multi",
+      "value": "Multi-select for batch send · up to 3 in parallel"
+    },
+    {
+      "name": "picker_title_single",
+      "value": "Select a trusted device"
+    },
+    {
+      "name": "picker_subtitle_single",
+      "value": "Automation sends only to trusted devices"
+    },
+    {
+      "name": "picker_empty_multi",
+      "value": "No online devices. Make sure AirLane or LocalSend is open on the other device and both are on the same local network."
+    },
+    {
+      "name": "picker_empty_single",
+      "value": "No trusted devices. Unattended receiving and automation require trusted devices; only trust devices you control."
+    },
+    {
+      "name": "picker_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "picker_confirm",
+      "value": "OK"
+    },
+    {
+      "name": "reject_bubble_title",
+      "value": "Receive request rejected"
+    },
+    {
+      "name": "reject_bubble_subtitle",
+      "value": "%s · trusted devices only"
+    },
+    {
+      "name": "reject_bubble_trust",
+      "value": "Trust this device"
+    },
+    {
+      "name": "home_rename_chip",
+      "value": "Rename"
+    },
+    {
+      "name": "home_quick_multiselect",
+      "value": "Multi-select send"
+    },
+    {
+      "name": "home_sec_online",
+      "value": "Online devices (%d)"
+    },
+    {
+      "name": "home_empty_rescan",
+      "value": "Rescan"
+    },
+    {
+      "name": "home_empty_manual",
+      "value": "Add manually"
+    },
+    {
+      "name": "home_manual_title",
+      "value": "Add device manually"
+    },
+    {
+      "name": "home_manual_hint",
+      "value": "Enter the peer IP, port and full fingerprint. The fingerprint is verified on connect; a mismatch disconnects."
+    },
+    {
+      "name": "home_manual_address",
+      "value": "IP address"
+    },
+    {
+      "name": "home_manual_port",
+      "value": "Port"
+    },
+    {
+      "name": "home_manual_fingerprint",
+      "value": "Full fingerprint (64 hex chars)"
+    },
+    {
+      "name": "home_manual_add",
+      "value": "Add"
+    },
+    {
+      "name": "manual_err_address",
+      "value": "Invalid IP address format"
+    },
+    {
+      "name": "manual_err_port",
+      "value": "Port must be an integer in 1-65535"
+    },
+    {
+      "name": "manual_err_fingerprint",
+      "value": "Fingerprint must be 64 hex characters"
+    },
+    {
+      "name": "home_manual_ok",
+      "value": "Device added"
+    },
+    {
+      "name": "home_manual_failed",
+      "value": "Add failed"
+    },
+    {
+      "name": "home_selbar_count",
+      "value": "%d selected"
+    },
+    {
+      "name": "home_selbar_send",
+      "value": "Send"
+    },
+    {
+      "name": "home_device_offline_toast",
+      "value": "Device offline · available when online"
+    },
+    {
+      "name": "home_footer_gate",
+      "value": "Receive gate: %s"
+    },
+    {
+      "name": "home_footer_pin_on",
+      "value": "Receive PIN on"
+    },
+    {
+      "name": "home_footer_pin_off",
+      "value": "Receive PIN not set"
+    },
+    {
+      "name": "gate_full_access",
+      "value": "Full access"
+    },
+    {
+      "name": "gate_ask",
+      "value": "Ask every time"
+    },
+    {
+      "name": "gate_trusted_only",
+      "value": "Trusted only"
+    },
+    {
+      "name": "gate_off",
+      "value": "Off"
+    },
+    {
+      "name": "home_engine_error",
+      "value": "Engine error"
+    },
+    {
+      "name": "home_rename_saved",
+      "value": "Device name updated"
+    },
+    {
+      "name": "compose_title",
+      "value": "Send"
+    },
+    {
+      "name": "compose_add_device",
+      "value": "Add device"
+    },
+    {
+      "name": "compose_no_target",
+      "value": "No target device selected"
+    },
+    {
+      "name": "compose_tab_file",
+      "value": "Files"
+    },
+    {
+      "name": "compose_tab_text",
+      "value": "Text"
+    },
+    {
+      "name": "compose_pick_files",
+      "value": "Select files"
+    },
+    {
+      "name": "compose_file_empty",
+      "value": "No files selected"
+    },
+    {
+      "name": "compose_text_placeholder",
+      "value": "Enter text to send"
+    },
+    {
+      "name": "compose_text_hint",
+      "value": "Sent as clipboard.txt payload (text/plain)"
+    },
+    {
+      "name": "compose_summary_files",
+      "value": "%d files · %s"
+    },
+    {
+      "name": "compose_summary_text",
+      "value": "Text · %d chars → clipboard.txt"
+    },
+    {
+      "name": "compose_summary_batch",
+      "value": "Batch to %d devices"
+    },
+    {
+      "name": "compose_send",
+      "value": "Send"
+    },
+    {
+      "name": "batch_title",
+      "value": "Batch transfer"
+    },
+    {
+      "name": "batch_queue_note",
+      "value": "Up to 3 in parallel, others queued"
+    },
+    {
+      "name": "batch_chip_sending",
+      "value": "Sending"
+    },
+    {
+      "name": "batch_chip_all_success",
+      "value": "All succeeded"
+    },
+    {
+      "name": "batch_chip_all_failed",
+      "value": "All failed"
+    },
+    {
+      "name": "batch_chip_partial",
+      "value": "Partial %d/%d"
+    },
+    {
+      "name": "batch_state_queued",
+      "value": "Queued · waiting for slot"
+    },
+    {
+      "name": "batch_state_sending",
+      "value": "Sending %d%% · %s"
+    },
+    {
+      "name": "batch_state_success",
+      "value": "Sent"
+    },
+    {
+      "name": "batch_state_failed",
+      "value": "Failed · %s"
+    },
+    {
+      "name": "batch_state_cancelled",
+      "value": "Cancelled"
+    },
+    {
+      "name": "batch_state_declined",
+      "value": "Declined"
+    },
+    {
+      "name": "batch_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "batch_retry",
+      "value": "Retry"
+    },
+    {
+      "name": "batch_cancel_all",
+      "value": "Cancel all"
+    },
+    {
+      "name": "batch_done",
+      "value": "Done"
+    },
+    {
+      "name": "batch_view_result",
+      "value": "View result"
+    },
+    {
+      "name": "batch_cancel_local",
+      "value": "Cancelled locally (no remote request)"
+    },
+    {
+      "name": "batch_cancel_remote",
+      "value": "Cancel request sent"
+    },
+    {
+      "name": "batch_cancel_rejected",
+      "value": "Session already ended, cannot cancel"
+    },
+    {
+      "name": "batch_retry_unavailable",
+      "value": "No retryable spec"
+    },
+    {
+      "name": "batch_peer_multi",
+      "value": "%d devices"
+    },
+    {
+      "name": "batch_partial_reason",
+      "value": "Partial success %d/%d"
+    },
+    {
+      "name": "receive_title",
+      "value": "Receiving"
+    },
+    {
+      "name": "receive_live_badge",
+      "value": "Live view syncing"
+    },
+    {
+      "name": "receive_from",
+      "value": "From %s"
+    },
+    {
+      "name": "receive_peer_meta",
+      "value": "%s · %d files · %s"
+    },
+    {
+      "name": "receive_lock_hint",
+      "value": "System live view is syncing progress"
+    },
+    {
+      "name": "receive_note",
+      "value": "Back does not interrupt · no cancel while receiving (peer initiates)"
+    },
+    {
+      "name": "done_receive_title",
+      "value": "Receive complete"
+    },
+    {
+      "name": "done_send_title",
+      "value": "Send complete"
+    },
+    {
+      "name": "done_failed_title",
+      "value": "Transfer failed"
+    },
+    {
+      "name": "done_file_count",
+      "value": "%d files"
+    },
+    {
+      "name": "done_saved_badge",
+      "value": "Saved to Download/AirLane"
+    },
+    {
+      "name": "done_renamed_title",
+      "value": "Auto-renamed on name conflict"
+    },
+    {
+      "name": "done_renamed_line",
+      "value": "%s → %s"
+    },
+    {
+      "name": "done_retry",
+      "value": "Retry"
+    },
+    {
+      "name": "done_view_history",
+      "value": "View history"
+    },
+    {
+      "name": "done_done",
+      "value": "Done"
+    },
+    {
+      "name": "history_clear",
+      "value": "Clear"
+    },
+    {
+      "name": "history_clear_incoming_title",
+      "value": "Clear received history?"
+    },
+    {
+      "name": "history_clear_incoming_message",
+      "value": "Only local records in the received direction are cleared. Saved files are not affected."
+    },
+    {
+      "name": "history_clear_outgoing_title",
+      "value": "Clear sent history?"
+    },
+    {
+      "name": "history_clear_outgoing_message",
+      "value": "Only local records in the sent direction are cleared. Sent files are not affected."
+    },
+    {
+      "name": "history_cleared",
+      "value": "History cleared"
+    },
+    {
+      "name": "history_dir_incoming",
+      "value": "Received"
+    },
+    {
+      "name": "history_dir_outgoing",
+      "value": "Sent"
+    },
+    {
+      "name": "history_search_placeholder",
+      "value": "Search file or device name"
+    },
+    {
+      "name": "history_time_all",
+      "value": "All"
+    },
+    {
+      "name": "history_time_today",
+      "value": "Today"
+    },
+    {
+      "name": "history_time_week",
+      "value": "Last 7 days"
+    },
+    {
+      "name": "history_type_all",
+      "value": "All"
+    },
+    {
+      "name": "history_type_image",
+      "value": "Images"
+    },
+    {
+      "name": "history_type_video",
+      "value": "Videos"
+    },
+    {
+      "name": "history_type_document",
+      "value": "Documents"
+    },
+    {
+      "name": "history_type_archive",
+      "value": "Archives"
+    },
+    {
+      "name": "history_type_clipboard",
+      "value": "Clipboard"
+    },
+    {
+      "name": "history_from_prefix",
+      "value": "From"
+    },
+    {
+      "name": "history_to_prefix",
+      "value": "To"
+    },
+    {
+      "name": "history_filter_empty_title",
+      "value": "No matching records"
+    },
+    {
+      "name": "history_filter_empty_hint",
+      "value": "Adjust the search or filters"
+    },
+    {
+      "name": "history_retry",
+      "value": "Retry"
+    },
+    {
+      "name": "history_retry_started",
+      "value": "Retry queued"
+    },
+    {
+      "name": "history_retry_unavailable",
+      "value": "No retryable spec"
+    },
+    {
+      "name": "settings_group_gate",
+      "value": "Receive gate"
+    },
+    {
+      "name": "gate_full_access_desc",
+      "value": "Any device can send without confirmation"
+    },
+    {
+      "name": "gate_ask_desc",
+      "value": "Untrusted devices need confirmation"
+    },
+    {
+      "name": "gate_trusted_only_desc",
+      "value": "Only trusted devices can send"
+    },
+    {
+      "name": "gate_off_desc",
+      "value": "Reject all incoming requests"
+    },
+    {
+      "name": "settings_group_security",
+      "value": "Security"
+    },
+    {
+      "name": "settings_receive_pin",
+      "value": "Receive PIN"
+    },
+    {
+      "name": "settings_pin_on",
+      "value": "Enabled"
+    },
+    {
+      "name": "settings_pin_off",
+      "value": "Not set"
+    },
+    {
+      "name": "settings_trust_manage",
+      "value": "Trusted devices"
+    },
+    {
+      "name": "settings_trust_summary",
+      "value": "%d trusted · %d PIN remembered"
+    },
+    {
+      "name": "settings_group_notify",
+      "value": "Notifications"
+    },
+    {
+      "name": "settings_notify_request",
+      "value": "Incoming request notifications"
+    },
+    {
+      "name": "settings_notify_complete",
+      "value": "Transfer complete notifications"
+    },
+    {
+      "name": "settings_notify_fail",
+      "value": "Transfer failed notifications"
+    },
+    {
+      "name": "settings_group_general",
+      "value": "General"
+    },
+    {
+      "name": "settings_device_name",
+      "value": "Device name"
+    },
+    {
+      "name": "settings_language",
+      "value": "Language"
+    },
+    {
+      "name": "settings_language_zh",
+      "value": "简体中文"
+    },
+    {
+      "name": "settings_language_en",
+      "value": "English"
+    },
+    {
+      "name": "settings_language_changed",
+      "value": "Language switched"
+    },
+    {
+      "name": "settings_version",
+      "value": "Version"
+    },
+    {
+      "name": "settings_protocol",
+      "value": "Protocol"
+    },
+    {
+      "name": "settings_protocol_value",
+      "value": "LocalSend v2.2 compatible"
+    },
+    {
+      "name": "settings_opensource",
+      "value": "Open source licenses"
+    },
+    {
+      "name": "settings_opensource_title",
+      "value": "Open source licenses"
+    },
+    {
+      "name": "settings_opensource_message",
+      "value": "AirLane is released under the MIT license. LocalSend protocol reference attributions are listed in NOTICE."
+    },
+    {
+      "name": "settings_saved",
+      "value": "Settings saved"
+    },
+    {
+      "name": "settings_background_note",
+      "value": "Listening while the app is in use; the live view keeps updating during transfers. Idle background reception is not guaranteed — tap a notification to wake the app."
+    },
+    {
+      "name": "pin_title",
+      "value": "Set receive PIN"
+    },
+    {
+      "name": "pin_new_placeholder",
+      "value": "New PIN (4-16 digits)"
+    },
+    {
+      "name": "pin_confirm_placeholder",
+      "value": "Confirm new PIN"
+    },
+    {
+      "name": "pin_save",
+      "value": "Save"
+    },
+    {
+      "name": "pin_disable",
+      "value": "Turn off PIN"
+    },
+    {
+      "name": "pin_err_length",
+      "value": "PIN must be 4-16 digits"
+    },
+    {
+      "name": "pin_err_mismatch",
+      "value": "Entries do not match"
+    },
+    {
+      "name": "pin_err_empty",
+      "value": "To clear the PIN, use Turn off PIN"
+    },
+    {
+      "name": "pin_saved",
+      "value": "PIN securely stored in system Asset"
+    },
+    {
+      "name": "pin_disabled",
+      "value": "Receive PIN turned off"
+    },
+    {
+      "name": "pin_already_off",
+      "value": "Receive PIN is already off"
+    },
+    {
+      "name": "pin_disable_confirm_title",
+      "value": "Turn off receive PIN?"
+    },
+    {
+      "name": "pin_disable_confirm_message",
+      "value": "After turning off, senders can upload without a PIN."
+    },
+    {
+      "name": "pin_note",
+      "value": "The PIN is stored in system Asset (bound to the device lock). Changing it invalidates the old PIN immediately; peers' remembered PINs are invalidated and must be re-entered."
+    },
+    {
+      "name": "trust_title",
+      "value": "Trust & PIN management"
+    },
+    {
+      "name": "trust_group_trusted",
+      "value": "Trusted devices"
+    },
+    {
+      "name": "trust_group_pinned",
+      "value": "Devices with remembered PIN"
+    },
+    {
+      "name": "trust_empty",
+      "value": "No trusted devices. Unattended reception and automation require trusted devices; only trust devices you control."
+    },
+    {
+      "name": "trust_pinned_empty",
+      "value": "No remembered PINs. Check remember when sending to a PIN-enabled peer."
+    },
+    {
+      "name": "trust_pin_clear",
+      "value": "Clear"
+    },
+    {
+      "name": "trust_pin_cleared",
+      "value": "PIN memory cleared"
+    },
+    {
+      "name": "trust_note",
+      "value": "Trust and PIN memory are independent. If a peer changes its PIN, a 401 on send invalidates the memory and re-prompts. PIN values are never shown here."
+    },
+    {
+      "name": "detail_title",
+      "value": "Device details"
+    },
+    {
+      "name": "detail_send",
+      "value": "Send files"
+    },
+    {
+      "name": "detail_offline_hint",
+      "value": "Device offline · Send when back online"
+    },
+    {
+      "name": "detail_group_attrs",
+      "value": "Attributes"
+    },
+    {
+      "name": "detail_note_name",
+      "value": "Note name"
+    },
+    {
+      "name": "detail_note_unset",
+      "value": "Not set"
+    },
+    {
+      "name": "detail_favorite",
+      "value": "Favorite"
+    },
+    {
+      "name": "detail_trust",
+      "value": "Trusted"
+    },
+    {
+      "name": "detail_pin",
+      "value": "Peer PIN"
+    },
+    {
+      "name": "detail_pin_remembered",
+      "value": "PIN remembered · Value never shown"
+    },
+    {
+      "name": "detail_pin_unknown",
+      "value": "Unknown"
+    },
+    {
+      "name": "detail_group_conn",
+      "value": "Connection info"
+    },
+    {
+      "name": "detail_conn_address",
+      "value": "Address"
+    },
+    {
+      "name": "detail_conn_protocol",
+      "value": "Protocol"
+    },
+    {
+      "name": "detail_conn_protocol_value",
+      "value": "HTTPS · LocalSend v2"
+    },
+    {
+      "name": "detail_conn_type",
+      "value": "Device type"
+    },
+    {
+      "name": "detail_conn_fingerprint",
+      "value": "Fingerprint"
+    },
+    {
+      "name": "detail_copy",
+      "value": "Copy"
+    },
+    {
+      "name": "detail_copied",
+      "value": "Fingerprint copied"
+    },
+    {
+      "name": "detail_note",
+      "value": "Untrusting doesn't affect a remembered PIN; PIN memory is stored per device fingerprint."
+    },
+    {
+      "name": "notify_request_title",
+      "value": "Receive request"
+    },
+    {
+      "name": "notify_request_text",
+      "value": "%s wants to send %d files"
+    },
+    {
+      "name": "notify_accept",
+      "value": "Accept"
+    },
+    {
+      "name": "notify_reject",
+      "value": "Reject"
+    },
+    {
+      "name": "notify_result_completed",
+      "value": "Transfer complete"
+    },
+    {
+      "name": "notify_result_failed",
+      "value": "Transfer failed"
+    },
+    {
+      "name": "notify_result_cancelled",
+      "value": "Transfer cancelled"
+    },
+    {
+      "name": "notify_result_summary",
+      "value": "%s · %d files"
+    },
+    {
+      "name": "notify_timeout",
+      "value": "Timed out, auto-rejected"
+    },
+    {
+      "name": "liveview_receiving",
+      "value": "Receiving"
+    },
+    {
+      "name": "liveview_sending",
+      "value": "Sending"
+    },
+    {
+      "name": "liveview_receiving_progress",
+      "value": "Receiving %d%%"
+    },
+    {
+      "name": "liveview_sending_progress",
+      "value": "Sending %d%%"
+    },
+    {
+      "name": "liveview_complete",
+      "value": "Transfer complete"
+    },
+    {
+      "name": "liveview_failed",
+      "value": "Transfer failed"
+    },
+    {
+      "name": "liveview_peer_files",
+      "value": "%s · %d files"
+    },
+    {
+      "name": "menu_running_title",
+      "value": "AirLane running"
+    },
+    {
+      "name": "menu_running_text",
+      "value": "%d devices online · Tap to open"
+    },
+    {
+      "name": "receive_reject_toast",
+      "value": "Receive request rejected"
+    },
+    {
+      "name": "peer_pin_cancel_toast",
+      "value": "Send cancelled"
     }
   ]
 }

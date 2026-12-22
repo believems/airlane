@@ -1,0 +1,41 @@
+import { describe, it, expect } from '@ohos/hypium';
+import { ConfirmCandidate, matchConfirmCandidate, receiveNavAction } from '../main/ets/ui/viewmodel/NavParams';
+
+/**
+ * 回链路由参数契约纯函数单测：通知动作钮决策确认卡匹配（sessionId 精确优先、
+ * 指纹回退）——同设备并发多 Ask 不串；接收回链导航去重（栈顶已在 S06 替换不叠 push）。
+ */
+export default function navParamsTest() {
+  describe('NavParamsTest', () => {
+    it('concurrentAsk_sameFingerprint_matchesBySessionId', 0, () => {
+      const candidates: ConfirmCandidate[] = [
+        { sessionId: 's-1', fingerprint: 'fp-a' },
+        { sessionId: 's-2', fingerprint: 'fp-a' }
+      ];
+      // sessionId 精确命中各自确认卡（同指纹并发两 Ask 不串）
+      expect(matchConfirmCandidate(candidates, 's-1', 'fp-a')).assertEqual(0);
+      expect(matchConfirmCandidate(candidates, 's-2', 'fp-a')).assertEqual(1);
+      // sessionId 精确优先于指纹（即便指纹不同也按 sessionId 命中）
+      expect(matchConfirmCandidate(candidates, 's-2', 'fp-z')).assertEqual(1);
+      // 无 sessionId→指纹回退首个挂起确认卡
+      expect(matchConfirmCandidate(candidates, '', 'fp-a')).assertEqual(0);
+      // sessionId 无命中→指纹回退
+      expect(matchConfirmCandidate(candidates, 's-unknown', 'fp-a')).assertEqual(0);
+      // 指纹亦无匹配→-1；空候选→-1
+      expect(matchConfirmCandidate(candidates, '', 'fp-z')).assertEqual(-1);
+      expect(matchConfirmCandidate(candidates, 's-unknown', 'fp-z')).assertEqual(-1);
+      expect(matchConfirmCandidate([], 's-1', 'fp-a')).assertEqual(-1);
+    });
+
+    it('receiveNavigation_noDuplicateStack', 0, () => {
+      // 空栈→push；栈顶已 S06→replace 去重（通知体已推 S06 再点接受不叠第二页）
+      expect(receiveNavAction([])).assertEqual('push');
+      expect(receiveNavAction(['ReceiveProgressPage'])).assertEqual('replace');
+      // 栈顶非 S06→push（S06 在更深层不触发去重，新会话正常入栈）
+      expect(receiveNavAction(['BatchPage'])).assertEqual('push');
+      expect(receiveNavAction(['ReceiveProgressPage', 'DonePage'])).assertEqual('push');
+      // S06 位于栈顶（其上有他页已 pop 回）→replace
+      expect(receiveNavAction(['BatchPage', 'ReceiveProgressPage'])).assertEqual('replace');
+    });
+  });
+}

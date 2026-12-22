@@ -1,13 +1,25 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { AppHost } from '../ui/AppHost';
 
 const DOMAIN = 0x0000;
 const TAG = 'AirLane';
 
+/**
+ * 产品入口：onWindowStageCreate 组装 AppHost（identity 装载+EngineRuntime.start
+ * 后台执行不阻塞 loadContent 首帧）+Index 挂载；onNewWant 回链分发（通知/实况窗/
+ * 卡片点击 want.parameters→AppHost 导航意图 S05/S06/S02，冷启动回链经 pendingWant
+ * 待装配就绪后补消费）；onForeground/onBackground 前后台桥供 NotifyGateway
+ * 前台/后台通知形态判定与覆盖层恢复。
+ */
 export default class EntryAbility extends UIAbility {
+  private host: AppHost | null = null;
+  private pendingWant: Want | null = null;
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onCreate');
+    // 冷启动回链（通知/实况窗拉起）：装配就绪后补消费
+    this.pendingWant = want;
   }
 
   onDestroy(): void {
@@ -15,14 +27,27 @@ export default class EntryAbility extends UIAbility {
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    // 通知/实况窗/服务卡片点击回链入口：parameters 携带来源与目标设备（PoC 打点）
-    hilog.info(DOMAIN, TAG, 'Ability onNewWant params=%{public}s', JSON.stringify(want.parameters));
+    const host: AppHost | null = this.host;
+    if (host !== null) {
+      host.handleWantRoute(want.parameters);
+    } else {
+      this.pendingWant = want;
+    }
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
-    // Main window is created, set main page for this ability
-    hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onWindowStageCreate');
-
+    const host: AppHost = new AppHost(this.context);
+    this.host = host;
+    AppHost.mount(host);
+    host.bootstrap().then((): void => {
+      const want: Want | null = this.pendingWant;
+      if (want !== null) {
+        this.pendingWant = null;
+        host.handleWantRoute(want.parameters);
+      }
+    }).catch((err: Error): void => {
+      hilog.error(DOMAIN, TAG, '引擎装配异常: %{public}s', err.message);
+    });
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, TAG, 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
@@ -33,17 +58,23 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
-    // Main window is destroyed, release UI related resources
-    hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onWindowStageDestroy');
+    const host: AppHost | null = this.host;
+    if (host !== null) {
+      host.dispose();
+    }
   }
 
   onForeground(): void {
-    // Ability has brought to foreground
-    hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onForeground');
+    const host: AppHost | null = this.host;
+    if (host !== null) {
+      host.setForeground(true);
+    }
   }
 
   onBackground(): void {
-    // Ability has back to background
-    hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onBackground');
+    const host: AppHost | null = this.host;
+    if (host !== null) {
+      host.setForeground(false);
+    }
   }
 }

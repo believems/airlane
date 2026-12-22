@@ -425,6 +425,208 @@ history）重命名入宪。
   引擎级全局序号各自单源，阶段 2 不交互（接线归 UI 装配批）。
 - 执行席逐任务落地后回补被跨模块消费的私有辅助符号（仅当跨模块消费时入宪）。
 
+## 鸿蒙域阶段 3 命名（核心收发）
+
+阶段 3 核心收发全批命名一次入宪，全部为技术标识（英文直白），无航空
+隐喻词。三段分层：`runtime/` 装配编排层（逻辑 host 单测可验，零设备
+API 直依，依赖全部经注入）、`store/` 与 `netstack/` 设备壳（设备 API
+薄壳）、`ui/` 与 `pages/` ArkUI 层（@ObservedV2 MVI：事件→静默
+refresh→快照投影）。阶段 2 core/netstack/policy 接口全部消费不重写。
+
+### 目录与分层
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `runtime/` | 装配编排层目录 | 快照投影/接收出站协调/入史编排/引擎总装配（逻辑 host 可测） |
+| `store/` | 持久化壳目录 | relationalStore/preferences/asset 设备侧薄壳 |
+| `ui/` | ArkUI 层目录 | 根状态模型与组件族 |
+| `ui/theme/` | 视觉 token 目录 | A 稿 §3 色彩/圆角/间距/字体/材质常量层 |
+| `ui/components/` | 组件目录 | 设备卡/徽章/进度/覆盖层组件族 |
+| `ui/viewmodel/` | 各屏 ViewModel 目录 | dispatch→EngineRuntime/事件→refresh（过滤判定纯函数同目录 host 可测） |
+
+### runtime/ 装配编排层
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `Snapshot` | runtime 模块 | 快照模型与合并纯函数（活跃传输/设备/历史/设置→AppSnapshot） |
+| `AppSnapshot` | runtime 接口 | UI 单请求全量数据面（sequence/peers/activeTransfers/batch/history/settings/runtimeError） |
+| `PeerView` | runtime 接口 | 设备视图（fingerprint/alias/noteAlias/deviceModel/deviceType/address/port/online/trusted/favorite/lastSeenMs/manual） |
+| `TransferView` | runtime 接口 | 活跃传输视图（sessionId/direction/peerAlias/peerFingerprint/state/sessionProgress/fileCount/files/failureReason） |
+| `FileLineView` | runtime 接口 | 文件行视图（fileId/fileName/progress/state） |
+| `BatchView` | runtime 接口 | 批次视图（sessionIdList/outcome/succeeded/total） |
+| `mergeSnapshot` | runtime 纯函数 | 七输入→AppSnapshot 合并投影 |
+| `transferViewFromMachine` | runtime 纯函数 | TransferMachine→TransferView 投影（fileIds 调用方传入：接收侧=IncomingRequest.files[].id、出站侧=OutboundSpec.files[].id） |
+| `staleSnapshot` | runtime 纯函数 | 迟到快照丢弃判定（incoming.sequence<=applied.sequence→true 丢弃） |
+| `resolvedAlias` | runtime 纯函数 | 别名优先级解析（noteAlias>alias，空回落） |
+| `PEER_ONLINE_TIMEOUT_MS` | runtime 常量 | 设备在线判定阈值 90000ms（3×慢 announce 周期；S01 离线沉底判定单源，UI 不自定阈值） |
+| `ReceiveCoordinator` | runtime 类 | IncomingTransferHandler 生产实现（门卫授权+拒收事件源+决策流转发+会话登记与懒迁移+未知/终态会话静默容错入史） |
+| `ReceiveDeps` | runtime 接口 | 接收协调器注入面（gate/stagingRoot/saveHistory/onEngineEvent） |
+| `beginSession` | ReceiveCoordinator 方法 | 机器登记唯一入口（构造 TransferMachine+transition(QUEUED)+addFile 逐项；onSessionEstablished 回调驱动，即时放行与决策完成两路径均经此） |
+| `pendingDecision` | ReceiveCoordinator 方法 | 决策流转发（仅转发 decide 零自设超时；60s 决策超时唯一源=服务器侧 awaitDecisionOutcome；不构造机器不消费计时锚） |
+| `DecisionResolver` | runtime 类型 | 决策桥签名单源（(sessionId, request)=>Promise<AuthorizationResult\|null>，服务器/装配/协调器三处共用） |
+| `OutboundCoordinator` | runtime 类 | 出站编排（队列事件引擎级重编号/进度驱动/401 记忆作废+PIN 重试 remember 通道/取消迟到失败映射 cancelled/三态批次/重试与 fileSources 传递/retrySpecs 内存表） |
+| `OutboundDeps` | runtime 接口 | 出站协调器注入面（hub/pinMemory/sessionPin/saveHistory/pinPrompt/clock；pinPrompt 返回 {pin, remember}\|null） |
+| `SessionPinSlot` | runtime 接口 | 本次 PIN 内存通道构件（hold/resolve/release；remember:false 时承载本次 PIN 随重试会话出站，loadPin 取值临时覆盖优先，settle 即 release；值不落日志/事件/UI 状态/断言文本，终点唯一为出站 ?pin= 拼装） |
+| `HistoryRecorder` | runtime 模块 | 终态→历史记录映射纯函数（入史编排单源） |
+| `historyEntriesFromOutbound` | runtime 纯函数 | 出站终态→历史记录（每文件一条 outgoing；落点 OutboundCoordinator.ets） |
+| `retrySessionFor` | OutboundCoordinator 方法 | 历史失败行重试可达性查询（历史记录无 sessionId：按对端指纹+文件名+失败码匹配 retrySpecs；只读不消费，null=无规格） |
+| `historyEntriesFromIncoming` | runtime 纯函数 | 接收完成→历史记录（每文件一条 incoming，peerFingerprint=request.sender.fingerprint） |
+| `historyEntriesFromIncomingFailure` | runtime 纯函数 | 接收失败/拒绝/取消→历史记录（文件名取 request.files 逐项） |
+| `rejectBubbleEligible` | runtime 纯函数 | 拒收气泡首现判定（seen 集合按 fingerprint 去重，同设备第二次起 false 降级 Toast） |
+| `reject:<fingerprint>` | 事件 payload 文法 | 拒收事件（恰两段冒号分隔：前缀+指纹，零 sessionId 段零 PIN 值；RejectBubble 触发链唯一事件源，authorize REJECT 路径每请求恰一次） |
+| `EngineRuntime` | runtime 类 | 进程内单例总装配（件注入+事件流接线+history 内存镜像+getSnapshot/dispatch 动作面+心跳；入史先行后摘活跃表，终态瞬间快照无空洞） |
+| `EngineParts` | runtime 接口 | 引擎件注入面（identity/announcerStart/serverStart/executor/registry/hub/history/notes/settings/pinStore/sessionPin） |
+| `EngineHooks` | runtime 接口 | UI 决策桥（incomingDecide/pinPrompt——半模态/对话框异步面） |
+| `RuntimeStatus` | runtime 类型 | 引擎状态（'idle'\|'running'\|'error'；error 携带 runtimeError，组播 bind 失败容错不崩） |
+| `retrySessionForHistory` | EngineRuntime 方法 | S02 历史失败行重试钮使能判定源（仅出站失败+isRetryableFailure 参与匹配；规格表进程内存面，重启表空→null 禁用如实呈现） |
+| `listPinnedFingerprints` | EngineRuntime 方法 | 已记住 PIN 对端指纹全集（S03 信任行右值/S09 记忆组/S08 已记住态判定源；值不暴露） |
+
+### store/ 持久化壳
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `StoreSchema` | store 模块 | 建表 DDL/列名/行↔记录映射纯函数 |
+| `HistoryStore` | store 类 | RDB 传输历史（insertEntries/queryRecent/deleteEntries；insert 后每方向 pruneRecent 剪枝；rdb=null 内存形态） |
+| `deleteEntries` | HistoryStore 方法 | 方向化清空（仅清当前方向不动另一方向；S02 清空钮/dispatch.clearHistory 消费） |
+| `PeerStore` | store 类 | RDB 设备表（备注名/信任/收藏/手动设备持久面） |
+| `SettingsStore` | store 类 | preferences 设置快照（门卫档/通知开关/别名/语言；prefs=null 内存态返回默认） |
+| `AssetPinStore` | store 类 | asset PIN 存储（PinStore 四 API 同步契约以内存缓存承载+preload 预载；缓存为消费真值面，asset 为持久面） |
+| `PeerNote` | store 接口 | 设备备注持久记录（fingerprint/noteAlias/manual/address/port；manual=true 时 address/port 为手动录入连接参数） |
+| `SettingsSnapshot` | store 接口 | 设置快照（gate/notifyRequest/notifyComplete/notifyFail/alias/language） |
+| `storeOwnPin` / `loadOwnPin` / `deleteOwnPin` | AssetPinStore 方法 | 本机接收 PIN 独立键写/读/删（异步 asset 面，写后即时同步刷新内存缓存——统一缓存架构不设第二缓存） |
+| `peerNoteFromRow` / `peerRowValues` | store 纯函数 | 设备备注行↔记录映射（含 null noteAlias/manual 两态往返） |
+| `historyRecordFromRow` / `historyRowValues` | store 纯函数 | 历史记录行↔记录映射（八字段往返+null reason 兜底空串） |
+| `defaultSettings` / `parseSettings` | store 纯函数 | 默认设置（gate=ASK/三通知 true/alias 回退名「我的鸿蒙设备」/语言跟随系统 zh_CN 兜底）与损坏 JSON 回退默认档解析 |
+
+### netstack/ 三件转正与接线符号
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `NotifyGateway` | netstack 类 | 通知三场景（接收请求可操作通知/传输结果/常驻「AirLane 运行中」）+requestEnableNotification 授权引导 |
+| `LiveViewTracker` | netstack 类 | 实况窗进度/终态卡（PROGRESS 模板+100ms 引擎节流再节流；数据源=EngineRuntime 事件流） |
+| `BackgroundTaskGuard` | netstack 类 | DATA_TRANSFER 长时任务起停（首个会话入窗起/全终态止） |
+| `decisionResolver` | HttpServerSubset.start 第八参 | AWAIT_DECISION 决策注入（null=纯超时零会话通知形态，自检台兼容） |
+| `onSessionEstablished` | HttpServerSubset.start 第九参 | 会话生命周期钩子（即时放行与决策完成双钩同点——服务器会话建立对 handler 的唯一通知口，机器登记链闭合） |
+| `INBOUND_SESSION_IDLE_TIMEOUT_SECS` | netstack 常量 | 接受后未 upload 会话空闲回收阈值 300s（超时=failed，reason 'session_idle_timeout'） |
+| `inboundSessionExpired` | netstack 纯函数 | 会话空闲过期判定（now-accepted>=300000） |
+| `awaitDecisionOutcome` | netstack 异步纯函数 | 决策与超时竞态单源（Promise.race；resolver null/超时先到/reject→null declined 语义，异常不外溢；计时锚=race 起点） |
+| `uploadFailureNotice` | netstack 纯函数 | upload 终态通知判定单源（completed+摘要不符→422 sha256_mismatch/oversize→400 upload_oversize/error→500 errorText 透传/符→204 不通知；通知与摘表同点一次性终态收尾） |
+| `onUploadProgress` | TlsOutboundClient 构造第七参 | 出站进度回调注入（uploadFile 内 streamUploadBody 的 sendChunk 闭包按累计字节/总长计 percent；null 兼容既有调用点） |
+| `noticeScenario` | netstack 纯函数 | 通知场景映射（terminalState×foreground→通知形态） |
+
+### ui/ ArkUI 层
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `AppViewModel` | ui @ObservedV2 类 | 根状态薄壳（@Trace snapshot/toast/overlay+applySnapshot/showOverlay/dismissOverlay 转发；stale 判定与快照合并落 runtime 纯函数） |
+| `Token` | ui/theme 常量层 | 视觉 token（A 稿 §3 色彩 14 token Light/Dark 双值形/五档圆角/4-8vp 栅格/字体层级/页签 48vp/材质五档） |
+| `DeviceCard` | ui 组件 | 设备卡（42vp 类型图标底座 mobile 蓝/desktop 紫/tablet 绿+别名+收藏/信任/PIN 徽标组+机型副题+在线圆点+行尾信息钮） |
+| `TransferBadge` | ui 组件 | 终态徽章三态（成功绿/失败红/取消灰） |
+| `ProgressTrack` | ui 组件 | 线性进度（品牌渐变蓝/400ms 最短动画/不定态 LoadingProgress 形态） |
+| `ReceiveConfirmSheet` | ui 组件 | 接收确认半模态（对端卡+文件列表+拒绝/接受双钮；遮罩不可点关、返回=拒绝；零 PIN 输入块——PIN 校验为协议层前置步骤） |
+| `PeerPinDialog` | ui 组件 | 对端 PIN 对话框（掩码输入+错误行 shake+「记住」勾选默认开+取消/发送；遮罩点击=取消发送 resolve null） |
+| `ConfirmDialog` | ui 组件 | 通用确认对话框（标题/正文/双钮，危险动作红钮） |
+| `RenameSheet` | ui 组件 | 改名半模态（本机设备名/对端备注名双场景文案参数，30 字上限；本机名空回退「我的鸿蒙设备」） |
+| `DevicePickerSheet` | ui 组件 | 设备选择器半模态（multi 仅在线多选/single 仅受信任单选双模式） |
+| `ToastHost` | ui 组件 | 全局 Toast（底部居中 2.3s 消隐） |
+| `RejectBubble` | ui 组件 | 拒收气泡（5.2s 消隐+「去信任」动作；消费 reject:<fingerprint> 事件+rejectBubbleEligible 首现判定） |
+| `SbCapsule` | ui 组件 | 状态栏胶囊（蓝点脉冲+方向图标+「发送中/接收中 X%」，点击回链 S05/S06；数据源同 LiveViewTracker，无活跃传输不呈现） |
+| `AppHost` | ui 装配模块 | EngineRuntime 设备件组装（真实件工厂）+EngineHooks UI 实现（确认卡/PIN 对话框挂起恢复+决策超时 UI 收尾+拒收气泡触发链） |
+| `OverlayState` | ui 接口 | 覆盖层挂起态载体（kind=receiveConfirm/peerPin/confirm/rename/picker+bubble/toast 队列） |
+| `WANT_ROUTE_KEY` | ui 常量 | Want 回链路由参数键单源（通知/实况窗/卡片点击→onNewWant→导航意图 S05/S06/S02） |
+
+### pages/ 十二屏
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `Index` | 主容器 | 底部三页签 Tabs（barPosition=Bottom）+Navigation 二级栈宿主（页签切换清栈回根） |
+| `HomePage` | S01 | 设备首页（tab=home，默认页签） |
+| `HistoryPage` | S02 | 历史（tab=history） |
+| `SettingsPage` | S03 | 设置（tab=settings；关于组含开发自检台行——开发验证面常驻入口） |
+| `ComposePage` | S04 | 发送·内容选择 |
+| `BatchPage` | S05 | 批次传输 |
+| `ReceiveProgressPage` | S06 | 接收进度 |
+| `DonePage` | S07 | 完成态 |
+| `DeviceDetailPage` | S08 | 设备详情 |
+| `PinSettingsPage` | S12 | 设置接收 PIN |
+| `TrustManagePage` | S09 | 信任与 PIN 管理 |
+| `PocDiscovery` | 自检台 | 承袭（真机验收载体；router 独立页不迁 Navigation） |
+
+### ui/viewmodel/
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `HomeViewModel` | viewmodel | S01 设备首页（快照投影消费+多选态+手动添加探测） |
+| `ComposeViewModel` | viewmodel | S04 发送选择（目标集/内容面板/fileId→URI 映射构造） |
+| `BatchViewModel` | viewmodel | S05 批次（逐台状态投影+速度计算纯函数） |
+| `ReceiveViewModel` | viewmodel | S06/S07 接收与完成（incoming 投影消费） |
+| `HistoryViewModel` | viewmodel | S02 历史（方向/搜索/时间/类型组合过滤消费） |
+| `HistoryFilter` | viewmodel 纯函数模块 | 历史过滤判定（无 ArkUI 装饰器，host 可测） |
+| `matchesHistoryFilter` | 纯函数 | 组合交集判定单源（搜索词大小写不敏感子串/时间窗按 finishedAtMs/类型按 fileName 扩展名映射单源+clipboard 前缀命中） |
+| `HistoryFilter` | viewmodel 接口 | 历史过滤四维条件态（direction/query/timeWindow:'all'\|'today'\|'week'/fileType 六类） |
+| `filterHistoryRecords` | 纯函数 | 过滤后记录集（逐条消费判定单源+finishedAtMs 降序） |
+| `directionRecordCount` | 纯函数 | 方向内记录数（空态分档源：无记录 vs 过滤无结果） |
+| `historyTimeLabel` | 纯函数 | 记录时间标签（当日 HH:mm／跨日 M/D HH:mm，nowMs 注入） |
+| `formatHistoryBytes` | 纯函数 | 字节量标签（B/KB/MB/GB 十进位） |
+| `pinInputError` | 纯函数 | S12 保存校验单源（4-16 位数字+两次一致；空保存提示走关闭钮；返回错误资源键名，''=可保存） |
+| `trustedPeerViews` | 纯函数 | 受信任设备集（S09 受信任组/S03 信任行计数源） |
+| `SettingsViewModel` | viewmodel | S03/S12/S09 设置族（设置回读/门卫档/PIN 与信任管理动作） |
+| `localeString`/`localeStringFormat` | ui 工具函数 | 命令式取串随应用偏好语言（locale 覆写资源管理器，与 $r 渲染同口径；Toast/拼接文案用） |
+| `DeviceDetailViewModel` | viewmodel | S08 设备详情（属性组动作+PIN 记忆两态判定） |
+| `pinMemoryState` | 纯函数 | 对端 PIN 记忆两态判定单源（D8：指纹在记忆全集=remembered／否则 unknown；值不暴露） |
+| `peerNoteForRename` | 纯函数 | S08 备注名改名构造单源（留空清除恢复对端别名 noteAlias=null；manual/address/port 承袭设备视图） |
+| `AppDispatch` | ui 类型 | EngineRuntime dispatch 动作面消费别名（同步动作面+addManualPeer 异步网络动作单独归类） |
+| `NavParams` | viewmodel 路由契约模块 | 二级页路由参数契约单源（ComposeNavParam/DeviceDetailNavParam/BatchSessionSeed/BatchNavParam/DoneRetrySeed/DoneNavParam——发起页与目的页共认） |
+| `sortedPeerViews` | 纯函数 | S01 排序单源（收藏置顶其余发现序、离线沉底、分区内稳定） |
+| `manualPeerInputError` | 纯函数 | D7 手动添加三字段格式校验单源（IPv4 点分四段/端口 1-65535/完整指纹 64 位十六进制，返回错误资源键名，''=全合法） |
+| `mimeFromFileName` | 纯函数 | 发送侧扩展名→MIME 映射单源（FileMetadata.fileType 构造，未识别回落 application/octet-stream） |
+| `composeCanSend` | 纯函数 | S04 发送使能判定单源（目标非空且内容非空：文件勾选数>0／文本非空） |
+| `fileNameFromUri` | 纯函数 | URI 末段取文件名（解码百分号转义） |
+| `ComposeFileItem`/`ComposePayload` | viewmodel 接口 | 文件面板条目（勾选态+数据源 URI）/发送载荷构造结果（元数据+fileId→URI 映射+总字节） |
+| `progressSpeedBps` | 纯函数 | S05 速度计算单源（进度差×总字节/时间窗秒数；窗<=0 或进度回退→0） |
+| `batchActiveState` | 纯函数 | 活跃视图→进行态分支（queued=排队／preparing·transferring·paused=发送中） |
+| `batchSummaryFromRows` | 纯函数 | 行集→三态汇总（存在非终态→null；全终态→summarizeBatch） |
+| `latestTerminalRecord` | 纯函数 | 历史镜像按指纹+发起时刻取最新出站终态记录（终态投影源） |
+| `BatchRow`/`BatchSummary` | viewmodel 接口 | 逐台批次行（会话锚+目标身份+状态+进度+原因+速度）/批次汇总四态数据源 |
+| `basenameOf` | 纯函数 | 路径 basename（兼容 '/' 与 '\\' 分隔） |
+| `renamedPairsFromSaved` | 纯函数 | Minor5 冲突重命名判定单源（basename(finalPath)≠fileName→原名/终名对） |
+| `incomingTerminalFromHistory` | 纯函数 | 历史镜像按指纹+发起时刻取最新入站终态记录（S06 完成/失败路由源） |
+| `requestTotalBytes` | 纯函数 | 接收请求文件总字节（速度/总量数据源；null→0） |
+| `RenamedPair`/`ReceiveSavedRef` | viewmodel 接口 | 冲突重命名对（原名→终名）/落盘摘要持有器（装配侧 onCompleted 填充携入 S07） |
+
+### 任务 17 收口补录（产品总装与通知/实况窗/长时任务接线）
+
+阶段 3 收口批新增与跨模块消费符号补录，全部为技术标识（英文直白），无航空
+隐喻词。三件 PoC 转正名（NotifyGateway/LiveViewTracker/BackgroundTaskGuard）
+与 noticeScenario/WANT_ROUTE_KEY/SbCapsule/AppHost 已在上表登记，此处补录
+消费点与装配面符号。
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `ManualPeerOutcome` | runtime 接口 | 手动添加单播 register 探测结果（ok/errorText；异步网络动作返回形，I9） |
+| `PinAssetBackend` | store 接口 | asset PIN 持久面注入契约（对端域按指纹存取+全集枚举/本机域独立键；host fake 钉缓存语义） |
+| `assetPinBackend` | store 工厂函数 | 设备侧 asset 持久面工厂（AppHost 装配消费，真实 asset API 承载） |
+| `ownPin` | AssetPinStore 方法 | 本机接收 PIN 同步缓存读（引擎 pinGate 桥消费真值面，统一缓存架构） |
+| `stop` | EngineRuntime 方法 | 运行收尾（心跳周期清除+事件退订，进程存活契约） |
+| `setStagingRoot` | EngineRuntime 方法 | 落盘根注入（装配侧供给沙箱绝对路径 filesDir/Download/AirLane，D6 甲） |
+| `setRegisterProbe` | EngineRuntime 方法 | 手动添加 register 探测注入（设备侧=TlsOutboundClient.register，E2 自比断连） |
+| `receiveHandler` | EngineRuntime 方法 | 接收协调器暴露面（装配侧 serverStart 闭包 handler 委托消费） |
+| `outboundHandler` | EngineRuntime 方法 | 出站协调器暴露面（装配侧 onUploadProgress 桥与 readFileChunk 数据源查询消费） |
+| `fileSourcesOf` | OutboundCoordinator 方法 | 出站 readFileChunk 数据源查询（装配侧按会话取 fileId→路径映射） |
+| `PEER_TABLE` / `HISTORY_TABLE` | store 常量 | 设备表/历史表表名（建表 DDL 与行映射共认单源） |
+| `CREATE_PEER_TABLE_SQL` / `CREATE_HISTORY_TABLE_SQL` | store 常量 | 建表 DDL（装配侧开库后执行单源） |
+| `LocaleText` | ui/theme 模块 | 命令式取串助手模块（localeString/localeStringFormat 承载，随应用偏好语言） |
+| `NavIntent` | ui/viewmodel 接口 | 回链导航意图（route 三值 session/receive/history→S05/S06/S02+sessionId；AppViewModel 单槽持呈现态，Index 消费后清除） |
+| `requestNavigation` / `consumeNavigation` / `navIntent` | AppViewModel 成员 | 导航意图入槽（后来替换）/消费清除/@Trace 呈现态 |
+| `ReceiveNavParam` | AppHost 接口 | S06 路由参数（sessionId/request/savedRef 同一实例持有器——onCompleted 填充携入 S07） |
+| `NoticeScenario` | netstack 类型 | 通知形态四值（suppress/completed/failed/cancelled；noticeScenario 返回形） |
+| `NOTIFY_ID_PERSISTENT` / `NOTIFY_ID_RESULT` / `NOTIFY_ID_INCOMING` | NotifyGateway 常量 | 通知固定 id 三场景（常驻 9101/结果 9102/接收请求 9103；同 id 重复 publish 原地更新） |
+| `LIVE_VIEW_ID` / `LIVE_VIEW_EVENT` / `LIVE_VIEW_KEEP_TIME_S` / `LIVE_VIEW_UPDATE_INTERVAL_MS` / `LIVE_VIEW_PROGRESS_FULL` | LiveViewTracker 常量 | 实况窗固定 id 9001/PROGRESS 事件/归档 60s/再节流窗 1000ms（PoC 定值承袭）/满进度 100 |
+| `bootstrap` / `dispatch` / `onReady` / `isReady` | AppHost 方法 | 装配启动（后台执行不阻塞首帧）/引擎动作面供给/就绪回调注册/就绪态查询 |
+| `setForeground` / `handleWantRoute` | AppHost 方法 | 前后台桥（EntryAbility 供给，覆盖层恢复+实况窗启动判定）/Want 回链分发（decision 动作钮决策+route 导航意图） |
+| `decideIncoming` / `promptPin` | AppHost 方法 | EngineHooks UI 桥实现（确认卡/PIN 对话框挂起恢复；自检台走查经此真实桥注入） |
+| `engineHub` / `isTrusted` / `receiveNavParam` / `dispose` | AppHost 方法 | 引擎事件总线供给（自检台真实事件链注入）/信任位查询/S06 路由参数供给/运行收尾 |
+
 ## 使用规则
 
 1. **品牌层**（README 标题、App 名称、文档封面）：用「AirLane」

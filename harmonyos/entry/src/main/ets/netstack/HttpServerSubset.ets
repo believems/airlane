@@ -6,8 +6,13 @@
  * info/register/prepare-upload/upload/cancel；Connection: close 逐请求即关。
  * 安全门判序消费 HttpWire.routePrepareUploadSecurity（403 指纹先于 401 PIN），
  * 门卫决策委托 handler.authorize（其内合成 evaluateAccess 四档）；AWAIT_DECISION
- * 挂 awaiting_acceptance 60s 超时链路（交互式接受/拒绝决策注入归阶段 3 UI 装配）。
- * 日志经注入回调（netstack 零 PocLog 直依）。运行时互操作挂真机（模拟器
+ * 经 decisionResolver 注入交互决策，awaitDecisionOutcome 60s 竞态单源收尾
+ * （超时/拒绝→declined 403）。会话建立经 onSessionEstablished 通知 handler
+ * （即时放行与决策完成双路径同点），失败/空闲回收摘表终态一次性。
+ * 门卫拒/用户拒绝/决策超时经 onDeclined 通知入史（declined/decision_timeout
+ * 纯历史无会话机器；安全预检拒不入史，母本 finishDeclined 仅用户决策同语义）。
+ * 日志经注入回调（netstack 零 PocLog 直依），请求日志 path 经 sanitizeLogPath
+ * 遮蔽 pin query 值（Constraint 3 PIN 零外露）。运行时互操作挂真机（模拟器
  * TLSSocketServer connect 回调平台缺陷）。
  */
 import { socket } from '@kit.NetworkKit';
@@ -37,6 +42,10 @@ const HEADER_END = '\r\n\r\n';
 const CONTENT_LENGTH_KEY = 'content-length:';
 // 指纹就绪等待上限：超时置空走 403（fail-closed），防 getRemoteCertificate 挂起拖死请求
 const FINGERPRINT_WAIT_TIMEOUT_MS = 5000;
+// 入站会话空闲过期钉值：接受后 300s 未 upload 即回收（failed 终态 session_idle_timeout）
+export const INBOUND_SESSION_IDLE_TIMEOUT_SECS = 300;
+// 空闲会话回收扫描周期
+const IDLE_RECLAIM_SCAN_INTERVAL_MS = 60000;
 
 interface ConnBuffer {
   chunks: Uint8Array[];
@@ -54,6 +63,7 @@ interface InboundSession {
   request: IncomingRequest;
   files: FileMetadata[];
   completed: Map<string, SavedFileSummary>;
+  acceptedAtMs: number;
 }
 
 function concatChunks(chunks: Uint8Array[]): Uint8Array {
@@ -92,6 +102,106 @@ function extractPin(path: string): string | null {
   return null;
 }
 
+/**
+ * 日志路径脱敏单源（Constraint 3 PIN 零外露）：query 中 pin 参数值遮蔽为
+ * ***（大小写不敏感，多 pin 参数全遮蔽，参数名原大小写保留），路径与其余
+ * 诊断 query（sessionId/fileId 等）原样保留。pin 仅作参数名边界匹配
+ * （spin= 不误遮蔽）。
+ */
+export function sanitizeLogPath(path: string): string {
+  return path.replace(/([?&])(pin=)[^&]*/gi, '$1$2***');
+}
+
+/**
+ * 请求日志行单源（serveRequest 消费）：path 经 sanitizeLogPath 脱敏，
+ * PIN 值永不入日志；连接号/方法/路径/body 字节数诊断信息保留。
+ */
+export function requestLogLine(clientId: number, method: string, path: string, bodyBytes: number): string {
+  return `conn#${clientId} ${method} ${sanitizeLogPath(path)}（body ${bodyBytes}B）`;
+}
+
+export interface UploadFailureNotice {
+  statusCode: number;
+  notifyFailed: boolean;
+  reason: string;
+}
+
+/**
+ * 拒绝入史判定单源（establishSession 非 200 分支消费）：仅 REJECT（门卫拒/
+ * 用户拒绝）产 declined 原因入史；ACCEPT/部分收/AWAIT 与空接受集不产
+ * （null）。安全预检（指纹 403/PIN 401/超限 400）在 request 构造前返回，
+ * 不经此判定不入史——母本 admitUpload 守卫先于 register、finishDeclined
+ * 仅用户决策路径同语义；空载荷拒收不进史（母本同语义）。
+ */
+export function declinedReasonForAuthorization(authorization: AuthorizationResult): string | null {
+  if (authorization.decision === AuthorizationDecision.REJECT) {
+    return retryFailureReason(false);
+  }
+  return null;
+}
+
+/**
+ * 入站会话空闲过期判定：接受后 now-accepted >= 300s 即过期（超时=failed 终态
+ * session_idle_timeout，无对端意志表达不入 cancelled）。
+ */
+export function inboundSessionExpired(acceptedAtMs: number, nowMs: number): boolean {
+  return nowMs - acceptedAtMs >= INBOUND_SESSION_IDLE_TIMEOUT_SECS * 1000;
+}
+
+/**
+ * AWAIT 决策竞态单源：resolver 与超时 Promise.race，先到者定值。resolver
+ * resolve(null)/超时先到/reject（catch→null，异常不外溢炸请求路径）均归 null
+ * （declined 语义）。超时计时锚=race 起点即本函数调用时刻（不消费机器
+ * enteredAwaitingAtMs）；timeoutMs 由调用方注入（生产=INCOMING_DECISION_TIMEOUT_SECS*1000）。
+ */
+export async function awaitDecisionOutcome(resolver: () => Promise<AuthorizationResult | null>,
+  timeoutMs: number): Promise<AuthorizationResult | null> {
+  let timerId: number = -1;
+  const timeout: Promise<AuthorizationResult | null> = new Promise<AuthorizationResult | null>(
+    (resolve: (value: AuthorizationResult | null) => void): void => {
+      timerId = setTimeout((): void => {
+        resolve(null);
+      }, timeoutMs);
+    });
+  let guarded: Promise<AuthorizationResult | null>;
+  try {
+    guarded = resolver().catch((): AuthorizationResult | null => null);
+  } catch (err) {
+    guarded = Promise.resolve<AuthorizationResult | null>(null);
+  }
+  try {
+    return await Promise.race([guarded, timeout]);
+  } finally {
+    if (timerId >= 0) {
+      clearTimeout(timerId);
+    }
+  }
+}
+
+/**
+ * upload 失败通知判定单源：completed+sha256 不符→422 通知 sha256_mismatch；
+ * completed+符→204 不通知；oversize→400 通知 upload_oversize；error→500 通知
+ * reason=errorText 透传（诊断不丢失）。oversize/error 不看 sha256。失败会话
+ * 一次性终态收尾（通知+摘表），不依赖空闲回收兜底。
+ */
+export function uploadFailureNotice(outcome: 'completed' | 'oversize' | 'error',
+  sha256Matched: boolean, errorText: string): UploadFailureNotice {
+  if (outcome === 'completed') {
+    if (sha256Matched) {
+      const ok: UploadFailureNotice = { statusCode: 204, notifyFailed: false, reason: '' };
+      return ok;
+    }
+    const mismatch: UploadFailureNotice = { statusCode: 422, notifyFailed: true, reason: 'sha256_mismatch' };
+    return mismatch;
+  }
+  if (outcome === 'oversize') {
+    const oversize: UploadFailureNotice = { statusCode: 400, notifyFailed: true, reason: 'upload_oversize' };
+    return oversize;
+  }
+  const error: UploadFailureNotice = { statusCode: 500, notifyFailed: true, reason: errorText };
+  return error;
+}
+
 export class HttpServerSubset {
   private server: socket.TLSSocketServer | null = null;
   private conns: Map<number, ConnBuffer> = new Map();
@@ -103,19 +213,29 @@ export class HttpServerSubset {
   private ownInfoPayload: ((fingerprint: string, model: string, announce: boolean) => string) | null = null;
   private log: (line: string) => void = (): void => {};
   private running: boolean = false;
-  // 接受后会话/token 的超时清理归阶段 3 接线（当前仅 cancel 与全文件完成时摘表，
-  // 接受后长期未 upload 的会话无超时回收——M4 阶段 3 消除）
+  private decisionResolver: ((sessionId: string, request: IncomingRequest) => Promise<AuthorizationResult | null>) | null = null;
+  private onSessionEstablished: ((sessionId: string, request: IncomingRequest) => void) | null = null;
+  private onDeclined: ((request: IncomingRequest, reason: string) => void) | null = null;
+  private idleReclaimTimer: number = -1;
+  // 接受后会话/token 表：cancel/全文件完成/失败终态/空闲回收摘表（终态一次性）
   private activeTokens: Map<string, Map<string, string>> = new Map();
   private sessions: Map<string, InboundSession> = new Map();
 
   /**
    * ownInfoPayload 注入本机 DeviceInfo 构造器（alias/port 配置单源在调用方，
    * 与 MulticastAnnouncer.announcePayload 同构）——/info 端点据此回本机信息。
+   * decisionResolver/onSessionEstablished 两 null=纯超时零会话通知形态（自检台兼容）；
+   * 非 null 时 AWAIT 决策经 resolver 注入、会话建立经 onSessionEstablished 通知 handler。
+   * onDeclined 拒绝入史钩（追加参，缺省 null=不入史形态）：门卫拒/用户拒绝
+   * （declined）与决策超时（decision_timeout）出口通知，纯历史无会话机器。
    */
   async start(identity: IdentitySource, handler: IncomingTransferHandler, registry: PeerRegistry,
     pinGate: (submittedPin: string | null) => boolean, deviceModel: string,
     ownInfoPayload: (fingerprint: string, model: string, announce: boolean) => string,
-    log: (line: string) => void): Promise<void> {
+    log: (line: string) => void,
+    decisionResolver: ((sessionId: string, request: IncomingRequest) => Promise<AuthorizationResult | null>) | null,
+    onSessionEstablished: ((sessionId: string, request: IncomingRequest) => void) | null,
+    onDeclined: ((request: IncomingRequest, reason: string) => void) | null = null): Promise<void> {
     if (this.running) {
       return;
     }
@@ -144,7 +264,13 @@ export class HttpServerSubset {
     this.deviceModel = deviceModel;
     this.ownInfoPayload = ownInfoPayload;
     this.log = log;
+    this.decisionResolver = decisionResolver;
+    this.onSessionEstablished = onSessionEstablished;
+    this.onDeclined = onDeclined;
     this.running = true;
+    this.idleReclaimTimer = setInterval((): void => {
+      this.reclaimIdleSessions();
+    }, IDLE_RECLAIM_SCAN_INTERVAL_MS);
     this.log(`listen 0.0.0.0:${TRANSFER_PORT} 双向认证=强制客户端证书`);
   }
 
@@ -153,6 +279,10 @@ export class HttpServerSubset {
   }
 
   stop(): void {
+    if (this.idleReclaimTimer >= 0) {
+      clearInterval(this.idleReclaimTimer);
+      this.idleReclaimTimer = -1;
+    }
     const server = this.server;
     if (server !== null) {
       server.off('connect');
@@ -170,8 +300,35 @@ export class HttpServerSubset {
     this.registry = null;
     this.pinGate = null;
     this.ownInfoPayload = null;
+    this.decisionResolver = null;
+    this.onSessionEstablished = null;
+    this.onDeclined = null;
     this.running = false;
     this.log('已停止');
+  }
+
+  /**
+   * 空闲会话回收扫描：接受后 300s 未 upload 的会话过期→failed 终态
+   * session_idle_timeout 通知+摘表（activeTokens/sessions 同删）。回收前查会话
+   * 仍在表——已摘表（失败终态/cancel/完成）跳过，终态一次性防二次触发。
+   */
+  private reclaimIdleSessions(): void {
+    const handler = this.handler;
+    const now: number = Date.now();
+    const sessionIds: string[] = Array.from(this.sessions.keys());
+    for (const sessionId of sessionIds) {
+      const session: InboundSession | undefined = this.sessions.get(sessionId);
+      if (session === undefined) {
+        continue;
+      }
+      if (inboundSessionExpired(session.acceptedAtMs, now)) {
+        this.activeTokens.delete(sessionId);
+        this.sessions.delete(sessionId);
+        if (handler !== null) {
+          handler.onFailed(sessionId, 'session_idle_timeout');
+        }
+      }
+    }
   }
 
   private handleConnect(conn: socket.TLSSocketConnection): void {
@@ -383,19 +540,15 @@ export class HttpServerSubset {
 
   /**
    * upload 流式收尾：completed 且 sha256 符→落盘摘要入会话+完成回调+204；
-   * 不符→422（不删文件仅标记）；超定长/上限→400；写盘异常→onFailed+500。
+   * 失败判定经 uploadFailureNotice 单源（422 sha256 不符/400 超定长/500 写盘异常）
+   * →摘表（activeTokens/sessions 同删，终态一次性防回收扫描二次触发）+通知
+   * handler.onFailed+回对应状态码。校验不符不删落盘文件仅标记（B 稿 §2）。
    */
   private settleUpload(conn: socket.TLSSocketConnection, route: UploadRoute, session: InboundSession,
     fileMeta: FileMetadata, expectedSize: number, result: UploadStreamResult): void {
     const handler = this.handler;
-    if (result.outcome === 'completed' && result.staging !== null) {
+    if (result.outcome === 'completed' && result.staging !== null && result.staging.sha256Matched) {
       const staged: StagingResult = result.staging;
-      if (!staged.sha256Matched) {
-        // 校验不符不删文件仅标记，422 由路由层回（B 稿 §2）；422 的
-        // handler.onFailed 通知归阶段 3 接线（M3 阶段 3 消除，当前仅回 422）
-        this.respondAsync(conn, 422, TEXT_CONTENT_TYPE, '');
-        return;
-      }
       const saved: SavedFileSummary = {
         fileId: fileMeta.id,
         fileName: fileMeta.fileName,
@@ -416,14 +569,16 @@ export class HttpServerSubset {
       this.respondAsync(conn, 204, TEXT_CONTENT_TYPE, '');
       return;
     }
-    if (result.outcome === 'oversize') {
-      this.respondAsync(conn, 400, TEXT_CONTENT_TYPE, '');
-      return;
+    const sha256Matched: boolean = result.staging !== null ? result.staging.sha256Matched : false;
+    const notice: UploadFailureNotice = uploadFailureNotice(result.outcome, sha256Matched, result.errorText);
+    if (notice.notifyFailed) {
+      this.activeTokens.delete(route.sessionId);
+      this.sessions.delete(route.sessionId);
+      if (handler !== null) {
+        handler.onFailed(route.sessionId, notice.reason);
+      }
     }
-    if (handler !== null) {
-      handler.onFailed(route.sessionId, result.errorText);
-    }
-    this.respondAsync(conn, 500, TEXT_CONTENT_TYPE, '');
+    this.respondAsync(conn, notice.statusCode, TEXT_CONTENT_TYPE, '');
   }
 
   private async serveRequest(conn: socket.TLSSocketConnection, state: ConnBuffer,
@@ -436,7 +591,7 @@ export class HttpServerSubset {
     }
     const method: string = state.method;
     const path: string = state.path;
-    this.log(`conn#${conn.clientId} ${method} ${path}（body ${bodyBytes.length}B）`);
+    this.log(requestLogLine(conn.clientId, method, path, bodyBytes.length));
     if (method === 'GET' && isInfoRequestPath(path)) {
       const payload: string = this.ownInfoPayload !== null ?
         this.ownInfoPayload(identity.fingerprintHex, this.deviceModel, false) : '{}';
@@ -464,7 +619,9 @@ export class HttpServerSubset {
     }
     if (method === 'POST' && path.startsWith(V2_API_PREFIX + 'cancel')) {
       const sessionId: string | null = cancelRequestRoute(path);
-      if (sessionId !== null) {
+      // 会话在表→摘表+通知；不在表（已终态摘表/未知）→幂等跳过不通知
+      // （空闲回收/失败摘表后对端迟到 cancel 静默容错，coordinator no-op 双保险）
+      if (sessionId !== null && this.sessions.has(sessionId)) {
         this.activeTokens.delete(sessionId);
         this.sessions.delete(sessionId);
         handler.onCancelled(sessionId);
@@ -505,9 +662,36 @@ export class HttpServerSubset {
     const sessionId: string = generateToken();
     const authorization: AuthorizationResult = handler.authorize(request);
     if (authorization.decision === AuthorizationDecision.AWAIT_DECISION) {
-      await this.awaitDecision(conn, sessionId);
+      const resolver = this.decisionResolver;
+      if (resolver === null) {
+        await this.awaitDecisionTimeout(conn, sessionId, request);
+        return;
+      }
+      const outcome: AuthorizationResult | null = await awaitDecisionOutcome(
+        (): Promise<AuthorizationResult | null> => resolver(sessionId, request),
+        INCOMING_DECISION_TIMEOUT_SECS * 1000);
+      if (outcome === null) {
+        // 决策超时（resolver 挂起超时/resolve null/reject 归一）→入史+403
+        this.notifyDeclined(request, retryFailureReason(true));
+        await this.respond(conn, 403, TEXT_CONTENT_TYPE, '');
+        return;
+      }
+      await this.establishSession(conn, sessionId, request, outcome);
       return;
     }
+    await this.establishSession(conn, sessionId, request, authorization);
+  }
+
+  /**
+   * 会话建立与响应（即时放行与决策完成双路径同点）：buildPrepareUploadResponse
+   * 200→登记 token 表+onSessionEstablished 通知 handler（机器登记唯一通知口，
+   * sessions.set 前）+建会话（acceptedAtMs 计时锚）；非 200（拒绝/空接受集）→
+   * 403 不建会话不通知。REJECT（门卫拒/用户拒绝）经 declinedReasonForAuthorization
+   * 单源判定通知 onDeclined 入史（declined 纯历史，与 N1 拒收事件并存）；
+   * 空接受集与安全预检拒不入史（母本 finishDeclined 仅用户决策路径同语义）。
+   */
+  private async establishSession(conn: socket.TLSSocketConnection, sessionId: string,
+    request: IncomingRequest, authorization: AuthorizationResult): Promise<void> {
     const prepared: PreparedResponse = buildPrepareUploadResponse(authorization, sessionId);
     if (prepared.statusCode === 200) {
       const tokenMap: Map<string, string> = new Map();
@@ -515,23 +699,41 @@ export class HttpServerSubset {
         tokenMap.set(file.fileId, file.token);
       }
       this.activeTokens.set(sessionId, tokenMap);
+      const established = this.onSessionEstablished;
+      if (established !== null) {
+        established(sessionId, request);
+      }
       const session: InboundSession = {
         request: request,
         files: request.files,
-        completed: new Map()
+        completed: new Map(),
+        acceptedAtMs: Date.now()
       };
       this.sessions.set(sessionId, session);
+    } else {
+      const declinedReason: string | null = declinedReasonForAuthorization(authorization);
+      if (declinedReason !== null) {
+        this.notifyDeclined(request, declinedReason);
+      }
     }
     await this.respond(conn, prepared.statusCode, JSON_CONTENT_TYPE, prepared.body);
   }
 
+  /** 拒绝入史通知（钩子未注入静默跳过）：reason 为常量码值，零 PIN 值。 */
+  private notifyDeclined(request: IncomingRequest, reason: string): void {
+    const declined = this.onDeclined;
+    if (declined !== null) {
+      declined(request, reason);
+    }
+  }
+
   /**
-   * AWAIT_DECISION 挂 awaiting_acceptance 60s 超时链路：超时=declined
-   * （原因 decision_timeout）→403。交互式接受/拒绝决策注入归阶段 3 UI 装配
-   * （handler 同步契约下当前可实装面为超时收尾）。M5 交互盲区：等待期间
-   * 无接受/拒绝决策注入面，用户无法主动放行，仅能超时 declined——阶段 3 消除。
+   * AWAIT_DECISION 纯超时收尾（decisionResolver 未注入形态）：挂 awaiting_acceptance
+   * 60s 超时→declined（decision_timeout）→onDeclined 入史+403。交互决策注入
+   * 形态经 awaitDecisionOutcome 竞态单源收尾（见 servePrepareUpload）。
    */
-  private async awaitDecision(conn: socket.TLSSocketConnection, sessionId: string): Promise<void> {
+  private async awaitDecisionTimeout(conn: socket.TLSSocketConnection, sessionId: string,
+    request: IncomingRequest): Promise<void> {
     const machine: TransferMachine = new TransferMachine(sessionId,
       (kind: TransferEventKind, sequence: number, payload: string): void => {
         this.log(`await#${sessionId} ${kind} ${payload}`);
@@ -543,6 +745,7 @@ export class HttpServerSubset {
     });
     if (decisionTimedOut(machine.enteredAwaitingAtMs(), Date.now())) {
       machine.finishDeclined(retryFailureReason(true));
+      this.notifyDeclined(request, retryFailureReason(true));
     }
     await this.respond(conn, 403, TEXT_CONTENT_TYPE, '');
   }

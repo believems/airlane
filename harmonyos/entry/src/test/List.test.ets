@@ -21,6 +21,22 @@ import outboundWireTest from './OutboundWire.test';
 import pocClipboardRulesTest from './PocClipboardRules.test';
 import pocQrTest from './PocQr.test';
 import pocShareRulesTest from './PocShareRules.test';
+import snapshotTest from './Snapshot.test';
+import receiveCoordinatorTest from './ReceiveCoordinator.test';
+import historyRecorderTest from './HistoryRecorder.test';
+import serverGateTest from './ServerGate.test';
+import outboundCoordinatorTest from './OutboundCoordinator.test';
+import storeMappingTest from './StoreMapping.test';
+import engineRuntimeTest from './EngineRuntime.test';
+import homeViewModelTest from './HomeViewModel.test';
+import composeViewModelTest from './ComposeViewModel.test';
+import batchViewModelTest from './BatchViewModel.test';
+import receiveViewModelTest from './ReceiveViewModel.test';
+import historyFilterTest from './HistoryFilter.test';
+import settingsViewModelTest from './SettingsViewModel.test';
+import deviceDetailViewModelTest from './DeviceDetailViewModel.test';
+import notifyGatewayTest from './NotifyGateway.test';
+import navParamsTest from './NavParams.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -46,4 +62,20 @@ export default function testsuite() {
   pocClipboardRulesTest();
   pocQrTest();
   pocShareRulesTest();
+  snapshotTest();
+  receiveCoordinatorTest();
+  historyRecorderTest();
+  serverGateTest();
+  outboundCoordinatorTest();
+  storeMappingTest();
+  engineRuntimeTest();
+  homeViewModelTest();
+  composeViewModelTest();
+  batchViewModelTest();
+  receiveViewModelTest();
+  historyFilterTest();
+  settingsViewModelTest();
+  deviceDetailViewModelTest();
+  notifyGatewayTest();
+  navParamsTest();
 }

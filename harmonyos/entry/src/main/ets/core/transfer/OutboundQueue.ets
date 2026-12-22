@@ -9,7 +9,7 @@
  * 再判分档档位，queued→inFlight 临界二值互斥不双真。
  * OutboundSpec 兼 retry spec 形态（B 稿 §3.6：重试=原 spec 重新入队为
  * 新会话，不复活终态会话）。事件经 onEvent 注入（null 静默；队列级序号
- * 自产，引擎级 EventHub 重编号接线归阶段 3 UI 装配）。
+ * 自产，引擎级 EventHub 重编号由 runtime 编排层接线）。
  */
 import { FileMetadata, generateToken } from './ProtocolMessages';
 import { PinPromptPolicy } from '../session/RetrySpec';
@@ -90,10 +90,6 @@ export function summarizeBatch(input: SendBatchSummaryInput): SendBatchOutcomeKi
 interface OutboundEntry {
   spec: OutboundSpec;
   kind: OutboundSessionKind;
-  // M9 入队时刻消费归阶段 3（排队时长统计/超时判定接线面）：当前仅记录无消费，
-  // 阶段 3 接线消费或删——本批保留记录不修
-  enqueuedAtMs: number;
-  startedAtMs: number;
 }
 
 /**
@@ -119,9 +115,7 @@ export class OutboundQueue {
     const sessionId: string = generateToken();
     const entry: OutboundEntry = {
       spec: spec,
-      kind: OutboundSessionKind.QUEUED,
-      enqueuedAtMs: this.clock(),
-      startedAtMs: -1
+      kind: OutboundSessionKind.QUEUED
     };
     this.sessions.set(sessionId, entry);
     this.emit(`outbound:${sessionId}:queued`);
@@ -190,7 +184,6 @@ export class OutboundQueue {
         break;
       }
       entry.kind = OutboundSessionKind.IN_FLIGHT;
-      entry.startedAtMs = this.clock();
       this.emit(`outbound:${nextId}:in_flight`);
       const sessionId: string = nextId;
       this.executor.start(entry.spec, sessionId).then((result: OutboundResult): void => {
