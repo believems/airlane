@@ -95,7 +95,7 @@ export struct RejectBubble {
       .padding(SPACE_12)
       .borderRadius(RADIUS_CARD)
       .backgroundColor(tokenColor('cardBackground', this.mode))
-      .shadow({ radius: 16, color: '#1A000000', offsetY: 4 })
+      .shadow({ radius: 16, color: tokenColor('shadowColor', this.mode), offsetY: 4 })
     }
     .width('100%')
     .height('100%')

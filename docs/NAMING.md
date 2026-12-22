@@ -798,6 +798,37 @@ TCPSocketServer/picker/want=netstack 设备壳，屏与组件=pages/ui。PoC 转
 | `screenshot:dropped:no_target` | 截图自动发送目标缺失丢弃 |
 | `screenshot:autosent:<sessionid>` | 截图自动发送已入队 |
 
+## 鸿蒙域深色模式命名（外观三档）
+
+深色模式全批命名一次入宪，全部为技术标识（英文直白），无航空隐喻词
+（appearance/mode/shell/overlay 均直白技术语义；FlowNavShell 的 Shell 为
+容器直白词，同 SbCapsule/ToastHost 家族）。三段分层承袭：AppearanceSetting
+类型落 runtime 层、ui 层 re-export（零跨层 import 环）；解析/映射/幂等门
+纯函数落 ui/AppModels（host 可验）；colorMode 读取/监听/强制设备 API 全部
+落 EntryAbility/AppHost 装配侧（runtime 零设备 API 直依纪律不破）。
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `AppearanceSetting` | runtime/Snapshot 定义+ui/AppModels re-export 类型 | 外观三档字面量联合（'system'/'light'/'dark'；定义落 runtime 层、ui 层 re-export，零跨层 import 环） |
+| `appearance` | SettingsSnapshot 可选字段 | 外观持久档（Constraint 16 可选：消费侧 ?? 'system' 兜底，生产构造面产出完整字段） |
+| `resolveEffectiveColorMode` | ui/AppModels 纯函数 | 三档+系统深浅→TokenColorMode 解析（'light'/'dark' 直通，'system' 随 systemDark；host 可验） |
+| `appearanceColorModeOf` | ui/AppModels 纯函数 | 三档→ConfigurationConstant.ColorMode 系统枚举单源映射（'dark'→COLOR_MODE_DARK/'light'→COLOR_MODE_LIGHT/'system'→COLOR_MODE_NOT_SET；AppHost 唯一消费） |
+| `shouldApplyAppearance` | ui/AppModels 纯函数 | 外观应用幂等 gate 判定（lastApplied !== appearance：null 首调恒 true/同值 false/异值 true——档位不变零 setColorMode 重调；AppHost 唯一消费） |
+| `systemDark` | AppViewModel @Trace 字段 | 系统深浅现势（装配侧维护，缺省 false 浅色保锚） |
+| `effectiveColorMode()` | AppViewModel 方法 | 生效色彩模式投影（快照 appearance+systemDark；方法内读两 @Trace 求值期建立依赖，vm.settings 同构形态；快照 null/字段缺失兜底 system 档） |
+| `onSystemColorModeUpdate` | AppHost 方法 | 系统深浅注入入口（EntryAbility 启动注入与 onConfigurationUpdate 转发共用；幂等赋值+applyAppearance） |
+| `applyAppearance` | AppHost 方法 | 外观档应用唯一入口（setColorMode 系统层强制+幂等 gate；system 档恢复跟随后重读 config 校准 systemDark；bootstrap/onSnapshot 双调用点） |
+| `calibrateSystemDark` | AppHost 私有方法 | systemDark 校准（仅赋值零回调，结构上无递归） |
+| `lastAppliedAppearance` | AppHost 私有字段 | applyAppearance 幂等 gate 记忆值（档位不变零重调——进度/设备等非档位快照高频刷新零重复 setColorMode） |
+| `setAppearance` | SettingsViewModel 方法 | 外观档持久（fullSettings 全量基底+dispatch.saveSettings，setLanguage 同构零旁路） |
+| `FlowNavShell` | ui/components 组件 | 全屏流 NavDestination 薄壳（限宽+双档底色，@BuilderParam 内容槽；全局 @Builder 无状态刷新经组件 @Param model 承载响应） |
+| `fullBleed` | FlowNavShell @Param 参数 | sm 全宽透传判定（true=不限宽+透明底，md/lg 限宽+外圈底色） |
+| `previewMode` | PocDiscovery @State 字段 | 自检台页进入外观档快照（V1 @State——@Entry 为 V1 组件；页级 overlay 补传源，与 previewModel.systemDark 同源同写一次） |
+| `overlayBackground` | Token 色彩 token | 浮层底（Toast/多选条/自检台 toast；light #CC191A1C/dark #CC2E3033，深灰底白字不反转） |
+| `overlayButton` | Token 色彩 token | 浮层白透次级钮底（双档同值 #33FFFFFF，对比语义） |
+| `shadowColor` | Token 色彩 token | 组件投影（双档同值 #1A000000；dark 加深候选 #33000000 真机校准项） |
+| i18n 5 键 | string.json | `settings_group_appearance`（外观/Appearance）/`appearance_system`（跟随系统/Follow System）/`appearance_light`（浅色/Light）/`appearance_dark`（深色/Dark）/`appearance_changed`（外观已切换/Appearance changed）——三目录键名集合一致，文案语义对齐 macOS AirLaneAppearance displayName |
+
 ## 使用规则
 
 1. **品牌层**（README 标题、App 名称、文档封面）：用「AirLane」

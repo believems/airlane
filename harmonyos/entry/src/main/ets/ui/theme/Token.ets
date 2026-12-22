@@ -1,5 +1,5 @@
 /**
- * 视觉 token 常量层（A 稿 §3 HarmonyOS Design 官方规范落地）：色彩 14 token
+ * 视觉 token 常量层（A 稿 §3 HarmonyOS Design 官方规范落地）：色彩 21 token
  * Light/Dark 双值形、五档圆角、4-8vp 间距栅格、字体层级、页签 48vp、材质五档。
  * 本批 Light 基线渲染；暗黑经同名 token 换值（token 函数双值形，Dark 值按
  * 官方暗黑 token 表对齐——雪域灰系官方未公布具体 Dark 值，此处为对齐值）。
@@ -22,9 +22,10 @@ export interface TokenTint {
 }
 
 /**
- * 色彩 14 token（A 稿 §3.1）：品牌高亮/品牌渐变辅/页面底/卡片底/分组底/
+ * 色彩 21 token（A 稿 §3.1）：品牌高亮/品牌渐变辅/页面底/卡片底/分组底/
  * 主文字/次文字/弱文字/成功（含软底）/危险（含软底）/警示（含软底）/
- * 附加紫（含软底）/按压交互/选中交互。软底为功能色派生浅底（徽章/图标底座承载）。
+ * 附加紫（含软底）/按压交互/选中交互/浮层底/浮层钮底/投影。软底为功能色
+ * 派生浅底（徽章/图标底座承载）。
  */
 const COLOR_TOKENS: Map<string, TokenColorPair> = new Map<string, TokenColorPair>([
   ['brand', { light: '#0A59F7', dark: '#317AF7' }],
@@ -44,7 +45,14 @@ const COLOR_TOKENS: Map<string, TokenColorPair> = new Map<string, TokenColorPair
   ['purple', { light: '#8A63F4', dark: '#9D7BF7' }],
   ['purpleSoft', { light: '#EFE9FD', dark: '#2B2340' }],
   ['pressed', { light: '#1A000000', dark: '#1AFFFFFF' }],
-  ['selected', { light: '#330A59F7', dark: '#33317AF7' }]
+  ['selected', { light: '#330A59F7', dark: '#33317AF7' }],
+  // 浮层底（Toast/多选条/自检台 toast）：dark 为 80% 分组底色叠深色页面底，
+  // 浮层亮于页面底的亮度阶，深灰底白字不反转（对齐系统深色 toast 观感）。
+  ['overlayBackground', { light: '#CC191A1C', dark: '#CC2E3033' }],
+  // 浮层白透次级钮底/组件投影：双档同值（对比语义非主题语义；投影 dark
+  // 加深候选 #33000000 属真机校准项）。
+  ['overlayButton', { light: '#33FFFFFF', dark: '#33FFFFFF' }],
+  ['shadowColor', { light: '#1A000000', dark: '#1A000000' }]
 ]);
 
 /** token 函数双值形：按色彩模式取同名 token 值（暗黑同名换值单口）。 */

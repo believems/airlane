@@ -27,7 +27,10 @@ export struct DonePage {
   @Param dispatch: AppDispatch | null = null;
   @Param navStack: NavPathStack | null = null;
   @Param param: DoneNavParam | null = null;
-  @Param mode: TokenColorMode = 'light';
+  /** 色彩模式源＝模型投影（快照 appearance+系统深浅 @Trace 求值期建立依赖）。 */
+  private get mode(): TokenColorMode {
+    return this.model.effectiveColorMode();
+  }
   @Event onOpenHistory: (direction: 'incoming' | 'outgoing') => void = () => {};
   @Local heroScale: number = 0;
   @Local clipboardInfo: DoneClipboardInfo | null = null;

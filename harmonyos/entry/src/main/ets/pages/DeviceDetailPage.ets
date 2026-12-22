@@ -32,7 +32,10 @@ export struct DeviceDetailPage {
   @Param dispatch: AppDispatch | null = null;
   @Param navStack: NavPathStack | null = null;
   @Param fingerprint: string = '';
-  @Param mode: TokenColorMode = 'light';
+  /** 色彩模式源＝模型投影（快照 appearance+系统深浅 @Trace 求值期建立依赖）。 */
+  private get mode(): TokenColorMode {
+    return this.model.effectiveColorMode();
+  }
   /** md/lg 分栏右栏呈现态：隐藏返回钮（选择驱动替换右栏）+收顶距（非全屏栈页）。 */
   @Param paneMode: boolean = false;
   @Local vm: DeviceDetailViewModel = new DeviceDetailViewModel();

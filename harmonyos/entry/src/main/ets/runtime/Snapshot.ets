@@ -14,6 +14,12 @@ import { AccessGate } from '../core/security/AccessPolicy';
  */
 export const PEER_ONLINE_TIMEOUT_MS = 90000;
 
+/**
+ * 外观三档字面量联合（system=跟随系统/light/dark 手动覆盖；类型定义落
+ * runtime 层，ui 层 re-export 供设置域消费面——import 方向 ui→runtime 单向）。
+ */
+export type AppearanceSetting = 'system' | 'light' | 'dark';
+
 export interface PeerView {
   fingerprint: string;
   alias: string;
@@ -57,10 +63,10 @@ export interface BatchView {
 
 /**
  * 非秘密设置快照（门卫档/三通知开关/本机别名/语言＋剪贴板/截图/Web 分享/
- * 下载目录四域）——快照模型 settings 面。持久化壳（defaultSettings/
- * parseSettings/SettingsStore）消费此形。四域扩展字段一律可选（存量字面量
- * 构造零破裂）：消费侧 ?? 兜底（boolean→默认档/string→''/数组→[]），
- * 生产构造面（parseSettings/装配面）产出完整字段。
+ * 下载目录/外观五域）——快照模型 settings 面。持久化壳（defaultSettings/
+ * parseSettings/SettingsStore）消费此形。五域扩展字段一律可选（存量字面量
+ * 构造零破裂）：消费侧 ?? 兜底（boolean→默认档/string→''/数组→[]/
+ * appearance→'system'），生产构造面（parseSettings/装配面）产出完整字段。
  */
 export interface SettingsSnapshot {
   gate: AccessGate;
@@ -87,6 +93,8 @@ export interface SettingsSnapshot {
   webShareToken?: string;
   /** 授权下载目录 URI（''=沙箱兜底 filesDir/Download/AirLane）。 */
   downloadDirUri?: string;
+  /** 外观三档（默认 system 跟随系统；消费侧 ?? 'system' 兜底）。 */
+  appearance?: AppearanceSetting;
 }
 
 export interface AppSnapshot {

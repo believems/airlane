@@ -331,6 +331,52 @@ export default function storeMappingTest() {
       expect(settings.downloadDirUri).assertEqual('');
     });
 
+    it('parseSettings_appearanceWhitelist', 0, () => {
+      // 合法三值直通
+      expect(parseSettings('{"appearance":"system"}').appearance).assertEqual('system');
+      expect(parseSettings('{"appearance":"light"}').appearance).assertEqual('light');
+      expect(parseSettings('{"appearance":"dark"}').appearance).assertEqual('dark');
+      // 非法串/数字/缺失键→system（跟随系统兜底）
+      expect(parseSettings('{"appearance":"blue"}').appearance).assertEqual('system');
+      expect(parseSettings('{"appearance":123}').appearance).assertEqual('system');
+      expect(parseSettings('{"alias":"A"}').appearance).assertEqual('system');
+      // null 输入→默认档含 appearance；坏 JSON→默认档
+      expect(parseSettings(null).appearance).assertEqual('system');
+      expect(parseSettings('{bad').appearance).assertEqual('system');
+    });
+
+    it('parseSettings_legacyJsonZeroBreak', 0, () => {
+      // 存量偏好 JSON（无 appearance 键）：既有 15 字段值全等+appearance 回落 system
+      const legacy: string = '{"gate":"trusted_only","notifyRequest":false,"notifyComplete":false,' +
+        '"notifyFail":false,"alias":"存量别名","language":"en_US","clipboardTextSync":false,' +
+        '"clipboardImageSync":false,"clipboardTarget":"fp-a","screenshotWatch":true,' +
+        '"screenshotTarget":"fp-b","screenshotRules":["S*"],"webShare":true,' +
+        '"webShareToken":"abcd2345","downloadDirUri":"file://docs/dir"}';
+      const settings: SettingsSnapshot = parseSettings(legacy);
+      expect(settings.gate).assertEqual(AccessGate.TRUSTED_ONLY);
+      expect(settings.notifyRequest).assertFalse();
+      expect(settings.notifyComplete).assertFalse();
+      expect(settings.notifyFail).assertFalse();
+      expect(settings.alias).assertEqual('存量别名');
+      expect(settings.language).assertEqual('en_US');
+      expect(settings.clipboardTextSync).assertFalse();
+      expect(settings.clipboardImageSync).assertFalse();
+      expect(settings.clipboardTarget).assertEqual('fp-a');
+      expect(settings.screenshotWatch).assertTrue();
+      expect(settings.screenshotTarget).assertEqual('fp-b');
+      const rules: string[] = settings.screenshotRules ?? [];
+      expect(rules.length).assertEqual(1);
+      expect(rules[0]).assertEqual('S*');
+      expect(settings.webShare).assertTrue();
+      expect(settings.webShareToken).assertEqual('abcd2345');
+      expect(settings.downloadDirUri).assertEqual('file://docs/dir');
+      expect(settings.appearance).assertEqual('system');
+    });
+
+    it('defaultSettings_appearanceSystem', 0, () => {
+      expect(defaultSettings().appearance).assertEqual('system');
+    });
+
     it('historyInsert_prunesPerDirection', 0, async () => {
       expect(HISTORY_LIMIT_PER_DIRECTION).assertEqual(500);
       const store: HistoryStore = new HistoryStore(null);

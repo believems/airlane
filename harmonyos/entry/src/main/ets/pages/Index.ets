@@ -24,7 +24,8 @@ import { ToastHost } from '../ui/components/ToastHost';
 import { RejectBubble } from '../ui/components/RejectBubble';
 import { InAppNoticeCard } from '../ui/components/InAppNoticeCard';
 import { SbCapsule } from '../ui/components/SbCapsule';
-import { tokenColor, BREAKPOINT_MD, BREAKPOINT_LG, FLOW_MAX_WIDTH, SIDE_BAR_WIDTH } from '../ui/theme/Token';
+import { FlowNavShell } from '../ui/components/FlowNavShell';
+import { tokenColor, BREAKPOINT_MD, BREAKPOINT_LG, SIDE_BAR_WIDTH } from '../ui/theme/Token';
 
 /**
  * 主容器（产品路径宿主）：底部三页签 Tabs+Navigation 二级栈；AppHost 挂载
@@ -107,89 +108,53 @@ function receiveParamOf(param: object): ReceiveNavParam {
 function productPageMap(name: string, param: object) {
   if (name === 'DonePage') {
     NavDestination() {
-      Stack() {
-        Column() {
-          DonePage({
-            model: productNavContext.model,
-            dispatch: productNavContext.dispatch,
-            navStack: productNavContext.nav,
-            param: doneParamOf(param)
-          })
-        }
-        .width('100%')
-        .height('100%')
-        .constraintSize({ maxWidth: productNavContext.breakpoint === 'sm' ? '100%' : FLOW_MAX_WIDTH })
+      FlowNavShell({ model: productNavContext.model, fullBleed: productNavContext.breakpoint === 'sm' }) {
+        DonePage({
+          model: productNavContext.model,
+          dispatch: productNavContext.dispatch,
+          navStack: productNavContext.nav,
+          param: doneParamOf(param)
+        })
       }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(productNavContext.breakpoint === 'sm' ? Color.Transparent :
-        tokenColor('pageBackground', 'light'))
     }
     .hideTitleBar(true)
   } else if (name === 'ComposePage') {
     NavDestination() {
-      Stack() {
-        Column() {
-          ComposePage({
-            model: productNavContext.model,
-            dispatch: productNavContext.dispatch,
-            navStack: productNavContext.nav,
-            initialTargets: composeTargetsOf(param),
-            initialShare: composeShareOf(param)
-          })
-        }
-        .width('100%')
-        .height('100%')
-        .constraintSize({ maxWidth: productNavContext.breakpoint === 'sm' ? '100%' : FLOW_MAX_WIDTH })
+      FlowNavShell({ model: productNavContext.model, fullBleed: productNavContext.breakpoint === 'sm' }) {
+        ComposePage({
+          model: productNavContext.model,
+          dispatch: productNavContext.dispatch,
+          navStack: productNavContext.nav,
+          initialTargets: composeTargetsOf(param),
+          initialShare: composeShareOf(param)
+        })
       }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(productNavContext.breakpoint === 'sm' ? Color.Transparent :
-        tokenColor('pageBackground', 'light'))
     }
     .hideTitleBar(true)
   } else if (name === 'BatchPage') {
     NavDestination() {
-      Stack() {
-        Column() {
-          BatchPage({
-            model: productNavContext.model,
-            dispatch: productNavContext.dispatch,
-            navStack: productNavContext.nav,
-            param: batchParamOf(param)
-          })
-        }
-        .width('100%')
-        .height('100%')
-        .constraintSize({ maxWidth: productNavContext.breakpoint === 'sm' ? '100%' : FLOW_MAX_WIDTH })
+      FlowNavShell({ model: productNavContext.model, fullBleed: productNavContext.breakpoint === 'sm' }) {
+        BatchPage({
+          model: productNavContext.model,
+          dispatch: productNavContext.dispatch,
+          navStack: productNavContext.nav,
+          param: batchParamOf(param)
+        })
       }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(productNavContext.breakpoint === 'sm' ? Color.Transparent :
-        tokenColor('pageBackground', 'light'))
     }
     .hideTitleBar(true)
   } else if (name === 'ReceiveProgressPage') {
     NavDestination() {
-      Stack() {
-        Column() {
-          ReceiveProgressPage({
-            model: productNavContext.model,
-            dispatch: productNavContext.dispatch,
-            navStack: productNavContext.nav,
-            sessionId: receiveParamOf(param).sessionId,
-            request: receiveParamOf(param).request,
-            savedRef: receiveParamOf(param).savedRef
-          })
-        }
-        .width('100%')
-        .height('100%')
-        .constraintSize({ maxWidth: productNavContext.breakpoint === 'sm' ? '100%' : FLOW_MAX_WIDTH })
+      FlowNavShell({ model: productNavContext.model, fullBleed: productNavContext.breakpoint === 'sm' }) {
+        ReceiveProgressPage({
+          model: productNavContext.model,
+          dispatch: productNavContext.dispatch,
+          navStack: productNavContext.nav,
+          sessionId: receiveParamOf(param).sessionId,
+          request: receiveParamOf(param).request,
+          savedRef: receiveParamOf(param).savedRef
+        })
       }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(productNavContext.breakpoint === 'sm' ? Color.Transparent :
-        tokenColor('pageBackground', 'light'))
     }
     .hideTitleBar(true)
   } else if (name === 'PinSettingsPage') {
@@ -388,10 +353,12 @@ struct Index {
     Column({ space: 2 }) {
       SymbolGlyph(icon)
         .fontSize(24)
-        .fontColor([this.currentTab === index ? '#0A59F7' : '#7D8798'])
+        .fontColor([this.currentTab === index ? tokenColor('brand', this.model.effectiveColorMode()) :
+          tokenColor('textSecondary', this.model.effectiveColorMode())])
       Text(label)
         .fontSize(10)
-        .fontColor(this.currentTab === index ? '#0A59F7' : '#7D8798')
+        .fontColor(this.currentTab === index ? tokenColor('brand', this.model.effectiveColorMode()) :
+          tokenColor('textSecondary', this.model.effectiveColorMode()))
     }
     .width('100%')
     .height(this.effectiveBreakpoint() === 'lg' ? 64 : 48)
@@ -404,6 +371,7 @@ struct Index {
     if (overlay.kind === 'receiveConfirm') {
       ReceiveConfirmSheet({
         request: overlay.request,
+        mode: this.model.effectiveColorMode(),
         senderTrusted: this.host !== null ? this.host.isTrusted(overlay.request.sender.fingerprint) : false,
         onAccept: (): void => {
           overlay.resolve(true);
@@ -415,6 +383,7 @@ struct Index {
     } else if (overlay.kind === 'peerPin') {
       PeerPinDialog({
         targetAlias: overlay.targetAlias,
+        mode: this.model.effectiveColorMode(),
         errorVisible: overlay.errorVisible,
         onSubmit: (pin: string, remember: boolean): void => {
           overlay.resolve({ pin: pin, remember: remember });
@@ -478,6 +447,7 @@ struct Index {
 
       ToastHost({
         messages: this.model.toastQueue.slice(),
+        mode: this.model.effectiveColorMode(),
         onExpired: (): void => {
           this.model.dequeueToast();
         }
@@ -486,6 +456,7 @@ struct Index {
       if (this.model.bubble !== null) {
         RejectBubble({
           peerAlias: this.model.bubble.peerAlias,
+          mode: this.model.effectiveColorMode(),
           onTrust: (): void => {
             const fingerprint: string = this.model.bubble !== null ? this.model.bubble.fingerprint : '';
             this.model.dismissBubble();
@@ -502,6 +473,7 @@ struct Index {
 
       InAppNoticeCard({
         notices: this.model.noticeQueue.slice(),
+        mode: this.model.effectiveColorMode(),
         onExpired: (): void => {
           this.model.dequeueNotice();
         },

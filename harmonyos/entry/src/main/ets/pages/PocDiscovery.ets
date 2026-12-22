@@ -63,6 +63,7 @@ import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { EngineRuntime, EngineParts, EngineHooks, DecisionResolver } from '../runtime/EngineRuntime';
 import { AppSnapshot, SettingsSnapshot, mergeSnapshot } from '../runtime/Snapshot';
 import { AppViewModel } from '../ui/AppModels';
+import { TokenColorMode, tokenColor } from '../ui/theme/Token';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
 import { DeviceDetailNavParam, ComposeNavParam, BatchNavParam, DoneNavParam,
   DoneClipboardInfo, NavIntent, receiveNavAction } from '../ui/viewmodel/NavParams';
@@ -423,7 +424,7 @@ struct PagePreviewHost {
             Button('+20')
               .height(28)
               .fontSize(11)
-              .backgroundColor('#33FFFFFF')
+              .backgroundColor(tokenColor('overlayButton', this.model.effectiveColorMode()))
               .fontColor(Color.White)
               .onClick(() => {
                 this.onAdvanceReceive();
@@ -431,7 +432,7 @@ struct PagePreviewHost {
             Button('完成')
               .height(28)
               .fontSize(11)
-              .backgroundColor('#33FFFFFF')
+              .backgroundColor(tokenColor('overlayButton', this.model.effectiveColorMode()))
               .fontColor(Color.White)
               .onClick(() => {
                 this.onCompleteReceive();
@@ -439,7 +440,7 @@ struct PagePreviewHost {
             Button('失败')
               .height(28)
               .fontSize(11)
-              .backgroundColor('#33FFFFFF')
+              .backgroundColor(tokenColor('overlayButton', this.model.effectiveColorMode()))
               .fontColor(Color.White)
               .onClick(() => {
                 this.onFailReceive();
@@ -449,7 +450,7 @@ struct PagePreviewHost {
             Button('回链S06')
               .height(28)
               .fontSize(11)
-              .backgroundColor('#33FFFFFF')
+              .backgroundColor(tokenColor('overlayButton', this.model.effectiveColorMode()))
               .fontColor(Color.White)
               .onClick(() => {
                 this.onReceiveNav();
@@ -458,7 +459,7 @@ struct PagePreviewHost {
           Button('退出预览')
             .height(28)
             .fontSize(11)
-            .backgroundColor('#33FFFFFF')
+            .backgroundColor(tokenColor('overlayButton', this.model.effectiveColorMode()))
             .fontColor(Color.White)
             .onClick(() => {
               this.onExit();
@@ -466,7 +467,7 @@ struct PagePreviewHost {
         }
         .width('100%')
         .padding(8)
-        .backgroundColor('#CC191A1C')
+        .backgroundColor(tokenColor('overlayBackground', this.model.effectiveColorMode()))
 
         Navigation(this.nav) {
           if (this.entry === 'home') {
@@ -523,6 +524,7 @@ struct PagePreviewHost {
 
       ToastHost({
         messages: this.model.toastQueue.slice(),
+        mode: this.model.effectiveColorMode(),
         onExpired: (): void => {
           this.model.dequeueToast();
         }
@@ -632,6 +634,8 @@ struct PocDiscovery {
   @State previewRevealOutcome: RevealOutcome = 'opened';
   @State previewEngineReady: boolean = false;
   @State previewReceiveRace: boolean = false;
+  /** 页进入外观档快照（V1 @State——@Entry 为 V1 组件；页级 overlay 补传源，与 previewModel.systemDark 同源同写一次）。 */
+  @State previewMode: TokenColorMode = 'light';
   private previewModel: AppViewModel = new AppViewModel();
   private previewEngine: EngineRuntime | null = null;
   private previewDispatch: AppDispatch | null = null;
@@ -685,6 +689,14 @@ struct PocDiscovery {
   private shareSender: ShareOutGateway | null = null;
 
   aboutToAppear(): void {
+    // 外观档页进入单点注入：previewModel.systemDark 与 previewMode 同源同写一次，
+    // 嵌套产品屏 getter/SbCapsule 经 systemDark 通路取真实档（previewEngine 快照
+    // 无 appearance 字段恒走 system 档）；V1 读一次快照，重进页刷新。
+    // AppHost 空引用兜底 light（自检台独立运行形态）。
+    const host: AppHost | null = AppHost.current();
+    const mode: TokenColorMode = host !== null ? host.model.effectiveColorMode() : 'light';
+    this.previewModel.systemDark = mode === 'dark';
+    this.previewMode = mode;
     PocLog.setListener((line: string) => {
       this.logLines.push(line);
       if (this.logLines.length > POC_PAGE_LOG_LIMIT) {
@@ -2848,6 +2860,7 @@ struct PocDiscovery {
       if (this.previewOverlay === 'receiveConfirm') {
         ReceiveConfirmSheet({
           request: this.previewRequest, senderTrusted: true,
+          mode: this.previewMode,
           onAccept: (): void => {
             PocLog.append('preview', '确认卡接受');
             this.previewOverlay = '';
@@ -2861,6 +2874,7 @@ struct PocDiscovery {
       if (this.previewOverlay === 'peerPin' || this.previewOverlay === 'peerPinError') {
         PeerPinDialog({
           targetAlias: 'ARM Mac', errorVisible: this.previewOverlay === 'peerPinError',
+          mode: this.previewMode,
           onSubmit: (pin: string, remember: boolean): void => {
             PocLog.append('preview', `PIN 提交 remember=${remember}（值不入日志）`);
             this.previewOverlay = '';
@@ -2874,6 +2888,7 @@ struct PocDiscovery {
       if (this.previewOverlay === 'confirm') {
         ConfirmDialog({
           title: $r('app.string.confirm_untrust_title'), message: $r('app.string.confirm_untrust_message'), danger: true,
+          mode: this.previewMode,
           onConfirm: (): void => {
             PocLog.append('preview', '通用确认确定');
             this.previewOverlay = '';
@@ -2888,6 +2903,7 @@ struct PocDiscovery {
         RenameSheet({
           scenario: this.previewOverlay === 'renameSelf' ? 'self' : 'peer',
           currentName: this.previewOverlay === 'renameSelf' ? 'AirLane-PoC' : '书房平板',
+          mode: this.previewMode,
           onSave: (newName: string): void => {
             PocLog.append('preview', `改名保存 ${newName}`);
             this.previewOverlay = '';
@@ -2904,6 +2920,7 @@ struct PocDiscovery {
           pickerMode: (this.previewOverlay === 'pickerMulti' || this.previewOverlay === 'pickerMultiEmpty') ? 'multi' : 'single',
           peers: (this.previewOverlay === 'pickerMultiEmpty' || this.previewOverlay === 'pickerSingleEmpty') ? [] : this.previewPickerPeers,
           pinnedFingerprints: ['preview-mobile'],
+          mode: this.previewMode,
           onConfirm: (fingerprints: string[]): void => {
             PocLog.append('preview', `选择器确定 ${fingerprints.length} 台`);
             this.previewOverlay = '';
@@ -2917,6 +2934,7 @@ struct PocDiscovery {
       if (this.previewBubbleAlias !== '') {
         RejectBubble({
           peerAlias: this.previewBubbleAlias,
+          mode: this.previewMode,
           onTrust: (): void => {
             PocLog.append('preview', '气泡去信任动作');
             this.previewBubbleAlias = '';
@@ -2929,6 +2947,7 @@ struct PocDiscovery {
       }
       ToastHost({
         messages: this.previewToasts,
+        mode: this.previewMode,
         onExpired: (): void => {
           this.previewToasts = this.previewToasts.slice(1);
         }

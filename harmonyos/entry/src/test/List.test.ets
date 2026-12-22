@@ -43,6 +43,8 @@ import notifyGatewayTest from './NotifyGateway.test';
 import navParamsTest from './NavParams.test';
 import webShareViewModelTest from './WebShareViewModel.test';
 import formCardStoreTest from './FormCardStore.test';
+import tokenTest from './Token.test';
+import appearanceTest from './Appearance.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -90,4 +92,6 @@ export default function testsuite() {
   navParamsTest();
   webShareViewModelTest();
   formCardStoreTest();
+  tokenTest();
+  appearanceTest();
 }

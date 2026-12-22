@@ -57,7 +57,7 @@ export struct ToastHost {
           .textAlign(TextAlign.Center)
           .padding({ left: SPACE_16, right: SPACE_16, top: SPACE_8 + 2, bottom: SPACE_8 + 2 })
           .borderRadius(RADIUS_BUTTON)
-          .backgroundColor('#CC191A1C')
+          .backgroundColor(tokenColor('overlayBackground', this.mode))
           .constraintSize({ maxWidth: '86%' })
       }
     }

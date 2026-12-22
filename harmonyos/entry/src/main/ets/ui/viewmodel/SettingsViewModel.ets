@@ -4,14 +4,14 @@
  * 剪贴板双开关与配对目标/截图开关与目标持久（目标语义=收向写回配对对端 P1/
  * 截图单设备受信任门槛）/Web 启停与口令开关危险确认挂起态/目标选择器挂起态。
  * 设置回读唯一经快照 settings 面（渲染时全量回读）；全量设置写经 fullSettings
- * 产出完整字段（四域扩展字段 ?? 默认档兜底，跨域开关互不冲掉）；PIN 值仅经
+ * 产出完整字段（五域扩展字段 ?? 默认档兜底，跨域开关互不冲掉）；PIN 值仅经
  * 掩码输入→dispatch.saveOwnPin 流向 AssetPinStore，不入状态文本/日志
  * （Constraint 3）。
  */
 import { AppViewModel } from '../AppModels';
 import { AppDispatch } from './AppDispatch';
 import { AccessGate } from '../../core/security/AccessPolicy';
-import { AppSnapshot, PeerView, SettingsSnapshot } from '../../runtime/Snapshot';
+import { AppSnapshot, AppearanceSetting, PeerView, SettingsSnapshot } from '../../runtime/Snapshot';
 import { defaultSettings } from '../../store/SettingsStore';
 
 /**
@@ -64,7 +64,7 @@ export class SettingsViewModel {
   }
 
   /**
-   * 全量设置写基底（生产构造面产出完整字段）：四域扩展字段 ?? 默认档兜底，
+   * 全量设置写基底（生产构造面产出完整字段）：五域扩展字段 ?? 默认档兜底，
    * 单域开关写不冲掉其余域持久值。
    */
   private fullSettings(base: SettingsSnapshot): SettingsSnapshot {
@@ -83,7 +83,8 @@ export class SettingsViewModel {
       screenshotRules: base.screenshotRules ?? [],
       webShare: base.webShare ?? false,
       webShareToken: base.webShareToken ?? '',
-      downloadDirUri: base.downloadDirUri ?? ''
+      downloadDirUri: base.downloadDirUri ?? '',
+      appearance: base.appearance ?? 'system'
     };
     return next;
   }
@@ -143,6 +144,16 @@ export class SettingsViewModel {
     }
     const next: SettingsSnapshot = this.fullSettings(this.settings(model));
     next.language = language;
+    dispatch.saveSettings(next);
+  }
+
+  /** 外观档持久（fullSettings 全量基底；生效经快照 appearance 投影，MVI 同构零旁路）。 */
+  setAppearance(model: AppViewModel, dispatch: AppDispatch | null, value: AppearanceSetting): void {
+    if (dispatch === null) {
+      return;
+    }
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    next.appearance = value;
     dispatch.saveSettings(next);
   }
 

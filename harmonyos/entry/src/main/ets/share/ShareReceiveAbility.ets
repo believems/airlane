@@ -11,7 +11,7 @@
  * 失败降级=载荷先拷沙箱中转预案真机裁）；面板内加载落地页呈现载荷摘要。
  */
 import ShareExtensionAbility from '@ohos.app.ability.ShareExtensionAbility';
-import { UIExtensionContentSession, Want, wantConstant } from '@kit.AbilityKit';
+import { UIExtensionContentSession, Want, wantConstant, ConfigurationConstant } from '@kit.AbilityKit';
 import { systemShare } from '@kit.ShareKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { shareClassify, shareExtractFromWant, shareHandoffEligible, SharePayload } from './SharePayload';
@@ -94,7 +94,8 @@ export default class ShareReceiveAbility extends ShareExtensionAbility {
 
   /**
    * 分享落地页：payload 摘要经 LocalStorage 注入（kind/text/uriCount/
-   * uriList 四键），面板内呈现（A 稿 S15）。
+   * uriList/mode 五键），面板内呈现（A 稿 S15）。mode 取本进程 config.colorMode
+   * （share 侧无 AppHost 装配面）；手动档同进程传导行为官方未承诺，挂真机实测。
    */
   private loadLanding(session: UIExtensionContentSession, payload: SharePayload): void {
     const storage: LocalStorage = new LocalStorage();
@@ -102,6 +103,8 @@ export default class ShareReceiveAbility extends ShareExtensionAbility {
     storage.setOrCreate('text', payload.text);
     storage.setOrCreate('uriCount', payload.uris.length);
     storage.setOrCreate('uriList', payload.uris.join('\n'));
+    storage.setOrCreate('mode',
+      this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' : 'light');
     session.loadContent(SHARE_LANDING_PAGE, storage);
   }
 }

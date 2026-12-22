@@ -32,7 +32,10 @@ export struct WebSharePage {
   @Param model: AppViewModel = new AppViewModel();
   @Param dispatch: AppDispatch | null = null;
   @Param navStack: NavPathStack | null = null;
-  @Param mode: TokenColorMode = 'light';
+  /** 色彩模式源＝模型投影（快照 appearance+系统深浅 @Trace 求值期建立依赖）。 */
+  private get mode(): TokenColorMode {
+    return this.model.effectiveColorMode();
+  }
   /** 本机主网口 IPv4（''=不可得，链接/二维码呈现占位如实）。 */
   @Local ip: string = '';
   @Local pinOffConfirmVisible: boolean = false;

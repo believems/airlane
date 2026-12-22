@@ -5,7 +5,8 @@
  * 行——目标语义=收向写回配对对端 P1，single 受信任单选半模态）/截图监视（开关
  * +目标设备行+排除规则入口→S10）/Web 分享（启停开关 toggleWebShare+Toast 回显，
  * 关走危险确认；口令开关开=令牌空时重生成，关走危险确认免口令后果明示；分享
- * 链接与二维码入口→S11）/通知（三开关独立持久）/通用（设备名行→RenameSheet
+ * 链接与二维码入口→S11）/通知（三开关独立持久）/外观（跟随系统/浅色/深色三档
+ * radio 即点即切+持久回读+切换回显）/通用（设备名行→RenameSheet
  * 本机场景 announce 别名联动；语言行 zh_CN↔en_US 即时生效；下载目录行——
  * 右值=授权目录名/沙箱兜底，点击选取或重激活，副行明示重启后需激活）/关于
  * （版本/协议版本 LocalSend v2.2 兼容/开源声明 MIT+NOTICE/开发自检台常驻入口）
@@ -14,7 +15,7 @@
 import { common, bundleManager } from '@kit.AbilityKit';
 import { i18n } from '@kit.LocalizationKit';
 import { router } from '@kit.ArkUI';
-import { AppViewModel } from '../ui/AppModels';
+import { AppViewModel, AppearanceSetting } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
 import { SettingsViewModel, trustedPeerViews } from '../ui/viewmodel/SettingsViewModel';
 import { AccessGate } from '../core/security/AccessPolicy';
@@ -35,7 +36,10 @@ export struct SettingsPage {
   @Param model: AppViewModel = new AppViewModel();
   @Param dispatch: AppDispatch | null = null;
   @Param navStack: NavPathStack | null = null;
-  @Param mode: TokenColorMode = 'light';
+  /** 色彩模式源＝模型投影（快照 appearance+系统深浅 @Trace 求值期建立依赖）。 */
+  private get mode(): TokenColorMode {
+    return this.model.effectiveColorMode();
+  }
   @Local vm: SettingsViewModel = new SettingsViewModel();
   @Local versionName: string = '';
   /** Web 启停异步忙闸（受控开关视觉态随快照，失败不脱钩）。 */
@@ -313,6 +317,30 @@ export struct SettingsPage {
     })
   }
 
+  /** 外观三档行（radio-row 即点即切：fullSettings 基底持久+切换回显；选中态随快照回读）。 */
+  @Builder
+  appearanceRow(tier: AppearanceSetting, label: Resource) {
+    Row({ space: SPACE_12 }) {
+      Radio({ value: tier, group: 'appearance' })
+        .checked((this.vm.settings(this.model).appearance ?? 'system') === tier)
+        .radioStyle({ checkedBackgroundColor: tokenColor('brand', this.mode) })
+        .width(20)
+        .height(20)
+        .hitTestBehavior(HitTestMode.None)
+      Text(label)
+        .fontSize(FONT_BODY)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(tokenColor('textPrimary', this.mode))
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .padding({ top: ROW_PADDING_V, bottom: ROW_PADDING_V, left: ROW_PADDING_H, right: ROW_PADDING_H })
+    .onClick(() => {
+      this.vm.setAppearance(this.model, this.dispatch, tier);
+      this.toast($r('app.string.appearance_changed'));
+    })
+  }
+
   @Builder
   valueRow(icon: Resource, iconTint: string, title: Resource, valueFn: () => string, onTap: () => void) {
     Row({ space: SPACE_12 }) {
@@ -579,6 +607,18 @@ export struct SettingsPage {
                 this.vm.setNotify(this.model, this.dispatch, 'notifyFail', value);
                 this.toast($r('app.string.settings_saved'));
               })
+          }
+          .width('100%')
+          .borderRadius(RADIUS_CARD)
+          .backgroundColor(tokenColor('cardBackground', this.mode))
+
+          this.groupTitle($r('app.string.settings_group_appearance'))
+          Column() {
+            this.appearanceRow('system', $r('app.string.appearance_system'))
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.appearanceRow('light', $r('app.string.appearance_light'))
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.appearanceRow('dark', $r('app.string.appearance_dark'))
           }
           .width('100%')
           .borderRadius(RADIUS_CARD)

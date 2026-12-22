@@ -1,4 +1,4 @@
-import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, UIAbility, Want, Configuration } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { AppHost } from '../ui/AppHost';
@@ -12,7 +12,9 @@ const TAG = 'AirLane';
  * 卡片点击/系统分享回链 want.parameters→AppHost 导航意图 S05/S06/S02/S04 compose
  * 预置，冷启动回链经 pendingWant 待装配就绪后补消费——冷热两路同入 NavIntent
  * 单源）；onForeground/onBackground 前后台桥供 NotifyGateway 前台/后台通知形态
- * 判定与覆盖层恢复。
+ * 判定与覆盖层恢复。系统深浅装配面：onWindowStageCreate 构造后直读
+ * config.colorMode 注入（首帧 system 档深浅正确）；onConfigurationUpdate
+ * 零过滤转发（触发源多元——语言/字号等同样回调，目的端幂等赋值覆盖无关触发）。
  */
 export default class EntryAbility extends UIAbility {
   private host: AppHost | null = null;
@@ -40,6 +42,9 @@ export default class EntryAbility extends UIAbility {
     const host: AppHost = new AppHost(this.context);
     this.host = host;
     AppHost.mount(host);
+    // 系统深浅原值直传（DARK 判定统一在 AppHost.onSystemColorModeUpdate 内；
+    // 持久档尚未加载，首帧按 system 档跟随系统深浅）
+    host.onSystemColorModeUpdate(this.context.config.colorMode);
     host.bootstrap().then((): void => {
       const want: Want | null = this.pendingWant;
       if (want !== null) {
@@ -56,6 +61,14 @@ export default class EntryAbility extends UIAbility {
       }
       hilog.info(DOMAIN, TAG, 'Succeeded in loading the content.');
     });
+  }
+
+  /** 配置变更零过滤转发（深浅/语言/字号等触发源多元如实直传——值不变幂等覆盖）。 */
+  onConfigurationUpdate(newConfig: Configuration): void {
+    const host: AppHost | null = this.host;
+    if (host !== null) {
+      host.onSystemColorModeUpdate(newConfig.colorMode);
+    }
   }
 
   onWindowStageDestroy(): void {

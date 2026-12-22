@@ -1,6 +1,6 @@
 /**
  * preferences 设置快照库（非秘密设置：门卫档/三通知开关/本机别名/语言＋
- * 剪贴板/截图/Web 分享/下载目录四域）：
+ * 剪贴板/截图/Web 分享/下载目录/外观五域）：
  * 键值全量快照写，损坏恢复语义——null/坏 JSON/非对象载荷回退默认档，合法
  * 部分覆盖其余默认。SettingsSnapshot 定义单源在 runtime/Snapshot（快照模型
  * settings 面），本模块 re-export 供持久化消费侧单点引入。prefs=null 内存态
@@ -8,7 +8,7 @@
  */
 import { preferences } from '@kit.ArkData';
 import { AccessGate } from '../core/security/AccessPolicy';
-import { SettingsSnapshot } from '../runtime/Snapshot';
+import { AppearanceSetting, SettingsSnapshot } from '../runtime/Snapshot';
 
 export { SettingsSnapshot };
 
@@ -18,7 +18,8 @@ const SETTINGS_KEY = 'airlane_settings';
  * 默认档：gate=ASK（每次询问）、三通知开、alias 回退名「我的鸿蒙设备」、
  * language 跟随系统 zh_CN 兜底（设备侧系统语言读取由装配侧 i18n 面承载）；
  * 剪贴板双开关开（写回自动化另受配对目标门槛）、截图监视与 Web 分享关、
- * 目标/口令/目录 URI 空（未选择/口令关/沙箱兜底）、排除规则空（全发）。
+ * 目标/口令/目录 URI 空（未选择/口令关/沙箱兜底）、排除规则空（全发）、
+ * appearance=system（跟随系统深浅）。
  */
 export function defaultSettings(): SettingsSnapshot {
   const settings: SettingsSnapshot = {
@@ -36,7 +37,8 @@ export function defaultSettings(): SettingsSnapshot {
     screenshotRules: [],
     webShare: false,
     webShareToken: '',
-    downloadDirUri: ''
+    downloadDirUri: '',
+    appearance: 'system'
   };
   return settings;
 }
@@ -108,6 +110,10 @@ export function parseSettings(json: string | null): SettingsSnapshot {
   const aliasRaw: Object | undefined = record['alias'];
   const languageRaw: Object | undefined = record['language'];
   const languageValue: string = typeof languageRaw === 'string' ? languageRaw as string : '';
+  const appearanceRaw: Object | undefined = record['appearance'];
+  const appearanceValue: string = typeof appearanceRaw === 'string' ? appearanceRaw as string : '';
+  const appearance: AppearanceSetting = appearanceValue === 'light' ? 'light' :
+    (appearanceValue === 'dark' ? 'dark' : 'system');
   const settings: SettingsSnapshot = {
     gate: gateOf(record, defaults.gate),
     notifyRequest: booleanOf(record, 'notifyRequest', defaults.notifyRequest),
@@ -123,7 +129,8 @@ export function parseSettings(json: string | null): SettingsSnapshot {
     screenshotRules: stringArrayOf(record, 'screenshotRules'),
     webShare: booleanOf(record, 'webShare', false),
     webShareToken: stringOf(record, 'webShareToken'),
-    downloadDirUri: stringOf(record, 'downloadDirUri')
+    downloadDirUri: stringOf(record, 'downloadDirUri'),
+    appearance: appearance
   };
   return settings;
 }

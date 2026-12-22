@@ -793,6 +793,26 @@
       "value": "传输失败通知"
     },
     {
+      "name": "settings_group_appearance",
+      "value": "外观"
+    },
+    {
+      "name": "appearance_system",
+      "value": "跟随系统"
+    },
+    {
+      "name": "appearance_light",
+      "value": "浅色"
+    },
+    {
+      "name": "appearance_dark",
+      "value": "深色"
+    },
+    {
+      "name": "appearance_changed",
+      "value": "外观已切换"
+    },
+    {
       "name": "settings_group_general",
       "value": "通用"
     },

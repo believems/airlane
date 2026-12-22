@@ -9,6 +9,8 @@ import { OutboundCoordinator, SessionPinSlot, PinPromptOutcome } from '../main/e
 import { HistoryStore } from '../main/ets/store/HistoryStore';
 import { PeerStore } from '../main/ets/store/PeerStore';
 import { SettingsStore, defaultSettings } from '../main/ets/store/SettingsStore';
+import { AppViewModel } from '../main/ets/ui/AppModels';
+import { SettingsViewModel } from '../main/ets/ui/viewmodel/SettingsViewModel';
 import { AssetPinStore } from '../main/ets/store/AssetPinStore';
 import { PeerNote } from '../main/ets/store/StoreSchema';
 import { EventHub, EventKind, EngineEvent } from '../main/ets/core/session/EventHub';
@@ -703,6 +705,41 @@ export default function engineRuntimeTest() {
       expect(settings.webShareToken).assertEqual('');
       expect(settings.downloadDirUri).assertEqual('');
       fixture.runtime.stop();
+    });
+
+    it('setAppearance_persistsFullSnapshot', 0, async () => {
+      // 外观档持久全量基底：跨域非默认值预置后切档，其余域值不冲掉
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      const base: SettingsSnapshot = defaultSettings();
+      base.alias = '自定义别名';
+      base.screenshotWatch = true;
+      base.webShareToken = 'abcd2345';
+      fixture.runtime.saveSettings(base);
+      await flush();
+      const model: AppViewModel = new AppViewModel();
+      model.applySnapshot(fixture.runtime.getSnapshot());
+      const vm: SettingsViewModel = new SettingsViewModel();
+      vm.setAppearance(model, fixture.runtime, 'dark');
+      await flush();
+      const settings: SettingsSnapshot = fixture.runtime.getSnapshot().settings;
+      expect(settings.appearance).assertEqual('dark');
+      expect(settings.alias).assertEqual('自定义别名');
+      expect(settings.screenshotWatch).assertTrue();
+      expect(settings.webShareToken).assertEqual('abcd2345');
+      expect(settings.gate).assertEqual(AccessGate.ASK);
+      expect(settings.language).assertEqual('zh_CN');
+      // 持久面同值（preferences 内存形态 save→load 往返）
+      expect((await fixture.settings.load()).appearance).assertEqual('dark');
+      fixture.runtime.stop();
+    });
+
+    it('setAppearance_engineNullNoop', 0, () => {
+      // dispatch null 早退不炸（设置动作空引擎兜底，setLanguage 同构）
+      const model: AppViewModel = new AppViewModel();
+      const vm: SettingsViewModel = new SettingsViewModel();
+      vm.setAppearance(model, null, 'dark');
+      expect(model.snapshot).assertNull();
     });
 
     it('announcerFailure_toleratedAsErrorState', 0, async () => {

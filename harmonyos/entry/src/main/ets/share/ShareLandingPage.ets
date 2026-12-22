@@ -1,10 +1,12 @@
 /**
  * 系统分享落地页（ShareExtensionAbility 会话内呈现，产品形态）：
- * 接收侧解析出的载荷摘要经 LocalStorage 四键注入（kind/text/uriCount/
- * uriList）——类型/字符数/文件数 + 主应用回链说明（A 稿 S15「分享面板
- * 选择→拉起应用发送流」面板内呈现）。
+ * 接收侧解析出的载荷摘要经 LocalStorage 五键注入（kind/text/uriCount/
+ * uriList/mode）——类型/字符数/文件数 + 主应用回链说明（A 稿 S15「分享面板
+ * 选择→拉起应用发送流」面板内呈现）。mode 经本进程色彩模式注入驱动注记文字
+ * 次级色双档（手动档同进程传导挂真机实测）。
  */
 import { SharePayloadKind } from './SharePayload';
+import { tokenColor, TokenColorMode } from '../ui/theme/Token';
 
 let shareLandingStorage = new LocalStorage();
 
@@ -15,6 +17,7 @@ struct ShareLandingPage {
   @LocalStorageProp('text') text: string = '';
   @LocalStorageProp('uriCount') uriCount: number = 0;
   @LocalStorageProp('uriList') uriList: string = '';
+  @LocalStorageProp('mode') mode: TokenColorMode = 'light';
 
   /** 载荷类型标签（i18n 键映射——存储键值为分类码）。 */
   private kindLabel(): Resource {
@@ -56,11 +59,11 @@ struct ShareLandingPage {
       if (this.kind === (SharePayloadKind.EMPTY as string)) {
         Text($r('app.string.share_landing_empty_note'))
           .fontSize(11)
-          .fontColor(Color.Gray)
+          .fontColor(tokenColor('textSecondary', this.mode))
       } else {
         Text($r('app.string.share_landing_handoff_note'))
           .fontSize(11)
-          .fontColor(Color.Gray)
+          .fontColor(tokenColor('textSecondary', this.mode))
       }
     }
     .width('100%')

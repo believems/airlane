@@ -36,7 +36,10 @@ export struct HomePage {
   @Param model: AppViewModel = new AppViewModel();
   @Param dispatch: AppDispatch | null = null;
   @Param navStack: NavPathStack | null = null;
-  @Param mode: TokenColorMode = 'light';
+  /** 色彩模式源＝模型投影（快照 appearance+系统深浅 @Trace 求值期建立依赖）。 */
+  private get mode(): TokenColorMode {
+    return this.model.effectiveColorMode();
+  }
   /** md/lg 分栏左主栏态：设备行选中高亮联动右栏详情（S01/S08 联动消费面）。 */
   @Param splitMode: boolean = false;
   @Local vm: HomeViewModel = new HomeViewModel();
@@ -451,7 +454,7 @@ export struct HomePage {
       Button($r('app.string.confirm_cancel'))
         .height(36)
         .borderRadius(RADIUS_BUTTON)
-        .backgroundColor('#33FFFFFF')
+        .backgroundColor(tokenColor('overlayButton', this.mode))
         .fontColor(Color.White)
         .fontSize(FONT_SUBTITLE + 1)
         .onClick(() => {
@@ -473,7 +476,7 @@ export struct HomePage {
     .width('100%')
     .padding({ left: SPACE_16, right: SPACE_16, top: SPACE_8, bottom: SPACE_8 })
     .borderRadius(RADIUS_BUTTON)
-    .backgroundColor('#CC191A1C')
+    .backgroundColor(tokenColor('overlayBackground', this.mode))
   }
 
   build() {

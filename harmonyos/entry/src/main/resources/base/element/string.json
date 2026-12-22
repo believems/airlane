@@ -793,6 +793,26 @@
       "value": "Transfer failed notifications"
     },
     {
+      "name": "settings_group_appearance",
+      "value": "Appearance"
+    },
+    {
+      "name": "appearance_system",
+      "value": "Follow System"
+    },
+    {
+      "name": "appearance_light",
+      "value": "Light"
+    },
+    {
+      "name": "appearance_dark",
+      "value": "Dark"
+    },
+    {
+      "name": "appearance_changed",
+      "value": "Appearance changed"
+    },
+    {
       "name": "settings_group_general",
       "value": "General"
     },

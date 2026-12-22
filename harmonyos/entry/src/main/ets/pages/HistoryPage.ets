@@ -36,7 +36,10 @@ export struct HistoryPage {
   @Param dispatch: AppDispatch | null = null;
   @Param navStack: NavPathStack | null = null;
   @Param initialDirection: 'incoming' | 'outgoing' = 'incoming';
-  @Param mode: TokenColorMode = 'light';
+  /** 色彩模式源＝模型投影（快照 appearance+系统深浅 @Trace 求值期建立依赖）。 */
+  private get mode(): TokenColorMode {
+    return this.model.effectiveColorMode();
+  }
   /** md/lg 分栏态：左记录列表+右筛选常驻栏（chips 列右栏化，A 稿 §9）。 */
   @Param splitFilters: boolean = false;
   @Local vm: HistoryViewModel = new HistoryViewModel();

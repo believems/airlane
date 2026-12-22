@@ -14,8 +14,12 @@ import { localeStringFormat } from '../theme/LocaleText';
 @ComponentV2
 export struct SbCapsule {
   @Require @Param model: AppViewModel;
-  @Param mode: TokenColorMode = 'light';
   @Local pulseOpacity: number = 1;
+
+  /** 色彩模式源＝模型投影（快照 appearance+系统深浅 @Trace 求值期建立依赖）。 */
+  private get mode(): TokenColorMode {
+    return this.model.effectiveColorMode();
+  }
 
   aboutToAppear(): void {
     this.getUIContext().animateTo({
@@ -66,7 +70,7 @@ export struct SbCapsule {
         .borderRadius(RADIUS_BUTTON)
         .backgroundColor(tokenColor('cardBackground', this.mode))
         .backgroundBlurStyle(MATERIAL_CAPSULE)
-        .shadow({ radius: 12, color: '#1A000000', offsetY: 2 })
+        .shadow({ radius: 12, color: tokenColor('shadowColor', this.mode), offsetY: 2 })
         .onClick(() => {
           const view: TransferView | null = this.activeView();
           if (view === null) {

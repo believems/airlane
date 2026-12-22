@@ -24,8 +24,14 @@
  * 后台结果通知（前台页面本体呈现）；卡片 FormCardData 组装去重→持久+同进程推送，
  * 常驻通知在线数+最近摘要完整形态。前后台桥由 EntryAbility 供给。
  * PIN 值全程不入日志/事件/UI 状态（Constraint 3）——临时面与持久面之外无落点。
+ *
+ * 外观面（设备 API 边界）：系统深浅经 EntryAbility 注入 onSystemColorModeUpdate
+ * （幂等赋值 systemDark）；applyAppearance 为外观档应用唯一入口——快照 appearance
+ * 经 setColorMode 强制系统资源层（system 档 NOT_SET 恢复跟随+重读校准），
+ * lastAppliedAppearance 幂等 gate 保证非档位快照刷新零重复调用；调用点仅
+ * bootstrap/onSnapshot 两处（设置切换档经 config:settings→快照链同口覆盖）。
  */
-import { common } from '@kit.AbilityKit';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { relationalStore, preferences } from '@kit.ArkData';
@@ -67,7 +73,8 @@ import { FormCardStore, FormCardData, formCardDataOf, FORM_CARD_STORE_NAME } fro
 import FormAbility from '../form/FormAbility';
 import { AssetPinStore, assetPinBackend } from '../store/AssetPinStore';
 import { CREATE_PEER_TABLE_SQL, CREATE_HISTORY_TABLE_SQL } from '../store/StoreSchema';
-import { AppViewModel, ReceiveConfirmOverlay, PeerPinOverlay, RejectBubbleItem, NoticeItem } from './AppModels';
+import { AppViewModel, ReceiveConfirmOverlay, PeerPinOverlay, RejectBubbleItem, NoticeItem,
+  AppearanceSetting, appearanceColorModeOf, shouldApplyAppearance } from './AppModels';
 import { NavIntent, WANT_ROUTE_KEY, AIRLANE_SHARE_TEXT, AIRLANE_SHARE_URIS, AIRLANE_CARD_TARGET,
   ConfirmCandidate, ComposePreset, ShareHandoff, matchConfirmCandidate, DoneClipboardInfo } from './viewmodel/NavParams';
 import { ReceiveSavedRef } from './viewmodel/ReceiveViewModel';
@@ -405,6 +412,44 @@ export class AppHost {
     }
   }
 
+  /** 上次已应用外观档（幂等 gate 记忆值：档位不变零 setColorMode 重调）。 */
+  private lastAppliedAppearance: AppearanceSetting | null = null;
+
+  /** 系统深浅更新（EntryAbility 启动注入/onConfigurationUpdate 转发；原值直传幂等，
+   *  非 DARK 值含 undefined/NOT_SET 一律按浅色——默认浅色语义）。 */
+  onSystemColorModeUpdate(colorMode: ConfigurationConstant.ColorMode | undefined): void {
+    this.calibrateSystemDark(colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+    this.applyAppearance();
+  }
+
+  /** systemDark 校准（仅赋值零回调——applyAppearance 的 system 档复用，结构上无递归）。 */
+  private calibrateSystemDark(dark: boolean): void {
+    if (this.model.systemDark !== dark) {
+      this.model.systemDark = dark;
+    }
+  }
+
+  /**
+   * 外观档应用唯一入口（幂等）：Token 层经快照 appearance→effectiveColorMode
+   * 自动生效；系统资源层经 setColorMode 强制（system 档恢复跟随+订阅）。
+   */
+  applyAppearance(): void {
+    const snapshot: AppSnapshot | null = this.model.snapshot;
+    const appearance: AppearanceSetting = snapshot !== null ?
+      (snapshot.settings.appearance ?? 'system') : 'system';
+    if (!shouldApplyAppearance(this.lastAppliedAppearance, appearance)) {
+      return;
+    }
+    this.lastAppliedAppearance = appearance;
+    const mode: ConfigurationConstant.ColorMode = appearanceColorModeOf(appearance);
+    this.context.getApplicationContext().setColorMode(mode);
+    if (appearance === 'system') {
+      // 恢复跟随后主动校准 systemDark（固定档期间订阅被系统阻断，值可能陈旧）
+      this.calibrateSystemDark(this.context.config.colorMode ===
+        ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+    }
+  }
+
   /**
    * Want 回链分发（通知/实况窗/卡片点击/系统分享回链）：decision 参数=通知
    * 动作钮决策（sessionId 精确优先匹配挂起确认卡，指纹仅回退——同设备并发
@@ -667,6 +712,7 @@ export class AppHost {
     await engine.start();
     const bootSnapshot: AppSnapshot = engine.getSnapshot();
     this.model.applySnapshot(bootSnapshot);
+    this.applyAppearance();
     this.readyValue = true;
     this.driveFormCard(bootSnapshot);
     this.notify.publishPersistent(this.onlineCountOf(bootSnapshot), this.recentSummaryOf());
@@ -1206,6 +1252,7 @@ export class AppHost {
   /** 快照事件链消费：UI 投影+实况窗/长时任务/结果通知/常驻通知同源驱动。 */
   private onSnapshot(snapshot: AppSnapshot): void {
     this.model.applySnapshot(snapshot);
+    this.applyAppearance();
     this.driveLiveView(snapshot);
     this.driveBackgroundGuard(snapshot);
     this.driveResultNotices(snapshot);

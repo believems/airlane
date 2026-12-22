@@ -31,7 +31,10 @@ export struct ComposePage {
   @Param initialTargets: string[] = [];
   /** 分享回链预置载荷（系统分享面板投递——文件分支预选 URIs/文本分支预填，目标待选）。 */
   @Param initialShare: ShareHandoff | null = null;
-  @Param mode: TokenColorMode = 'light';
+  /** 色彩模式源＝模型投影（快照 appearance+系统深浅 @Trace 求值期建立依赖）。 */
+  private get mode(): TokenColorMode {
+    return this.model.effectiveColorMode();
+  }
   /** 剪贴板导入态预览注入（开发验证面——种子仅存自检台域，产品路径恒 null）。 */
   @Param clipboardSeed: ComposeClipboardSeed | null = null;
   @Local vm: ComposeViewModel = new ComposeViewModel();

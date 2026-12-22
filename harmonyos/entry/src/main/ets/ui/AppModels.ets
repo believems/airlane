@@ -10,10 +10,41 @@
  * navIntent 为回链导航意图单槽（Want 回链/胶囊点击/系统分享回链经此入
  * Index 宿主消费；compose 路由携 ComposePreset 预置，消费侧 ?? null 兜底）。
  */
-import { AppSnapshot, staleSnapshot } from '../runtime/Snapshot';
+import { ConfigurationConstant } from '@kit.AbilityKit';
+import { AppSnapshot, AppearanceSetting, staleSnapshot } from '../runtime/Snapshot';
 import { IncomingRequest } from '../policy/IncomingTransferHandler';
 import { PinPromptOutcome } from '../runtime/OutboundCoordinator';
 import { NavIntent } from './viewmodel/NavParams';
+import { TokenColorMode } from './theme/Token';
+
+export { AppearanceSetting };
+
+/** 三档→生效色彩模式解析纯函数（host 可验；systemDark 由装配侧注入）。 */
+export function resolveEffectiveColorMode(appearance: AppearanceSetting, systemDark: boolean): TokenColorMode {
+  if (appearance === 'light') {
+    return 'light';
+  }
+  if (appearance === 'dark') {
+    return 'dark';
+  }
+  return systemDark ? 'dark' : 'light';
+}
+
+/** 三档→系统枚举单源映射（AppHost 唯一消费：系统外观强制/恢复跟随）。 */
+export function appearanceColorModeOf(appearance: AppearanceSetting): ConfigurationConstant.ColorMode {
+  if (appearance === 'dark') {
+    return ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+  }
+  if (appearance === 'light') {
+    return ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
+  }
+  return ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+}
+
+/** 外观应用幂等 gate 判定（null 首调恒 true/同值 false/异值 true——档位不变零重调）。 */
+export function shouldApplyAppearance(lastApplied: AppearanceSetting | null, appearance: AppearanceSetting): boolean {
+  return lastApplied !== appearance;
+}
 
 /** 接收确认挂起态（A 稿 5.1：resolve true=接受/false=拒绝；返回=拒绝）。 */
 export interface ReceiveConfirmOverlay {
@@ -91,6 +122,8 @@ export class AppViewModel {
   @Trace noticeQueue: NoticeItem[] = [];
   /** 自检台断点注入面（开发验证：''=跟随窗口断点；sm/md/lg 覆写供 emulator 三态走查）。 */
   @Trace debugBreakpoint: string = '';
+  /** 系统深浅现势（装配侧维护；缺省 false 浅色保锚）。 */
+  @Trace systemDark: boolean = false;
 
   /** 快照静默替换（stale 守卫复用 runtime 纯函数：迟到快照丢弃不覆盖）。 */
   applySnapshot(snapshot: AppSnapshot): void {
@@ -99,6 +132,18 @@ export class AppViewModel {
       return;
     }
     this.snapshot = snapshot;
+  }
+
+  /**
+   * 生效色彩模式（快照 appearance 投影+系统深浅解析）：快照 null 或字段
+   * 缺失兜底 system 档；方法内读 snapshot/systemDark 两 @Trace——依赖求值期
+   * 建立（vm.settings 同构形态）。
+   */
+  effectiveColorMode(): TokenColorMode {
+    const snapshot: AppSnapshot | null = this.snapshot;
+    const appearance: AppearanceSetting = snapshot !== null ?
+      (snapshot.settings.appearance ?? 'system') : 'system';
+    return resolveEffectiveColorMode(appearance, this.systemDark);
   }
 
   showOverlay(overlay: OverlayState): void {
