@@ -610,6 +610,12 @@ Light/Dark）与 Windows 主题档文案。
 | RejectBubble.ets:98 / SbCapsule.ets:69 / InAppNoticeCard.ets:99 阴影 | #1A000000 | shadowColor |
 | ShareLandingPage.ets:59/:63 辅助注记 | Color.Gray | tokenColor('textSecondary', mode) |
 
+注：上表 ShareLandingPage 注记色收编为全批唯一浅色观感微调——Color.Gray
+（#808080，白底 3.95:1）换 textSecondary light（#7D8798，白底 3.63:1）微降
+仍达 AA 大字线（§5.3 量化表），收编理由=统一次级文字色系（Color.Gray 非
+Token 色收编为 textSecondary），属有意微调豁免（保锚口径=除该微调外浅色
+零变化，§9）。
+
 **保留不收编（正当豁免类，逐项理由）**：
 
 | 面 | 值 | 理由 |
@@ -759,7 +765,10 @@ setColorMode 同进程传导行为（§6.10；与启动窗「纯系统深浅」�
   `mode: this.mode` 传递链全部从静态 light 消费转为 effectiveColorMode
   响应式消费。
 - **零回退保证**：appearance 缺省 = system 档 + systemDark 缺省 false
-  （浅色）——浅色系统用户观感与阶段 4 合流态完全一致（保锚零回退
+  （浅色）——除分享落地页注记色 Color.Gray→textSecondary 统一微调（统一
+  次级文字色系：Color.Gray #808080 非 Token 色收编为 textSecondary；白底
+  对比度 3.95→3.63:1 微降仍达 AA 大字线，§5.3 量化表；§6.9 收编裁定的有
+  意微调豁免）外，浅色系统用户观感与阶段 4 合流态一致（保锚零回退
   Constraint 5）。
 - 实施顺序依赖：Token 新增 3 token → AppearanceSetting/纯函数/AppViewModel
   → SettingsSnapshot/Store/ViewModel → EntryAbility/AppHost → 页面 getter
@@ -841,6 +850,8 @@ setColorMode 同进程传导行为（§6.10；与启动窗「纯系统深浅」�
 | `lastAppliedAppearance` | AppHost 私有字段 | applyAppearance 幂等 gate 记忆值（档位不变零重调） |
 | `setAppearance` | SettingsViewModel 方法 | 外观档持久（fullSettings 基底） |
 | `FlowNavShell` | ui/components 组件 | 全屏流 NavDestination 薄壳（限宽+双档底色） |
+| `fullBleed` | FlowNavShell @Param 参数 | sm 全宽透传判定（true=不限宽+透明底，md/lg 限宽+外圈底色，§6.6） |
+| `previewMode` | PocDiscovery @State 字段 | 自检台页进入外观档快照（V1 @State，页级 overlay 补传源，§6.10-b） |
 | `overlayBackground` | Token 色彩 token | 浮层底（Toast/多选条） |
 | `overlayButton` | Token 色彩 token | 浮层白透次级钮底 |
 | `shadowColor` | Token 色彩 token | 组件投影 |
