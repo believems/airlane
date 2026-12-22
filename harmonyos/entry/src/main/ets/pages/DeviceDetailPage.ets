@@ -4,10 +4,12 @@
  * 对端场景留空清除/收藏 Toggle 即切/信任 Toggle 关=危险确认「PIN 记忆保留」/
  * 对端 PIN 两态行 D8：已记住=绿锁+「已记住 PIN·不显示 PIN 值」+清除钮/未知=灰锁）
  * →连接信息组（kv 等宽：地址 ip:port/协议 HTTPS·LocalSend v2/设备类型/指纹完整
- * 64 位十六进制等宽可换行+复制钮 D7→剪贴板+Toast）→说明 note（信任与 PIN 独立）。
+ * 64 位十六进制等宽可换行+复制钮 D7→剪贴板+Toast；Web 分享开时增 Web 地址行——
+ * 口令开携 /t/<token>+复制钮，B 稿 §8.2 ⑥ 辅屏）→说明 note（信任与 PIN 独立）。
  * PIN 值永不显示（Constraint 3）；对端开启态无协议预知端点不猜测呈现（D8 橙锁归联调批）。
  */
 import { common } from '@kit.AbilityKit';
+import { connection } from '@kit.NetworkKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { AppViewModel } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
@@ -16,6 +18,7 @@ import { ComposeNavParam } from '../ui/viewmodel/NavParams';
 import { PeerView, resolvedAlias } from '../runtime/Snapshot';
 import { RenameSheet } from '../ui/components/RenameSheet';
 import { ConfirmDialog } from '../ui/components/ConfirmDialog';
+import { webShareLink } from '../ui/viewmodel/WebShareViewModel';
 import { localeString } from '../ui/theme/LocaleText';
 import { TokenColorMode, tokenColor, deviceTypeTint,
   RADIUS_CARD, RADIUS_ICON, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
@@ -30,12 +33,62 @@ export struct DeviceDetailPage {
   @Param navStack: NavPathStack | null = null;
   @Param fingerprint: string = '';
   @Param mode: TokenColorMode = 'light';
+  /** md/lg 分栏右栏呈现态：隐藏返回钮（选择驱动替换右栏）+收顶距（非全屏栈页）。 */
+  @Param paneMode: boolean = false;
   @Local vm: DeviceDetailViewModel = new DeviceDetailViewModel();
+  /** 本机主网口 IPv4（Web 分享地址行数据源；''=不可得呈现「–」如实）。 */
+  @Local webIp: string = '';
 
   aboutToAppear(): void {
     if (this.model.snapshot === null && this.dispatch !== null) {
       this.model.applySnapshot(this.dispatch.getSnapshot());
     }
+    this.refreshWebIp();
+  }
+
+  /** 本机 IP 现势（页面级设备交互；异常/无址→空串占位）。 */
+  private refreshWebIp(): void {
+    try {
+      const handle: connection.NetHandle = connection.getDefaultNetSync();
+      const properties: connection.ConnectionProperties = connection.getConnectionPropertiesSync(handle);
+      let found: string = '';
+      for (const link of properties.linkAddresses) {
+        const family: number = link.address.family ?? 1;
+        if (family === 1 && link.address.address !== '') {
+          found = link.address.address;
+          break;
+        }
+      }
+      this.webIp = found;
+    } catch (err) {
+      this.webIp = '';
+    }
+  }
+
+  private webShareOn(): boolean {
+    const snapshot = this.model.snapshot;
+    return snapshot !== null && (snapshot.settings.webShare ?? false);
+  }
+
+  /** Web 分享地址（口令开携 /t/<token>；IP 不可得呈现「–」）。 */
+  private webShareAddress(): string {
+    const snapshot = this.model.snapshot;
+    const token: string = snapshot !== null ? (snapshot.settings.webShareToken ?? '') : '';
+    return this.webIp !== '' ? webShareLink(this.webIp, token) : '–';
+  }
+
+  /**
+   * Web 地址复制=页面级 pasteboard 直写一次性 UI 动作（M2 钉面）：非
+   * ClipboardPort 写回面、不经 ClipboardDedupGate 抑制门（无监听动作后果，
+   * 与收向写回编排职责分离）；页面级设备交互同 DocumentViewPicker 先例。
+   */
+  private copyWebAddress(): void {
+    const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.webShareAddress());
+    pasteboard.getSystemPasteboard().setData(data).then((): void => {
+      this.toast($r('app.string.detail_copied'));
+    }).catch((): void => {
+      // 剪贴板写入异常静默兜底（系统服务偶发不可用）
+    });
   }
 
   private peer(): PeerView | null {
@@ -143,19 +196,21 @@ export struct DeviceDetailPage {
     Stack() {
       Column() {
         Row({ space: SPACE_8 }) {
-          Column() {
-            SymbolGlyph($r('sys.symbol.chevron_left'))
-              .fontSize(22)
-              .fontColor([tokenColor('textPrimary', this.mode)])
-          }
-          .width(40)
-          .height(40)
-          .justifyContent(FlexAlign.Center)
-          .onClick(() => {
-            if (this.navStack !== null) {
-              this.navStack.pop();
+          if (!this.paneMode) {
+            Column() {
+              SymbolGlyph($r('sys.symbol.chevron_left'))
+                .fontSize(22)
+                .fontColor([tokenColor('textPrimary', this.mode)])
             }
-          })
+            .width(40)
+            .height(40)
+            .justifyContent(FlexAlign.Center)
+            .onClick(() => {
+              if (this.navStack !== null) {
+                this.navStack.pop();
+              }
+            })
+          }
           Text($r('app.string.detail_title'))
             .fontSize(FONT_TITLE_SECONDARY)
             .fontWeight(FONT_TITLE_SECONDARY_WEIGHT)
@@ -396,6 +451,39 @@ export struct DeviceDetailPage {
               .width('100%')
               .padding({ top: ROW_PADDING_V, bottom: ROW_PADDING_V, left: ROW_PADDING_H, right: ROW_PADDING_H })
               .alignItems(HorizontalAlign.Start)
+
+              // Web 分享地址行（webShare 开时呈现；口令开携 /t/<token>+复制钮）
+              if (this.webShareOn()) {
+                Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+                Column({ space: SPACE_8 }) {
+                  Row({ space: SPACE_12 }) {
+                    Text($r('app.string.detail_conn_webshare'))
+                      .fontSize(FONT_BODY)
+                      .fontColor(tokenColor('textPrimary', this.mode))
+                      .layoutWeight(1)
+                    Button($r('app.string.detail_copy'))
+                      .height(32)
+                      .borderRadius(RADIUS_BUTTON)
+                      .backgroundColor(tokenColor('selected', this.mode))
+                      .fontColor(tokenColor('brand', this.mode))
+                      .fontSize(FONT_SUBTITLE)
+                      .enabled(this.webIp !== '')
+                      .onClick(() => {
+                        this.copyWebAddress();
+                      })
+                  }
+                  .width('100%')
+                  Text(this.webShareAddress())
+                    .fontSize(FONT_SUBTITLE)
+                    .fontColor(tokenColor('textSecondary', this.mode))
+                    .fontFamily(FONT_MONOSPACE)
+                    .width('100%')
+                    .copyOption(CopyOptions.LocalDevice)
+                }
+                .width('100%')
+                .padding({ top: ROW_PADDING_V, bottom: ROW_PADDING_V, left: ROW_PADDING_H, right: ROW_PADDING_H })
+                .alignItems(HorizontalAlign.Start)
+              }
             }
             .width('100%')
             .borderRadius(RADIUS_CARD)
@@ -417,7 +505,7 @@ export struct DeviceDetailPage {
       }
       .width('100%')
       .height('100%')
-      .padding({ top: SCREEN_MARGIN_TOP })
+      .padding({ top: this.paneMode ? SPACE_12 : SCREEN_MARGIN_TOP })
       .backgroundColor(tokenColor('pageBackground', this.mode))
 
       if (this.vm.renameVisible) {

@@ -1,8 +1,12 @@
 /**
  * S03/S12/S09 设置族 ViewModel：门卫档即点即切/通知三开关持久/本机改名与语言
- * 切换动作转发/接收 PIN 保存校验（纯函数 host 可验）/信任与 PIN 记忆管理动作。
- * 设置回读唯一经快照 settings 面（渲染时全量回读）；PIN 值仅经掩码输入→
- * dispatch.saveOwnPin 流向 AssetPinStore，不入状态文本/日志（Constraint 3）。
+ * 切换动作转发/接收 PIN 保存校验（纯函数 host 可验）/信任与 PIN 记忆管理动作/
+ * 剪贴板双开关与配对目标/截图开关与目标持久（目标语义=收向写回配对对端 P1/
+ * 截图单设备受信任门槛）/Web 启停与口令开关危险确认挂起态/目标选择器挂起态。
+ * 设置回读唯一经快照 settings 面（渲染时全量回读）；全量设置写经 fullSettings
+ * 产出完整字段（四域扩展字段 ?? 默认档兜底，跨域开关互不冲掉）；PIN 值仅经
+ * 掩码输入→dispatch.saveOwnPin 流向 AssetPinStore，不入状态文本/日志
+ * （Constraint 3）。
  */
 import { AppViewModel } from '../AppModels';
 import { AppDispatch } from './AppDispatch';
@@ -46,11 +50,42 @@ export class SettingsViewModel {
   @Trace pendingUntrust: string = '';
   /** S12 关闭 PIN 危险确认挂起。 */
   @Trace disableConfirmVisible: boolean = false;
+  /** S03 目标设备选择器挂起域（''=无挂起；single 受信任单选两目标行共用）。 */
+  @Trace pickerTarget: '' | 'clipboard' | 'screenshot' = '';
+  /** S03 Web 分享关闭危险确认挂起（停监听释放端口）。 */
+  @Trace webOffConfirmVisible: boolean = false;
+  /** S03 Web 口令关闭危险确认挂起（免口令后果明示，S11 同源交互）。 */
+  @Trace pinOffConfirmVisible: boolean = false;
 
   /** 当前设置快照（无快照回退默认档——渲染全量回读）。 */
   settings(model: AppViewModel): SettingsSnapshot {
     const snapshot = model.snapshot;
     return snapshot !== null ? snapshot.settings : defaultSettings();
+  }
+
+  /**
+   * 全量设置写基底（生产构造面产出完整字段）：四域扩展字段 ?? 默认档兜底，
+   * 单域开关写不冲掉其余域持久值。
+   */
+  private fullSettings(base: SettingsSnapshot): SettingsSnapshot {
+    const next: SettingsSnapshot = {
+      gate: base.gate,
+      notifyRequest: base.notifyRequest,
+      notifyComplete: base.notifyComplete,
+      notifyFail: base.notifyFail,
+      alias: base.alias,
+      language: base.language,
+      clipboardTextSync: base.clipboardTextSync ?? true,
+      clipboardImageSync: base.clipboardImageSync ?? true,
+      clipboardTarget: base.clipboardTarget ?? '',
+      screenshotWatch: base.screenshotWatch ?? false,
+      screenshotTarget: base.screenshotTarget ?? '',
+      screenshotRules: base.screenshotRules ?? [],
+      webShare: base.webShare ?? false,
+      webShareToken: base.webShareToken ?? '',
+      downloadDirUri: base.downloadDirUri ?? ''
+    };
+    return next;
   }
 
   /**
@@ -73,21 +108,20 @@ export class SettingsViewModel {
     }
   }
 
-  /** 通知开关独立持久（全量快照写）。 */
+  /** 通知开关独立持久（全量快照写，扩展域原样承载）。 */
   setNotify(model: AppViewModel, dispatch: AppDispatch | null,
     field: 'notifyRequest' | 'notifyComplete' | 'notifyFail', value: boolean): void {
     if (dispatch === null) {
       return;
     }
-    const base: SettingsSnapshot = this.settings(model);
-    const next: SettingsSnapshot = {
-      gate: base.gate,
-      notifyRequest: field === 'notifyRequest' ? value : base.notifyRequest,
-      notifyComplete: field === 'notifyComplete' ? value : base.notifyComplete,
-      notifyFail: field === 'notifyFail' ? value : base.notifyFail,
-      alias: base.alias,
-      language: base.language
-    };
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    if (field === 'notifyRequest') {
+      next.notifyRequest = value;
+    } else if (field === 'notifyComplete') {
+      next.notifyComplete = value;
+    } else {
+      next.notifyFail = value;
+    }
     dispatch.saveSettings(next);
   }
 
@@ -97,15 +131,8 @@ export class SettingsViewModel {
     if (dispatch === null) {
       return;
     }
-    const base: SettingsSnapshot = this.settings(model);
-    const next: SettingsSnapshot = {
-      gate: base.gate,
-      notifyRequest: base.notifyRequest,
-      notifyComplete: base.notifyComplete,
-      notifyFail: base.notifyFail,
-      alias: newName,
-      language: base.language
-    };
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    next.alias = newName;
     dispatch.saveSettings(next);
   }
 
@@ -114,15 +141,66 @@ export class SettingsViewModel {
     if (dispatch === null) {
       return;
     }
-    const base: SettingsSnapshot = this.settings(model);
-    const next: SettingsSnapshot = {
-      gate: base.gate,
-      notifyRequest: base.notifyRequest,
-      notifyComplete: base.notifyComplete,
-      notifyFail: base.notifyFail,
-      alias: base.alias,
-      language: language
-    };
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    next.language = language;
+    dispatch.saveSettings(next);
+  }
+
+  /** 剪贴板收向写回类型开关持久（双开关分类型，写回另受配对目标门槛 P1）。 */
+  setClipboardSync(model: AppViewModel, dispatch: AppDispatch | null,
+    field: 'clipboardTextSync' | 'clipboardImageSync', value: boolean): void {
+    if (dispatch === null) {
+      return;
+    }
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    if (field === 'clipboardTextSync') {
+      next.clipboardTextSync = value;
+    } else {
+      next.clipboardImageSync = value;
+    }
+    dispatch.saveSettings(next);
+  }
+
+  /** 剪贴板写回配对对端持久（P1：仅该受信任目标的负载自动写回；''=未选择）。 */
+  setClipboardTarget(model: AppViewModel, dispatch: AppDispatch | null, fingerprint: string): void {
+    this.pickerTarget = '';
+    if (dispatch === null) {
+      return;
+    }
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    next.clipboardTarget = fingerprint;
+    dispatch.saveSettings(next);
+  }
+
+  /** 截图监视开关持久（引擎 saveSettings 联动 watcher 启停）。 */
+  setScreenshotWatch(model: AppViewModel, dispatch: AppDispatch | null, value: boolean): void {
+    if (dispatch === null) {
+      return;
+    }
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    next.screenshotWatch = value;
+    dispatch.saveSettings(next);
+  }
+
+  /** 截图自动发送目标持久（单设备+必须 trusted，screenshotSendTarget 门槛消费）。 */
+  setScreenshotTarget(model: AppViewModel, dispatch: AppDispatch | null, fingerprint: string): void {
+    this.pickerTarget = '';
+    if (dispatch === null) {
+      return;
+    }
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    next.screenshotTarget = fingerprint;
+    dispatch.saveSettings(next);
+  }
+
+  /** Web 口令关闭落定（令牌清空链接变裸形态；免口令后果危险确认先行）。 */
+  confirmPinOff(model: AppViewModel, dispatch: AppDispatch | null): void {
+    this.pinOffConfirmVisible = false;
+    if (dispatch === null) {
+      return;
+    }
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    next.webShareToken = '';
     dispatch.saveSettings(next);
   }
 

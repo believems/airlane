@@ -478,7 +478,7 @@ refresh→快照投影）。阶段 2 core/netstack/policy 接口全部消费不�
 | `EngineParts` | runtime 接口 | 引擎件注入面（identity/announcerStart/serverStart/executor/registry/hub/history/notes/settings/pinStore/sessionPin） |
 | `EngineHooks` | runtime 接口 | UI 决策桥（incomingDecide/pinPrompt——半模态/对话框异步面） |
 | `RuntimeStatus` | runtime 类型 | 引擎状态（'idle'\|'running'\|'error'；error 携带 runtimeError，组播 bind 失败容错不崩） |
-| `retrySessionForHistory` | EngineRuntime 方法 | S02 历史失败行重试钮使能判定源（仅出站失败+isRetryableFailure 参与匹配；规格表进程内存面，重启表空→null 禁用如实呈现） |
+| `retrySessionForHistory` | EngineRuntime 方法 | S02 历史失败行重试钮使能判定源（只读资格判定零副作用，双函数拆分见阶段 4 表；执行面 retryFromHistory） |
 | `listPinnedFingerprints` | EngineRuntime 方法 | 已记住 PIN 对端指纹全集（S03 信任行右值/S09 记忆组/S08 已记住态判定源；值不暴露） |
 
 ### store/ 持久化壳
@@ -492,10 +492,10 @@ refresh→快照投影）。阶段 2 core/netstack/policy 接口全部消费不�
 | `SettingsStore` | store 类 | preferences 设置快照（门卫档/通知开关/别名/语言；prefs=null 内存态返回默认） |
 | `AssetPinStore` | store 类 | asset PIN 存储（PinStore 四 API 同步契约以内存缓存承载+preload 预载；缓存为消费真值面，asset 为持久面） |
 | `PeerNote` | store 接口 | 设备备注持久记录（fingerprint/noteAlias/manual/address/port；manual=true 时 address/port 为手动录入连接参数） |
-| `SettingsSnapshot` | store 接口 | 设置快照（gate/notifyRequest/notifyComplete/notifyFail/alias/language） |
+| `SettingsSnapshot` | store 接口 | 设置快照（gate/notifyRequest/notifyComplete/notifyFail/alias/language＋阶段 4 九可选字段见阶段 4 表） |
 | `storeOwnPin` / `loadOwnPin` / `deleteOwnPin` | AssetPinStore 方法 | 本机接收 PIN 独立键写/读/删（异步 asset 面，写后即时同步刷新内存缓存——统一缓存架构不设第二缓存） |
 | `peerNoteFromRow` / `peerRowValues` | store 纯函数 | 设备备注行↔记录映射（含 null noteAlias/manual 两态往返） |
-| `historyRecordFromRow` / `historyRowValues` | store 纯函数 | 历史记录行↔记录映射（八字段往返+null reason 兜底空串） |
+| `historyRecordFromRow` / `historyRowValues` | store 纯函数 | 历史记录行↔记录映射（十字段往返+null reason/源路径/文件类型兜底空串） |
 | `defaultSettings` / `parseSettings` | store 纯函数 | 默认设置（gate=ASK/三通知 true/alias 回退名「我的鸿蒙设备」/语言跟随系统 zh_CN 兜底）与损坏 JSON 回退默认档解析 |
 
 ### netstack/ 三件转正与接线符号
@@ -626,6 +626,177 @@ refresh→快照投影）。阶段 2 core/netstack/policy 接口全部消费不�
 | `setForeground` / `handleWantRoute` | AppHost 方法 | 前后台桥（EntryAbility 供给，覆盖层恢复+实况窗启动判定）/Want 回链分发（decision 动作钮决策+route 导航意图） |
 | `decideIncoming` / `promptPin` | AppHost 方法 | EngineHooks UI 桥实现（确认卡/PIN 对话框挂起恢复；自检台走查经此真实桥注入） |
 | `engineHub` / `isTrusted` / `receiveNavParam` / `dispose` | AppHost 方法 | 引擎事件总线供给（自检台真实事件链注入）/信任位查询/S06 路由参数供给/运行收尾 |
+
+## 鸿蒙域阶段 4 命名（功能补齐）
+
+阶段 4 功能补齐全批命名一次入宪，全部为技术标识（英文直白），无航空
+隐喻词。三段分层承袭（runtime 装配逻辑 host 可测/store 与 netstack 设备壳/
+ui 与 pages ArkUI 层）；新功能域沿同构分层落地：剪贴板判定/抑制门/Web
+访问控制/截图规则/QR 矩阵=runtime 纯函数，pasteboard/photoAccessHelper/
+TCPSocketServer/picker/want=netstack 设备壳，屏与组件=pages/ui。PoC 转正件
+语义承袭（判定集/抑制窗/新鲜度窗/双通道解析），演示物随转正删除。
+
+### runtime/ 新件
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `ClipboardRules` | runtime 模块 | 剪贴板负载判定纯函数（PocClipboardRules 转正名，判定集/globMatch/64MB 语义承袭） |
+| `isClipboardTextPayload` | runtime 纯函数 | 文本负载判定（text/plain+clipboard.txt 或 10-13 位纯数字名.txt+≤64MB+大小写不敏感；整会话单文件门槛由写回编排消费） |
+| `isClipboardImagePayload` | runtime 纯函数 | 图片负载判定（四形态命名+MIME 与扩展名匹配+≤64MB+大小写不敏感） |
+| `globMatch` | runtime 纯函数 | glob 整文件名匹配（`*` 任意/`?` 单字符，大小写不敏感，锚定整名；截图排除规则共用） |
+| `CLIPBOARD_MAX_BYTES` | runtime 常量 | 剪贴板负载 64MB 字节上限 67108864（双端同值，判定与预检共用） |
+| `ClipboardGate` | runtime 模块 | 剪贴板抑制门与双向去重窗（注入时钟，host 可测） |
+| `ClipboardDedupGate` | runtime 类 | 写回抑制+内容键去重门（recordWrite 写回开始即记抑制窗与内容键窗；suppressionActive/duplicateOfRecentWrite 查询；内容键=文本本体或图片 sha256Hex 摘要免读文件） |
+| `CLIPBOARD_SUPPRESS_WINDOW_MS` | runtime 常量 | 自身写回 update 回调抑制窗 500ms（写回全程标志+写后时间窗） |
+| `CLIPBOARD_DEDUP_WINDOW_MS` | runtime 常量 | 双向内容去重窗 3000ms（同内容键窗内不二次写回，防回环） |
+| `ClipboardSync` | runtime 模块 | 剪贴板收向写回编排+设备接口+发向导入动作面 |
+| `ClipboardFace` | runtime 接口 | 剪贴板设备接口（readTextByUser/importImageToPngFile/writeText/writeImageFile；netstack/ClipboardPort 实现，64MB 预检在实现侧） |
+| `ClipboardTextImport` | runtime 接口 | 文本粘贴导入结果（ok/text/byteLength/rejectReason） |
+| `ClipboardImageImport` | runtime 接口 | 图片粘贴导入结果（ok/path/size/width/height/rejectReason；path=PNG 临时文件沙箱路径） |
+| `clipboardWritebackPlan` | runtime 纯函数 | 收向写回四门槛判定（整会话单文件+判定集命中+发送方指纹===配对目标+类型开关；全过才非 null） |
+| `ClipboardWritebackPlan` | runtime 接口 | 收向写回计划（kind 类型/path 落盘终路径/contentKey 去重键/previewText 预览；文本内容键与预览读侧填，图片键=saved sha256Hex） |
+| `ReceiveDeps.clipboardSink` | runtime 接口扩展字段 | 剪贴板收向写回钩子（可选+可 null 双兜底；onCompleted 入史编排后 fire-and-forget 调用异常吞，null=零行为兼容既有语义） |
+| `setClipboardTextReader` | EngineRuntime 注入面 | 剪贴板文本内容读取器注入（装配侧供给沙箱文件读取；未注入文本写回容错跳过，runtime 零设备 API 直依） |
+| `settings()` / `stagingRoot()` / `clipboardSuppressionActive()` | EngineRuntime 只读查询 | 设置内存真值面查询（装配侧闭包读现势——截图排除规则即时生效）/落盘根现势查询（授权目录激活切换后装配侧同步可见）/剪贴板抑制窗查询（onUpdate 路由仅抑制记账消费；3 秒回环去重单源在收向 Coordinator 不在监听侧） |
+| `DownloadDirPickOutcome` | runtime 接口 | 授权目录选取结果（ok=选取且激活成功/uri=选取 URI，取消/不可用空串） |
+| `DownloadDirState` | runtime 接口 | 授权目录激活态同步查询（uri=设置现势/active=引擎内激活结果标志；S03 行右值数据源，不进 AppSnapshot） |
+| `ClipboardWritebackOutcome` | runtime 接口 | 写回结果（written/kind:'text'\|'image'） |
+| `ClipboardSyncCoordinator` | runtime 类 | 收向写回编排（plan 判定→去重查重→port 写回包 gate.recordWrite→事件；port null/异常容错不炸接收链） |
+| `WebShareLogic` | runtime 模块 | Web 分享访问控制（令牌/口令/锁定）+路由+页面渲染纯逻辑 |
+| `WEB_SHARE_PORT` | runtime 常量 | Web 分享明文 HTTP 固定口 53319（不配置） |
+| `WEB_PIN_MAX_ATTEMPTS` | runtime 常量 | 错口令/错令牌同计数上限 3（母本同值） |
+| `WEB_PIN_LOCKOUT_MS` | runtime 常量 | 错 3 锁定窗 60000ms（锁内一律 429 含正确口令，到期复位） |
+| `WEB_TOKEN_LENGTH` | runtime 常量 | Web 令牌长度 8（B 稿钉值；macOS 母本默认 6，差异如实） |
+| `WEB_PIN_ALPHABET` | runtime 常量 | 无歧义字符集（去除 I/l/O/0/1 等易混字符，母本同表） |
+| `WEB_SESSION_PREFIX` | runtime 常量 | Web 会话 id 前缀 'web-' 单源（服务器会话簿生成与 AppHost 决策导航判别共用，零魔串漂移） |
+| `generateWebShareToken` | runtime 纯函数 | 8 位令牌逐字符取样（随机源注入，host 确定性可测） |
+| `webPinAttempt` | runtime 纯函数 | 口令/令牌门判定（锁定窗内 429；口令关恒放行清计数；错/缺计数达 3 锁 60s 回 401；对清计数放行——错令牌与错口令同一计数器） |
+| `webPeerFingerprint` | runtime 纯函数 | Web 合成对端指纹（SHA-256(`"<ip>\|<ua>"`) 大写十六进制，摘要函数注入，母本同形态） |
+| `webRouteOf` | runtime 纯函数 | Web 路由判定（index/tokenIndex/prepareUpload/upload/download 五路由；方法不符/未知路径/多段 token→null 404） |
+| `renderWebSharePageHtml` | runtime 纯函数 | 分享页单页 HTML 渲染（上传表单+下载列表+口令输入 maxlength=16；全部内插值经 escapeWebText，零外部资源引用） |
+| `WebShareFileView` | runtime 接口 | 下载列表文件视图（fileId/fileName/size） |
+| `escapeWebText` | runtime 纯函数 | JS 字面量与 HTML 双上下文转义（<>&"' 五字符 \x3C 形态封死脚本闭合） |
+| `WebPinDecision` | runtime 接口 | 口令门判定结果（allowed 放行主面/statusCode 响应码映射：0=纯函数放行哨兵非 HTTP 语义、401 错、429 锁定） |
+| `WebPinAttemptState` | runtime 接口 | 逐地址口令尝试簿记值（count 错误计数/lockedUntilMs 锁定窗终点；webPinAttempt 计数 Map 值形） |
+| `clampWebPinInput` | runtime 纯函数 | 口令输入长度钳 4-16（超 16 截断；不足 4 原样返回由调用方拒，母本同口径） |
+| `WebSharePageInput` | runtime 接口 | 分享页渲染输入（files 下载列表/pinRequired 口令开关/sessionId 页面会话/peerAlias 对端别名） |
+| `WebRoute` | runtime 类型 | 五路由判别联合（ArkTS 具名接口承载：WebIndexRoute/WebTokenIndexRoute/WebPrepareUploadRoute/WebUploadRoute/WebDownloadRoute，kind 判别+逐路由参数） |
+| `WebIndexRoute` / `WebTokenIndexRoute` / `WebPrepareUploadRoute` / `WebUploadRoute` / `WebDownloadRoute` | runtime 接口 | WebRoute 五路由变体（index/tokenIndex 携 token/prepareUpload/upload 携 sessionId+fileId+token/download 携 sessionId+fileId） |
+| `ScreenshotRules` | runtime 模块 | 截图候选/排除规则/发送目标判定纯函数 |
+| `SCREENSHOT_FRESH_WINDOW_MS` | runtime 常量 | 截图新鲜度窗 60000ms（date_added 距 now 闭区间 [0,60000]） |
+| `isScreenshotCandidate` | runtime 纯函数 | 截图候选判定（DISPLAY_NAME screenshot 前缀大小写不敏感+新鲜度窗；缺失 date_added 以 0 计=不新鲜） |
+| `matchesExcludeRules` | runtime 纯函数 | 排除规则命中判定（globMatch 任一命中；零规则=false 全发） |
+| `addExcludeRule` / `removeExcludeRule` | runtime 纯函数 | 规则表增删（空串/重复拒绝；不存在 no-op；返回原序新数组） |
+| `screenshotSendTarget` | runtime 纯函数 | 自动发送目标解析（watch 开+目标指纹非空+在表且 trusted 且 online→PeerView；任一不满足 null，broadcast 天然排除） |
+| `SettingsSnapshot` 九新字段 | runtime 接口扩展 | `clipboardTextSync`/`clipboardImageSync`/`clipboardTarget`/`screenshotWatch`/`screenshotTarget`/`screenshotRules`/`webShare`/`webShareToken`/`downloadDirUri`（一律可选，消费侧 ?? 兜底默认档/''/[]，生产构造面产出完整字段；clipboardTarget=收向写回配对对端指纹，''=未选择写回自动化不生效；webShareToken ''=口令关、非空=口令开链接携 /t/<token>，日志一律脱敏 /t/<redacted>；downloadDirUri ''=沙箱兜底） |
+
+### core/ 扩展与 store/ 件
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `HistoryEntryRecord.sourcePath` | core 接口扩展字段 | 源路径（收向=SavedFileSummary.finalPath；发向=fileSources[fileId] 源 URI/沙箱路径；''=不可得；可选，NULL/undefined 读回映射 ''） |
+| `HistoryEntryRecord.fileType` | core 接口扩展字段 | 文件类型（透传 FileMetadata.fileType，发向重试规格重建消费；''=未知；可选） |
+| `FormCardStore` | store 类 | 卡片数据持久面（preferences 文件跨进程可读；主进程关键事件写+FormAbility 读） |
+| `FormCardData` | store 接口 | 卡片数据载荷（在线设备数/最近传输摘要/速发目标等卡片呈现键） |
+| `DeviceQuick` | store 接口 | 卡片速发目标设备项（指纹+别名） |
+| `formCardDataOf` | store 纯函数 | 引擎快照→卡片数据投影（在线计数=online 数/速发=收藏置顶在线前 3 截断+resolvedAlias/recent=history 最新两条「fileName·别名·终态」摘要；终态标签经注入解析器随应用偏好语言，缺省原始终态码；AppHost 消费 host 可测） |
+| `parseFormCardData` / `zeroFormCardData` | store 纯函数 | 卡片数据损坏恢复解析（null/坏 JSON/非对象→零值，合法部分覆盖）/零值形态构造（在线数 0/摘要空串/速发三空） |
+| `FORM_CARD_STORE_NAME` | store 常量 | 卡片 preferences 库名单源（'airlane_form_card'，主进程写+卡片进程读跨进程共认） |
+| `historyColumnsToAdd` | store 纯函数 | 历史表列迁移清单（已含列排除；空输入=全量新建返 []；缺列返缺失清单供 ALTER TABLE；迁移零 UPDATE 回填——存量行新列 NULL 读回映射 '' 闭环） |
+
+### netstack/ 新件
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `ClipboardPort` | netstack 类 | pasteboard 读写设备壳（PocClipboard 转正名，implements ClipboardFace；抑制门由 runtime Coordinator 包调用，本件不做抑制簿记；图片导入 PNG 落临时文件；onUpdate/offUpdate/isWatching 挂载卸载系统 update 回调——装配侧路由仅抑制记账，外部更新零读取零动作） |
+| `ScreenshotWatcher` | netstack 类 | 媒体库根订阅+资产查询（PocScreenshotWatcher 转正名；DISPLAY_NAME/新鲜度窗/排除规则读设置快照/READ_IMAGEVIDEO 授权链） |
+| `ScreenshotWatchFace` | runtime 接口 | 截图监视设备接口（start/stop/isRunning/setHitListener/setSkipListener） |
+| `ScreenshotHit` | runtime 接口 | 截图命中载荷（uri/displayName/size） |
+| `WebShareServer` | netstack 类 | 53319 明文 HTTP 服务（PocPlainHttpServer 转正名；页面/上传/下载全路由+upload 流式喂 InboundUploadStream+下载流式长超时+门卫链路回调） |
+| `WebShareControlFace` | runtime 接口 | Web 分享启停控制接口（start/stop/isRunning） |
+| `WebShareDeps` | netstack 接口 | Web 服务器依赖注入面（settings/recentFiles/authorize/establish/progress/declined/stagingPath/settle/onEvent/sha256Hex/clock/log；log 一律 /t/<redacted> 脱敏） |
+| `WebShareSettleOutcome` | netstack 类型 | Web 上传收尾判别联合（completed 携 saved 落盘摘要集／failed 携 reason；AppHost settle 桥按 kind 分流 coordinator.onCompleted/onFailed） |
+| `WebShareSettleCompleted` / `WebShareSettleFailed` | netstack 接口 | WebShareSettleOutcome 两变体（kind:'completed' 携 saved:SavedFileSummary[]／kind:'failed' 携 reason:string） |
+| `WebShareToggleOutcome` | runtime 接口 | toggleWebShare 启停结果（ok 布尔主面/reason 失败原因透传，成功 reason 空串） |
+| `RevealGateway` | netstack 类 | 揭示等价物网关（want 预案三通道：相册定位/打开文件/文件管理器兜底，全失败 unavailable；真机实证校准） |
+| `RevealFace` | runtime 接口 | 揭示设备接口（reveal(target)→RevealOutcome） |
+| `RevealOutcome` | runtime 类型 | 揭示结果三值（'opened'\|'fellBackToManager'\|'unavailable'） |
+| `RevealTarget` | runtime 接口 | 揭示目标（path=历史 sourcePath 或 saved finalPath；fileType=历史 fileType） |
+| `DownloadDirGateway` | netstack 类 | 授权目录选取/持久化/重激活（DocumentViewPicker select(FOLDER)+选取即 fileshare.persistPermission 持久授权；activate=fileshare.activatePermission 重启后重激活） |
+| `DownloadDirFace` | runtime 接口 | 授权目录设备接口（pick()→URI\|null；activate(uri)→boolean） |
+| `ShareOutGateway` | netstack 类 | 发起侧系统分享（PocShareSender 转正名；隐式 Want sendData，真实 URI 入参） |
+| `publishPersistent(onlineCount, recentSummary = '')` | NotifyGateway 方法扩展 | 常驻通知最近传输摘要默认参（既有单参调用点零改动保锚） |
+
+### share/ 系统分享域与 form/widget
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `SharePayload` | share 模块 | 分享载荷三分类+Want 直解纯函数（PocShareRules 转正名） |
+| `SharePayloadKind` | share 类型 | 载荷三分类（text/file/mixed 分流） |
+| `shareClassify` | share 纯函数 | 载荷分类判定 |
+| `shareExtractFromWant` | share 纯函数 | 双通道解析（systemShare.getSharedData 主通道失败回退 want.parameters 直解；stream 单 string/string[] 归一去重） |
+| `shareHandoffEligible` | share 纯函数 | 回链资格判定（kind!==EMPTY——空载荷不进 S04 回链，其余三形全过） |
+| `SHARE_KEY_STREAM` / `SHARE_KEY_TEXT` / `SHARE_MIME_TEXT` | share 常量 | Want 参数键与文本 MIME 单源 |
+| `AIRLANE_SHARE_TEXT` / `AIRLANE_SHARE_URIS` | ui/viewmodel 常量 | 分享回链载荷键单源（ShareReceiveAbility 写入 want.parameters 与 AppHost.handleWantRoute 消费共认，跨 Ability 交接零魔串漂移） |
+| `AIRLANE_CARD_TARGET` | ui/viewmodel 常量 | 卡片速发目标键单源（ServiceCard2x4 速发钮 postCardAction 写入 want.parameters 与 AppHost.handleWantRoute 消费共认，route 'compose'+目标指纹→S04 单目标预置） |
+| `ShareReceiveAbility` | share Ability | ShareExtensionAbility 接收转正（PocShareReceiver 转正名；onSessionCreate→want 转发主应用回链+授读标志） |
+| `ShareLandingPage` | share 页 | 分享面板内落地页（PocShareLanding 转正名） |
+| `FormAbility` | form Ability | 卡片提供方（PocFormAbility 转正名；数据读 FormCardStore 持久面；formIdList 同进程登记簿读面+pushToAll 向已登记卡片推数据——AppHost 主进程推送消费，跨进程空表退化 30 分钟基频） |
+| `ServiceCard2x2` / `ServiceCard2x4` | widget 页 | 服务卡片两规格（PocCard2x2/PocCard2x4 转正名；2×4 主卡+2×2 上架必含；数据全部来自引擎快照持久面） |
+
+### ui/ 与 pages/ 新件
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `QrMatrix` | ui/viewmodel 模块 | QR 裸矩阵纯函数（PocQr 转正名；@ohos/qr-code-generator 存量依赖） |
+| `qrMatrixOf` | ui/viewmodel 纯函数 | 文本→QR 裸矩阵（encodeText Ecc.MEDIUM 版本自适应，size/modules 布尔矩阵） |
+| `QrCodeCard` | ui 组件 | QR Canvas 矩阵渲染卡（168vp） |
+| `InAppNoticeCard` | ui 组件 | 应用内通知卡（5.7 形态，logo+标题+副题+动作钮，FIFO 单卡 4.6s 消隐；前台呈现，后台同语义走系统通知） |
+| `NoticeItem` | ui 接口 | 应用内通知队列项（title 资源键/body 摘要串/route 动作路由，route null=纯告知；payload 零 PIN 零内容） |
+| `noticeQueue` / `enqueueNotice` / `dequeueNotice` | AppViewModel 成员 | 应用内通知卡 FIFO 队列 @Trace 呈现态/入队尾/出队首（队首由 InAppNoticeCard 单卡呈现消隐后出队） |
+| `NOTICE_DURATION_MS` | ui/theme 常量 | 应用内通知卡消隐 4600ms（A 稿 5.7，与 TOAST_DURATION_MS/REJECT_BUBBLE_DURATION_MS 同族） |
+| `BREAKPOINT_MD` / `BREAKPOINT_LG` | ui/theme 常量 | 一多断点阈值单源（600/840vp，A 稿 §9 官方 sm/md/lg 同值；Index 窗口宽度直译三分支消费，零第二映射源） |
+| `FLOW_MAX_WIDTH` | ui/theme 常量 | 全屏流（S04/S05/S06/S07）md/lg 居中内容列限宽 600vp（操作流单列卡片不并排） |
+| `SIDE_BAR_WIDTH` | ui/theme 常量 | lg 侧边页签竖列导航宽度 96vp（TabBarStyle.SIDEBAR） |
+| `debugBreakpoint` | AppViewModel 成员 | 自检台断点注入面（''=跟随窗口断点；sm/md/lg 覆写 Index 生效断点供 emulator 三态走查；want route 'breakpoint'+bp 参数同注入） |
+| `splitMode` / `splitFilters` / `paneMode` | pages 页面参数 | md/lg 分栏消费面（HomePage 左主栏选中行高亮联动/HistoryPage 左列表右筛选常驻栏/DeviceDetailPage 右栏呈现隐藏返回钮收顶距；默认 false sm 基线零变化） |
+| `DoneClipboardInfo` | ui/viewmodel 接口 | S07 剪贴板完成态载荷（kind:'text'\|'image'/previewText 文本预览截断本体图片空） |
+| `DoneNavParam.clipboard` | ui/viewmodel 接口扩展字段 | S07 剪贴板完成态可选字段（可选+可 null 双兜底，收向写回发生携 kind+预览，发向 null/缺省，消费 ?? null；存量构造零改动） |
+| `clipboardWritebackOfPath` | AppHost 方法 | 剪贴板完成态按落盘终路径查询（写回事件按 kind FIFO 匹配 plan 落盘路径簿记，文本同步限长读预览；S07 终态构造与 DonePage 快照重读共用单源） |
+| `ComposePreset` | ui/viewmodel 接口 | S04 预置载荷（分享回链文件分支预选/文本分支预填/剪贴板导入态） |
+| `ShareHandoff` | ui/viewmodel 接口 | 分享回链交接载荷（want 转发→主 Ability 路由） |
+| `ComposeViewModel.importedText` / `importedImage` / `importClipboard` / `clipboardPayload` | ui/viewmodel 剪贴板面 | S04 剪贴板导入态（文本/图片互斥单文件负载）/粘贴导入动作转发（dispatch 动作面消费，失败返回 rejectReason 供 Toast）/发送载荷构造（文本 fs 写 cacheDir 临时文件+preview 填本体；图片导入 PNG path 数据源不填 preview） |
+| `clipboardTextPayload` / `clipboardImagePayload` | ui/viewmodel 纯函数 | 剪贴板发送负载构造（clipboard.txt/text/plain/preview=文本本体；clipboard.png/image/png/preview 不填；fileSources 指向数据源路径） |
+| `ComposeClipboardSeed` | ui/viewmodel 接口 | S04 剪贴板导入态预览注入载荷（假导入态种子仅存自检台域，产品路径恒 null） |
+| `RulesPage` | pages S10 | 截图排除规则屏 |
+| `WebSharePage` | pages S11 | Web 分享屏（链接卡/口令开关/下载列表呈现） |
+| `WebShareViewModel` | ui/viewmodel 模块 | S11 Web 分享链接构造纯函数（host 单测直测） |
+| `webShareLink` | ui/viewmodel 纯函数 | 分享链接两形态（token 空=裸 http://<ip>:53319／非空=携 /t/<token>；令牌 8 位 WEB_TOKEN_LENGTH B 稿钉值，macOS 母本默认 6 位跨端差异如实） |
+
+### EngineRuntime 新件面与动作面
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `EngineParts.clipboard` / `screenshot` / `webShare` / `reveal` / `downloadDir` | 件注入面扩展 | 五可选件（可选+可 null 双兜底，引擎消费 ?? null；存量 fake 构造零改动） |
+| `importClipboardText` / `importClipboardImage` | EngineRuntime 动作 | 粘贴导入（用户可见交互读取，件 null→clipboard_unavailable；不做静默后台读） |
+| `toggleWebShare` | EngineRuntime 动作 | Web 分享启停（开=持久+face.start+口令关自动生成令牌；失败设置回滚；关=stop+持久） |
+| `regenerateWebShareToken` | EngineRuntime 动作 | 令牌重生成（旧链接失效+持久+config_changed；口令关态先开后生成） |
+| `sendScreenshot` | EngineRuntime 动作 | 截图自动发送（目标门判定→单文件 spec+target 三元组钉值→入队；无目标 drop 事件） |
+| `revealHistoryEntry` | EngineRuntime 动作 | 历史行揭示（sourcePath 空/件 null→unavailable） |
+| `pickDownloadDir` / `refreshDownloadDirActivation` / `downloadDirState` | EngineRuntime 动作 | 授权目录选取/重启重激活/激活态同步查询（激活失败保持沙箱兜底不静默丢文件） |
+| `recordScreenshotExcluded` | EngineRuntime 动作 | 命中排除规则截图入史一笔活动（outgoing/cancelled/screenshot_excluded） |
+| `retrySessionForHistory` | EngineRuntime 只读使能面 | 历史失败行重试钮使能判定（渲染期高频消费零副作用：内存 retrySpecs 命中返 sessionId；未命中重建资格全过返 '' 占位=重建可达；任一不过 null；函数体零入队零建会话零事件零落库） |
+| `retryFromHistory` | EngineRuntime 执行面 | 历史失败行重试执行（用户点击一次恰一入队：内存命中走 retryOutbound 既有语义；未命中且资格全过经 registry.get 现势重建单文件 spec——在表即建不要求 online，target 三元组=peerRecord.address/info.port/resolvedAlias(peerViews 对位项)；两函数职责永不合并） |
+| `webAuthorize` | EngineRuntime 编排 | Web 通道门卫四档编排（coordinator.authorize 评估先行：REJECT 直拒/ACCEPT 直放行零 UI 桥/仅 AWAIT_DECISION 挂 UI 决策桥；不绕过四档直挂确认） |
+
+### 事件 payload 文法（经 EventKind 既有枚举承载，前缀分发）
+
+| 文法 | 语义 |
+|---|---|
+| `clipboard:written:text\|image` | 剪贴板写回完成（零内容零键值零 PIN） |
+| `web:visitor:<ip>:uploaded:<n>` | Web 访客上传完成（令牌本体不入事件，日志脱敏 /t/<redacted>） |
+| `screenshot:dropped:no_target` | 截图自动发送目标缺失丢弃 |
+| `screenshot:autosent:<sessionid>` | 截图自动发送已入队 |
 
 ## 使用规则
 

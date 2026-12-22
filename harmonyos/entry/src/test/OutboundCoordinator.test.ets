@@ -768,6 +768,33 @@ export default function outboundCoordinatorTest() {
       expect(records[1].fileName).assertEqual('b.txt');
     });
 
+    it('historyEntriesFromOutbound_fileSourcesParam', 0, async () => {
+      const spec: OutboundSpec = specFor('fp-hist', PinPromptPolicy.FAIL_FAST);
+      const files: FileMetadata[] = [
+        makeFileMetadata('f1', 'a.txt', 10, 'text/plain', null, null),
+        makeFileMetadata('f2', 'b.txt', 20, 'text/plain', null, null)
+      ];
+      const sources: Record<string, string> = { 'f1': '/sandbox/a.txt' };
+      const records: HistoryEntryRecord[] = historyEntriesFromOutbound(spec, files,
+        'failed', 'connection_lost', 12345, sources);
+      // fileSources 参：源路径按 fileId 映射入史，缺键 ''，fileType 透传
+      expect(records[0].sourcePath).assertEqual('/sandbox/a.txt');
+      expect(records[0].fileType).assertEqual('text/plain');
+      expect(records[1].sourcePath).assertEqual('');
+      expect(records[0].terminalState).assertEqual('failed');
+      expect(records[0].reason).assertEqual('connection_lost');
+      // 调用点锚：失败终态入史经会话 fileSources（settle 路径同源）
+      const state: DepsState = new DepsState();
+      const executor: ControlledExecutor = new ControlledExecutor((): string | null => null);
+      const coordinator: OutboundCoordinator = makeCoordinator(executor, state);
+      coordinator.enqueueOutbound(specFor('fp-src', PinPromptPolicy.FAIL_FAST), sourcesFor());
+      executor.settle(0, false, 'connection_lost');
+      await flush();
+      expect(state.historyMirror.length).assertEqual(1);
+      expect(state.historyMirror[0].sourcePath).assertEqual('/sandbox/demo.txt');
+      expect(state.historyMirror[0].fileType).assertEqual('text/plain');
+    });
+
     it('batchGroup_cleanedWhenAllTerminal', 0, async () => {
       const state: DepsState = new DepsState();
       const executor: ControlledExecutor = new ControlledExecutor((): string | null => null);

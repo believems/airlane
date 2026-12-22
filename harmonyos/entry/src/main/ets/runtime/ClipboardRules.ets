@@ -1,23 +1,25 @@
 /**
- * 剪贴板负载判定纯函数（对齐双端会话约定，单测直测）：
- * 文本=整会话单文件 clipboard.txt 或 10-13 位纯数字名.txt + text/plain；
+ * 剪贴板负载判定纯函数（对齐双端会话约定，B 稿 §8.4，host 单测直测）：
+ * 文本=clipboard.txt 或 10-13 位纯数字名.txt + text/plain；
  * 图片=四形态命名（clipboard.png / clipboard-image.<ext> /
- * Mac_Clipboard_<数字>.png / clipboard_ 前缀）+ mime 匹配；
- * 一律 ≤64MB、大小写不敏感。globMatch 供截图排除规则整名匹配。
+ * Mac_Clipboard_<数字>.png / clipboard_ 前缀）+ mime 与扩展名匹配；
+ * 一律 ≤64MB、大小写不敏感。判定仅接受单文件元数据形态——整会话单文件
+ * 门槛（files.length===1）由收向写回编排 clipboardWritebackPlan 消费。
+ * globMatch 供截图排除规则整名匹配（零规则全发/单条 '*' 事实关停）。
  */
 
-export const POC_CLIPBOARD_MAX_BYTES = 67108864;
+export const CLIPBOARD_MAX_BYTES = 67108864;
 
-const POC_TEXT_MIME = 'text/plain';
-const POC_TIMESTAMP_NAME_PATTERN = /^[0-9]{10,13}\.txt$/;
-const POC_MAC_CLIPBOARD_PATTERN = /^mac_clipboard_[0-9]+\.png$/;
-const POC_CLIPBOARD_PREFIX_PATTERN = /^clipboard_.+\.(png|jpg|jpeg|gif|bmp)$/;
-const POC_GLOB_ESCAPE_CHARS = '\\^$.|+()[]{}';
+const TEXT_MIME = 'text/plain';
+const TIMESTAMP_NAME_PATTERN = /^[0-9]{10,13}\.txt$/;
+const MAC_CLIPBOARD_PATTERN = /^mac_clipboard_[0-9]+\.png$/;
+const CLIPBOARD_PREFIX_PATTERN = /^clipboard_.+\.(png|jpg|jpeg|gif|bmp)$/;
+const GLOB_ESCAPE_CHARS = '\\^$.|+()[]{}';
 
 /**
  * 图片扩展名 → mime 映射（jpg/jpeg 同归 image/jpeg）。
  */
-function pocImageMimeForExt(ext: string): string {
+function imageMimeForExt(ext: string): string {
   if (ext === 'png') {
     return 'image/png';
   }
@@ -33,21 +35,21 @@ function pocImageMimeForExt(ext: string): string {
   return '';
 }
 
-function pocSizeWithinLimit(size: number): boolean {
-  return Number.isFinite(size) && size >= 0 && size <= POC_CLIPBOARD_MAX_BYTES;
+function sizeWithinLimit(size: number): boolean {
+  return Number.isFinite(size) && size >= 0 && size <= CLIPBOARD_MAX_BYTES;
 }
 
 /**
  * 文本负载判定：mime=text/plain + 文件名 clipboard.txt 或
  * 10-13 位纯数字名.txt（会话时间戳形态）+ ≤64MB，大小写不敏感。
- * 「整会话单文件」由剪贴板会话天然保证（一次导入只取单记录）。
+ * 空剪贴板载荷天然 false 兜底（拒收不进史）。
  */
 export function isClipboardTextPayload(fileName: string, mime: string, size: number): boolean {
-  if (mime.toLowerCase() !== POC_TEXT_MIME || !pocSizeWithinLimit(size)) {
+  if (mime.toLowerCase() !== TEXT_MIME || !sizeWithinLimit(size)) {
     return false;
   }
   const name: string = fileName.toLowerCase();
-  return name === 'clipboard.txt' || POC_TIMESTAMP_NAME_PATTERN.test(name);
+  return name === 'clipboard.txt' || TIMESTAMP_NAME_PATTERN.test(name);
 }
 
 /**
@@ -56,7 +58,7 @@ export function isClipboardTextPayload(fileName: string, mime: string, size: num
  * ③ Mac_Clipboard_<数字>.png；④ clipboard_ 前缀 + <png|jpg|jpeg|gif|bmp>。
  */
 export function isClipboardImagePayload(fileName: string, mime: string, size: number): boolean {
-  if (!pocSizeWithinLimit(size)) {
+  if (!sizeWithinLimit(size)) {
     return false;
   }
   const name: string = fileName.toLowerCase();
@@ -67,14 +69,14 @@ export function isClipboardImagePayload(fileName: string, mime: string, size: nu
   if (name === 'clipboard-image.png' || name === 'clipboard-image.jpg' ||
     name === 'clipboard-image.bmp' || name === 'clipboard-image.gif') {
     const ext: string = name.substring(name.lastIndexOf('.') + 1);
-    return loweredMime === pocImageMimeForExt(ext);
+    return loweredMime === imageMimeForExt(ext);
   }
-  if (POC_MAC_CLIPBOARD_PATTERN.test(name)) {
+  if (MAC_CLIPBOARD_PATTERN.test(name)) {
     return loweredMime === 'image/png';
   }
-  if (POC_CLIPBOARD_PREFIX_PATTERN.test(name)) {
+  if (CLIPBOARD_PREFIX_PATTERN.test(name)) {
     const ext: string = name.substring(name.lastIndexOf('.') + 1);
-    return loweredMime === pocImageMimeForExt(ext);
+    return loweredMime === imageMimeForExt(ext);
   }
   return false;
 }
@@ -92,7 +94,7 @@ export function globMatch(pattern: string, name: string): boolean {
       regexText += '.*';
     } else if (ch === '?') {
       regexText += '.';
-    } else if (POC_GLOB_ESCAPE_CHARS.indexOf(ch) >= 0) {
+    } else if (GLOB_ESCAPE_CHARS.indexOf(ch) >= 0) {
       regexText += `\\${ch}`;
     } else {
       regexText += ch;

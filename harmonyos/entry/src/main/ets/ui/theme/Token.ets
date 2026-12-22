@@ -139,6 +139,18 @@ export const TAB_BAR_HEIGHT: number = 48;
 export const TAB_ICON_SIZE: number = 24;
 export const TAB_TEXT_SIZE: number = 10;
 
+/**
+ * 一多断点与限宽数值单源（A 稿 §9 大屏/折叠一多断点表，官方 sm/md/lg 断点同值）：
+ * sm<600vp 单列+底部页签；md 600-840vp Navigation 分栏；lg≥840vp 侧边页签+
+ * 全屏流居中限宽。断点枚举直译三分支消费本常量，零第二映射源。
+ */
+export const BREAKPOINT_MD: number = 600;
+export const BREAKPOINT_LG: number = 840;
+/** 全屏流（S04/S05/S06/S07）md/lg 居中内容列限宽（操作流单列卡片不并排）。 */
+export const FLOW_MAX_WIDTH: number = 600;
+/** lg 侧边页签竖列导航宽度。 */
+export const SIDE_BAR_WIDTH: number = 96;
+
 /** 字体层级（A 稿 §3.4：HarmonyOS Sans 全局默认族，等宽 monospace）。 */
 export const FONT_TITLE_LARGE: number = 32;
 export const FONT_TITLE_LARGE_WEIGHT: number = 750;
@@ -155,9 +167,10 @@ export const FONT_MONOSPACE: string = 'monospace';
 /** 进度最短动画 400ms（A 稿 §6 官方进度条规范）。 */
 export const PROGRESS_MIN_ANIMATION_MS: number = 400;
 
-/** Toast 消隐 2.3s / 拒收气泡消隐 5.2s（A 稿 5.8/5.6）。 */
+/** Toast 消隐 2.3s / 拒收气泡消隐 5.2s / 应用内通知卡消隐 4.6s（A 稿 5.8/5.6/5.7）。 */
 export const TOAST_DURATION_MS: number = 2300;
 export const REJECT_BUBBLE_DURATION_MS: number = 5200;
+export const NOTICE_DURATION_MS: number = 4600;
 
 /** 改名输入上限 30 字（A 稿 5.4）。 */
 export const RENAME_MAX_LENGTH: number = 30;

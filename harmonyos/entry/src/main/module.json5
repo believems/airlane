@@ -17,7 +17,13 @@
         "name": "ohos.permission.INTERNET"
       },
       {
+        "name": "ohos.permission.GET_NETWORK_INFO"
+      },
+      {
         "name": "ohos.permission.KEEP_BACKGROUND_RUNNING"
+      },
+      {
+        "name": "ohos.permission.FILE_ACCESS_PERSIST"
       },
       {
         "name": "ohos.permission.READ_IMAGEVIDEO",
@@ -57,10 +63,10 @@
     ],
     "extensionAbilities": [
       {
-        "name": "PocFormAbility",
-        "srcEntry": "./ets/poc/form/PocFormAbility.ets",
-        "label": "$string:PocFormAbility_label",
-        "description": "$string:PocFormAbility_desc",
+        "name": "FormAbility",
+        "srcEntry": "./ets/form/FormAbility.ets",
+        "label": "$string:FormAbility_label",
+        "description": "$string:FormAbility_desc",
         "type": "form",
         "metadata": [
           {
@@ -70,8 +76,8 @@
         ]
       },
       {
-        "name": "PocShareReceiver",
-        "srcEntry": "./ets/poc/share/PocShareReceiver.ets",
+        "name": "ShareReceiveAbility",
+        "srcEntry": "./ets/share/ShareReceiveAbility.ets",
         "label": "$string:share_extension_label",
         "description": "$string:share_extension_desc",
         "type": "share",

@@ -3,9 +3,13 @@
  * （接收/发送）→搜索框（文件名/对端名实时过滤）→时间 chips（全部/今天/近 7 天）
  * →类型 chips（全部/图片/视频/文档/压缩包/剪贴板）→记录行列表→空态。
  * 记录行=38vp 类型图标底座+主名+方向化副行（来自/发往 X·时间·大小）+三态徽章；
- * 失败行附原因展开行，出站失败行附重试钮（仅 isRetryableFailure+retrySpecs 表
- * 可达使能——进程重启表空禁用如实呈现）。记录行点击无动作（打开/定位文件=揭示
- * 等价物归阶段 4，历史记录无源路径）。清空=方向化确认对话框→仅清当前方向。
+ * 成功态行点击揭示（收向相册/文件定位·发向打开源文件，RevealOutcome Toast 回显，
+ * 跳转形态挂真机）；失败/取消态点击无动作。失败行附原因展开行，出站失败行附
+ * 重试钮——使能=retrySessionForHistory 只读资格判定（渲染期高频零副作用 C1），
+ * 点击=HistoryViewModel.retry 单函数调 retryFromHistory 恰一入队（内存命中/
+ * 设备表重建两路透明）；不可达禁用+提示。截图排除活动记录（cancelled+
+ * screenshot_excluded）灰徽章+副行明示，重试钮经 terminalState!=='failed' 门槛
+ * 自然排除。清空=方向化确认对话框→仅清当前方向。
  * 过滤判定单源=HistoryFilter 纯函数；快照/动作面经宿主注入。
  */
 import { common } from '@kit.AbilityKit';
@@ -16,6 +20,7 @@ import { HistoryViewModel, filterHistoryRecords, directionRecordCount,
 import { mimeFromFileName } from '../ui/viewmodel/ComposeViewModel';
 import { BatchNavParam, BatchSessionSeed } from '../ui/viewmodel/NavParams';
 import { HistoryEntryRecord } from '../core/history/HistoryPrune';
+import { RevealOutcome } from '../netstack/RevealGateway';
 import { ConfirmDialog } from '../ui/components/ConfirmDialog';
 import { TransferBadge } from '../ui/components/TransferBadge';
 import { localeString } from '../ui/theme/LocaleText';
@@ -32,6 +37,8 @@ export struct HistoryPage {
   @Param navStack: NavPathStack | null = null;
   @Param initialDirection: 'incoming' | 'outgoing' = 'incoming';
   @Param mode: TokenColorMode = 'light';
+  /** md/lg 分栏态：左记录列表+右筛选常驻栏（chips 列右栏化，A 稿 §9）。 */
+  @Param splitFilters: boolean = false;
   @Local vm: HistoryViewModel = new HistoryViewModel();
 
   aboutToAppear(): void {
@@ -87,11 +94,22 @@ export struct HistoryPage {
     return $r('sys.symbol.doc_text');
   }
 
-  /** 重试钮使能=出站失败+失败码可重试+retrySpecs 表可达（进程重启表空禁用）。 */
+  /**
+   * 重试钮使能（C1 使能面——只读零副作用）：调 dispatch.retrySessionForHistory
+   * 只读资格判定（出站失败+失败码可重试+内存 retrySpecs 命中或重建资格全过；
+   * '' 占位=重建可达，null=不可达）。渲染期每行/每次刷新高频调用安全——函数体
+   * 零入队零建会话零事件零落库，调 N 次与调 0 次引擎状态全同。执行面职责在
+   * HistoryViewModel.retry（retryFromHistory 单函数），两函数永不合并。
+   */
   private retryEnabled(record: HistoryEntryRecord): boolean {
     return this.dispatch !== null && this.dispatch.retrySessionForHistory(record) !== null;
   }
 
+  /**
+   * 重试点击执行面（C1 执行面——单函数恰一入队）：vm.retry 调 retryFromHistory
+   * 一跳完成（内存命中/重建两路透明返新 sessionId）→Toast+批次页路由；null=
+   * 不可达 Toast 拦截。禁两段式二跳（重建会话不在 retrySpecs 投影会 null 失灵）。
+   */
   private doRetry(record: HistoryEntryRecord): void {
     const newId: string | null = this.vm.retry(this.dispatch, record);
     if (newId === null) {
@@ -108,6 +126,32 @@ export struct HistoryPage {
       const param: BatchNavParam = { sessions: [seed], totalBytes: record.size, startedAtMs: Date.now() };
       this.navStack.pushPath({ name: 'BatchPage', param: param });
     }
+  }
+
+  /**
+   * 成功态记录行点击揭示（收向相册/文件定位·发向打开源文件——同 dispatch 动作面，
+   * sourcePath ?? '' 兜底由引擎承载）：RevealOutcome 三态 Toast 回显（opened 打开/
+   * fellBackToManager 文件管理器定位/unavailable 不可用）。失败/取消态点击无动作。
+   * 跳转形态本身挂真机实证（D6 预案三通道）。
+   */
+  private revealRecord(record: HistoryEntryRecord): void {
+    if (record.terminalState !== 'completed' || this.dispatch === null) {
+      return;
+    }
+    this.dispatch.revealHistoryEntry(record).then((outcome: RevealOutcome): void => {
+      if (outcome === 'opened') {
+        this.toast($r('app.string.history_reveal_open'));
+      } else if (outcome === 'fellBackToManager') {
+        this.toast($r('app.string.history_reveal_locate'));
+      } else {
+        this.toast($r('app.string.history_reveal_unavailable'));
+      }
+    });
+  }
+
+  /** 截图排除活动记录判定（cancelled+screenshot_excluded——灰徽章+副行明示）。 */
+  private screenshotExcluded(record: HistoryEntryRecord): boolean {
+    return record.terminalState === 'cancelled' && record.reason === 'screenshot_excluded';
   }
 
   @Builder
@@ -196,6 +240,17 @@ export struct HistoryPage {
       }
       .width('100%')
 
+      if (this.screenshotExcluded(record)) {
+        Text($r('app.string.history_screenshot_excluded'))
+          .fontSize(FONT_SUBTITLE - 0.5)
+          .fontColor(tokenColor('textTertiary', this.mode))
+          .width('100%')
+      }
+
+      // I3 修正钉面：重试钮仅在 terminalState==='failed' 展开行呈现——截图排除
+      // 活动记录 terminalState=cancelled 经此门槛自然排除（isRetryableFailure 对
+      // screenshot_excluded 返 true，矩阵零改动；挡钮唯一事实门槛是终态判定，
+      // 勿误改矩阵）。
       if (record.terminalState === 'failed' && record.reason !== '') {
         Row({ space: SPACE_8 }) {
           Text(record.reason)
@@ -219,127 +274,244 @@ export struct HistoryPage {
           }
         }
         .width('100%')
+
+        if (record.direction === 'outgoing' && !this.retryEnabled(record)) {
+          Text($r('app.string.history_retry_unavailable_peer'))
+            .fontSize(FONT_SUBTITLE - 0.5)
+            .fontColor(tokenColor('textTertiary', this.mode))
+            .width('100%')
+        }
       }
     }
     .width('100%')
     .padding({ top: SPACE_12, bottom: SPACE_12, left: SPACE_12, right: SPACE_12 })
     .borderRadius(RADIUS_CARD)
     .backgroundColor(tokenColor('cardBackground', this.mode))
+    .onClick(() => {
+      this.revealRecord(record);
+    })
+  }
+
+  /** 标题头（大标题+副题+清空钮——sm/md 共用）。 */
+  @Builder
+  titleRow() {
+    Row() {
+      Column({ space: SPACE_4 }) {
+        Text($r('app.string.tab_history'))
+          .fontSize(FONT_TITLE_LARGE)
+          .fontWeight(FONT_TITLE_LARGE_WEIGHT)
+          .fontColor(tokenColor('textPrimary', this.mode))
+        Text($r('app.string.history_subtitle'))
+          .fontSize(FONT_SUBTITLE)
+          .fontColor(tokenColor('textSecondary', this.mode))
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Row({ space: SPACE_4 }) {
+        SymbolGlyph($r('sys.symbol.trash'))
+          .fontSize(14)
+          .fontColor([tokenColor('danger', this.mode)])
+        Text($r('app.string.history_clear'))
+          .fontSize(FONT_SUBTITLE)
+          .fontColor(tokenColor('danger', this.mode))
+      }
+      .padding({ left: SPACE_12, right: SPACE_12, top: SPACE_8, bottom: SPACE_8 })
+      .borderRadius(RADIUS_BUTTON)
+      .backgroundColor(tokenColor('dangerSoft', this.mode))
+      .onClick(() => {
+        this.vm.clearConfirmVisible = true;
+      })
+    }
+    .width('100%')
+  }
+
+  /** 记录集（空态分档+记录行列表——sm/md 共用）。 */
+  @Builder
+  recordList() {
+    if (directionRecordCount(this.history(), this.vm.direction) === 0) {
+      this.emptyCard($r('app.string.history_empty_title'), $r('app.string.history_empty_hint'))
+    } else if (this.records().length === 0) {
+      this.emptyCard($r('app.string.history_filter_empty_title'), $r('app.string.history_filter_empty_hint'))
+    } else {
+      Column({ space: SPACE_8 }) {
+        ForEach(this.records(), (record: HistoryEntryRecord) => {
+          this.recordRow(record)
+        }, (record: HistoryEntryRecord, index: number) =>
+          `${index}:${record.direction}:${record.peerFingerprint}:${record.fileName}:${record.finishedAtMs}:${record.terminalState}`)
+      }
+      .width('100%')
+    }
+  }
+
+  /** md/lg 右筛选常驻栏（方向/搜索/时间/类型 chips 竖列右栏化）。 */
+  @Builder
+  filterColumn() {
+    Column({ space: SPACE_12 }) {
+      Column({ space: SPACE_4 }) {
+        this.segmentButton($r('app.string.history_dir_incoming'), 'incoming')
+        this.segmentButton($r('app.string.history_dir_outgoing'), 'outgoing')
+      }
+      .width('100%')
+      .padding(SPACE_4)
+      .borderRadius(RADIUS_BUTTON)
+      .backgroundColor(tokenColor('groupBackground', this.mode))
+
+      Search({ value: this.vm.query, placeholder: $r('app.string.history_search_placeholder') })
+        .height(40)
+        .borderRadius(RADIUS_BUTTON)
+        .backgroundColor(tokenColor('cardBackground', this.mode))
+        .onChange((value: string) => {
+          this.vm.query = value;
+        })
+
+      Column({ space: SPACE_8 }) {
+        this.chip($r('app.string.history_time_all'), (): boolean => this.vm.timeWindow === 'all', (): void => {
+          this.vm.timeWindow = 'all';
+        })
+        this.chip($r('app.string.history_time_today'), (): boolean => this.vm.timeWindow === 'today', (): void => {
+          this.vm.timeWindow = 'today';
+        })
+        this.chip($r('app.string.history_time_week'), (): boolean => this.vm.timeWindow === 'week', (): void => {
+          this.vm.timeWindow = 'week';
+        })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+
+      Column({ space: SPACE_8 }) {
+        this.chip($r('app.string.history_type_all'), (): boolean => this.vm.fileType === 'all', (): void => {
+          this.vm.fileType = 'all';
+        })
+        this.chip($r('app.string.history_type_image'), (): boolean => this.vm.fileType === 'image', (): void => {
+          this.vm.fileType = 'image';
+        })
+        this.chip($r('app.string.history_type_video'), (): boolean => this.vm.fileType === 'video', (): void => {
+          this.vm.fileType = 'video';
+        })
+        this.chip($r('app.string.history_type_document'), (): boolean => this.vm.fileType === 'document', (): void => {
+          this.vm.fileType = 'document';
+        })
+        this.chip($r('app.string.history_type_archive'), (): boolean => this.vm.fileType === 'archive', (): void => {
+          this.vm.fileType = 'archive';
+        })
+        this.chip($r('app.string.history_type_clipboard'), (): boolean => this.vm.fileType === 'clipboard', (): void => {
+          this.vm.fileType = 'clipboard';
+        })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   build() {
     Stack() {
-      Scroll() {
+      if (this.splitFilters) {
         Column({ space: SPACE_12 }) {
-          Row() {
-            Column({ space: SPACE_4 }) {
-              Text($r('app.string.tab_history'))
-                .fontSize(FONT_TITLE_LARGE)
-                .fontWeight(FONT_TITLE_LARGE_WEIGHT)
-                .fontColor(tokenColor('textPrimary', this.mode))
-              Text($r('app.string.history_subtitle'))
-                .fontSize(FONT_SUBTITLE)
-                .fontColor(tokenColor('textSecondary', this.mode))
+          this.titleRow()
+          Row({ space: SPACE_12 }) {
+            Scroll() {
+              Column({ space: SPACE_8 }) {
+                this.recordList()
+              }
+              .width('100%')
             }
             .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
+            .height('100%')
+            .scrollBar(BarState.Auto)
+            .align(Alignment.TopStart)
 
-            Row({ space: SPACE_4 }) {
-              SymbolGlyph($r('sys.symbol.trash'))
-                .fontSize(14)
-                .fontColor([tokenColor('danger', this.mode)])
-              Text($r('app.string.history_clear'))
-                .fontSize(FONT_SUBTITLE)
-                .fontColor(tokenColor('danger', this.mode))
+            Scroll() {
+              this.filterColumn()
             }
-            .padding({ left: SPACE_12, right: SPACE_12, top: SPACE_8, bottom: SPACE_8 })
-            .borderRadius(RADIUS_BUTTON)
-            .backgroundColor(tokenColor('dangerSoft', this.mode))
-            .onClick(() => {
-              this.vm.clearConfirmVisible = true;
-            })
+            .width(150)
+            .height('100%')
+            .scrollBar(BarState.Off)
+            .align(Alignment.TopStart)
           }
+          .layoutWeight(1)
           .width('100%')
-
-          Row() {
-            this.segmentButton($r('app.string.history_dir_incoming'), 'incoming')
-            this.segmentButton($r('app.string.history_dir_outgoing'), 'outgoing')
-          }
-          .width('100%')
-          .padding(SPACE_4)
-          .borderRadius(RADIUS_BUTTON)
-          .backgroundColor(tokenColor('groupBackground', this.mode))
-
-          Search({ value: this.vm.query, placeholder: $r('app.string.history_search_placeholder') })
-            .height(40)
-            .borderRadius(RADIUS_BUTTON)
-            .backgroundColor(tokenColor('cardBackground', this.mode))
-            .onChange((value: string) => {
-              this.vm.query = value;
-            })
-
-          Row({ space: SPACE_8 }) {
-            this.chip($r('app.string.history_time_all'), (): boolean => this.vm.timeWindow === 'all', (): void => {
-              this.vm.timeWindow = 'all';
-            })
-            this.chip($r('app.string.history_time_today'), (): boolean => this.vm.timeWindow === 'today', (): void => {
-              this.vm.timeWindow = 'today';
-            })
-            this.chip($r('app.string.history_time_week'), (): boolean => this.vm.timeWindow === 'week', (): void => {
-              this.vm.timeWindow = 'week';
-            })
-          }
-          .width('100%')
-
-          Scroll() {
-            Row({ space: SPACE_8 }) {
-              this.chip($r('app.string.history_type_all'), (): boolean => this.vm.fileType === 'all', (): void => {
-                this.vm.fileType = 'all';
-              })
-              this.chip($r('app.string.history_type_image'), (): boolean => this.vm.fileType === 'image', (): void => {
-                this.vm.fileType = 'image';
-              })
-              this.chip($r('app.string.history_type_video'), (): boolean => this.vm.fileType === 'video', (): void => {
-                this.vm.fileType = 'video';
-              })
-              this.chip($r('app.string.history_type_document'), (): boolean => this.vm.fileType === 'document', (): void => {
-                this.vm.fileType = 'document';
-              })
-              this.chip($r('app.string.history_type_archive'), (): boolean => this.vm.fileType === 'archive', (): void => {
-                this.vm.fileType = 'archive';
-              })
-              this.chip($r('app.string.history_type_clipboard'), (): boolean => this.vm.fileType === 'clipboard', (): void => {
-                this.vm.fileType = 'clipboard';
-              })
-            }
-          }
-          .width('100%')
-          .scrollable(ScrollDirection.Horizontal)
-          .scrollBar(BarState.Off)
-          .align(Alignment.Start)
-
-          if (directionRecordCount(this.history(), this.vm.direction) === 0) {
-            this.emptyCard($r('app.string.history_empty_title'), $r('app.string.history_empty_hint'))
-          } else if (this.records().length === 0) {
-            this.emptyCard($r('app.string.history_filter_empty_title'), $r('app.string.history_filter_empty_hint'))
-          } else {
-            Column({ space: SPACE_8 }) {
-              ForEach(this.records(), (record: HistoryEntryRecord) => {
-                this.recordRow(record)
-              }, (record: HistoryEntryRecord, index: number) =>
-                `${index}:${record.direction}:${record.peerFingerprint}:${record.fileName}:${record.finishedAtMs}:${record.terminalState}`)
-            }
-            .width('100%')
-          }
+          .alignItems(VerticalAlign.Top)
         }
         .width('100%')
+        .height('100%')
         .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, top: SCREEN_MARGIN_TOP, bottom: SPACE_28 })
         .alignItems(HorizontalAlign.Start)
+      } else {
+        Scroll() {
+          Column({ space: SPACE_12 }) {
+            this.titleRow()
+
+            Row() {
+              this.segmentButton($r('app.string.history_dir_incoming'), 'incoming')
+              this.segmentButton($r('app.string.history_dir_outgoing'), 'outgoing')
+            }
+            .width('100%')
+            .padding(SPACE_4)
+            .borderRadius(RADIUS_BUTTON)
+            .backgroundColor(tokenColor('groupBackground', this.mode))
+
+            Search({ value: this.vm.query, placeholder: $r('app.string.history_search_placeholder') })
+              .height(40)
+              .borderRadius(RADIUS_BUTTON)
+              .backgroundColor(tokenColor('cardBackground', this.mode))
+              .onChange((value: string) => {
+                this.vm.query = value;
+              })
+
+            Row({ space: SPACE_8 }) {
+              this.chip($r('app.string.history_time_all'), (): boolean => this.vm.timeWindow === 'all', (): void => {
+                this.vm.timeWindow = 'all';
+              })
+              this.chip($r('app.string.history_time_today'), (): boolean => this.vm.timeWindow === 'today', (): void => {
+                this.vm.timeWindow = 'today';
+              })
+              this.chip($r('app.string.history_time_week'), (): boolean => this.vm.timeWindow === 'week', (): void => {
+                this.vm.timeWindow = 'week';
+              })
+            }
+            .width('100%')
+
+            Scroll() {
+              Row({ space: SPACE_8 }) {
+                this.chip($r('app.string.history_type_all'), (): boolean => this.vm.fileType === 'all', (): void => {
+                  this.vm.fileType = 'all';
+                })
+                this.chip($r('app.string.history_type_image'), (): boolean => this.vm.fileType === 'image', (): void => {
+                  this.vm.fileType = 'image';
+                })
+                this.chip($r('app.string.history_type_video'), (): boolean => this.vm.fileType === 'video', (): void => {
+                  this.vm.fileType = 'video';
+                })
+                this.chip($r('app.string.history_type_document'), (): boolean => this.vm.fileType === 'document', (): void => {
+                  this.vm.fileType = 'document';
+                })
+                this.chip($r('app.string.history_type_archive'), (): boolean => this.vm.fileType === 'archive', (): void => {
+                  this.vm.fileType = 'archive';
+                })
+                this.chip($r('app.string.history_type_clipboard'), (): boolean => this.vm.fileType === 'clipboard', (): void => {
+                  this.vm.fileType = 'clipboard';
+                })
+              }
+            }
+            .width('100%')
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .align(Alignment.Start)
+
+            this.recordList()
+          }
+          .width('100%')
+          .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, top: SCREEN_MARGIN_TOP, bottom: SPACE_28 })
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .height('100%')
+        .scrollBar(BarState.Auto)
+        .align(Alignment.TopStart)
       }
-      .width('100%')
-      .height('100%')
-      .scrollBar(BarState.Auto)
-      .align(Alignment.TopStart)
 
       if (this.vm.clearConfirmVisible) {
         ConfirmDialog({

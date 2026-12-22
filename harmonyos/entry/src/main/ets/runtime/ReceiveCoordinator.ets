@@ -15,13 +15,16 @@ import { historyEntriesFromIncoming, historyEntriesFromIncomingFailure } from '.
 
 /**
  * 接收协调器依赖注入面：设置门卫档与落盘根经回调查询（快照一致性由事件驱动），
- * saveHistory 入史编排（引擎侧同步镜像+异步落库），onEngineEvent 引擎事件桥。
+ * saveHistory 入史编排（引擎侧同步镜像+异步落库），onEngineEvent 引擎事件桥，
+ * clipboardSink 剪贴板收向写回钩子（可选——null/缺省=零行为兼容既有语义）。
  */
 export interface ReceiveDeps {
   gate: () => AccessGate;
   stagingRoot: () => string;
   saveHistory: (entries: HistoryEntryRecord[]) => Promise<void>;
   onEngineEvent: (payload: string) => void;
+  /** 剪贴板写回钩子：onCompleted 入史编排后 fire-and-forget 调用（异常吞，不阻断终态收尾）。 */
+  clipboardSink?: ((request: IncomingRequest, saved: SavedFileSummary[]) => void) | null;
 }
 
 interface IncomingSession {
@@ -150,7 +153,11 @@ export class ReceiveCoordinator implements IncomingTransferHandler {
     machine.setFileProgress(fileId, progressPercent);
   }
 
-  /** 完成收尾：finishCompleted+逐 saved 文件入史。未知/已终态静默 no-op（C2）。 */
+  /**
+   * 完成收尾：finishCompleted+逐 saved 文件入史+剪贴板写回钩子。未知/已终态
+   * 静默 no-op（C2）。入史先行后挂 sink（R5 时序锚：镜像同步更新先于写回编排，
+   * sink fire-and-forget 异常吞不阻断终态收尾）。
+   */
   onCompleted(sessionId: string, saved: SavedFileSummary[]): void {
     const session: IncomingSession | undefined = this.sessions.get(sessionId);
     if (session === undefined) {
@@ -164,6 +171,15 @@ export class ReceiveCoordinator implements IncomingTransferHandler {
     machine.finishCompleted();
     const entries: HistoryEntryRecord[] = historyEntriesFromIncoming(session.request, saved, this.clock());
     this.recordHistory(entries);
+    const sink: ((request: IncomingRequest, saved: SavedFileSummary[]) => void) | null =
+      this.deps.clipboardSink ?? null;
+    if (sink !== null) {
+      try {
+        sink(session.request, saved);
+      } catch (err) {
+        // 写回钩子异常静默兜底——终态收尾与入史不受阻断
+      }
+    }
   }
 
   /** 失败收尾：finishFailed+reason 透传入史。未知/已终态静默 no-op（C2）。 */

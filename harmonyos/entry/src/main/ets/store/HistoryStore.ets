@@ -3,22 +3,34 @@
  * pruneRecent 语义同 core 单源），queryRecent 按时间降序取最新 N 条，
  * deleteEntries 方向化清空（仅清当前方向不动另一方向）。rdb=null 内存形态
  * （host/emulator 兜底）；建表 DDL 由装配侧开库后执行（StoreSchema 单源）。
+ * 开库即驱动列迁移（historyColumnsToAdd 缺失清单→ALTER TABLE ADD COLUMN，
+ * 迁移零 UPDATE 回填——存量行新列 NULL 读回映射 ''）；持久操作先行 await
+ * 迁移落定，迁移异常静默兜底（读面对缺列容错映射 ''）。
  */
 import { relationalStore } from '@kit.ArkData';
 import { HistoryEntryRecord, pruneRecent, HISTORY_LIMIT_PER_DIRECTION } from '../core/history/HistoryPrune';
-import { HISTORY_TABLE, HISTORY_COLUMNS, historyRecordFromRow, historyRowValues, valuesBucket } from './StoreSchema';
+import { HISTORY_TABLE, HISTORY_COLUMNS, historyRecordFromRow, historyRowValues, valuesBucket,
+  historyColumnsToAdd } from './StoreSchema';
 
 export class HistoryStore {
   private rdb: relationalStore.RdbStore | null;
   private memory: HistoryEntryRecord[] = [];
+  private migration: Promise<void> | null = null;
 
   constructor(rdb: relationalStore.RdbStore | null) {
     this.rdb = rdb;
+    if (rdb !== null) {
+      this.migration = this.migrateColumns(rdb);
+    }
   }
 
   async insertEntries(records: HistoryEntryRecord[]): Promise<void> {
     if (records.length === 0) {
       return;
+    }
+    const migration: Promise<void> | null = this.migration;
+    if (migration !== null) {
+      await migration;
     }
     const rdb: relationalStore.RdbStore | null = this.rdb;
     if (rdb === null) {
@@ -36,6 +48,10 @@ export class HistoryStore {
   }
 
   async queryRecent(direction: 'incoming' | 'outgoing', limit: number): Promise<HistoryEntryRecord[]> {
+    const migration: Promise<void> | null = this.migration;
+    if (migration !== null) {
+      await migration;
+    }
     const rdb: relationalStore.RdbStore | null = this.rdb;
     if (rdb === null) {
       const directional: HistoryEntryRecord[] = this.memory.filter(
@@ -60,6 +76,10 @@ export class HistoryStore {
   }
 
   async deleteEntries(direction: 'incoming' | 'outgoing'): Promise<void> {
+    const migration: Promise<void> | null = this.migration;
+    if (migration !== null) {
+      await migration;
+    }
     const rdb: relationalStore.RdbStore | null = this.rdb;
     if (rdb === null) {
       this.memory = this.memory.filter((record: HistoryEntryRecord): boolean => record.direction !== direction);
@@ -78,17 +98,42 @@ export class HistoryStore {
       [direction, direction, HISTORY_LIMIT_PER_DIRECTION]);
   }
 
+  /**
+   * 列迁移执行面（设备侧）：PRAGMA table_info 取现势列名→historyColumnsToAdd
+   * 缺失清单→逐列 ALTER TABLE ADD COLUMN（可空 TEXT，存量行 NULL 读回映射 ''，
+   * 零 UPDATE 回填）。异常静默兜底（读面对缺列容错）。
+   */
+  private async migrateColumns(rdb: relationalStore.RdbStore): Promise<void> {
+    try {
+      const resultSet: relationalStore.ResultSet =
+        await rdb.querySql(`PRAGMA table_info(${HISTORY_TABLE})`, []);
+      const names: string[] = [];
+      const nameIndex: number = resultSet.getColumnIndex('name');
+      while (resultSet.goToNextRow()) {
+        names.push(resultSet.getString(nameIndex));
+      }
+      resultSet.close();
+      const missing: string[] = historyColumnsToAdd(names);
+      for (const column of missing) {
+        await rdb.executeSql(`ALTER TABLE ${HISTORY_TABLE} ADD COLUMN ${column} TEXT`);
+      }
+    } catch (err) {
+      // 迁移异常静默兜底（读面缺列容错映射 ''，不阻断历史读写）
+    }
+  }
+
   private readRow(resultSet: relationalStore.ResultSet): Record<string, relationalStore.ValueType> {
     const row: Record<string, relationalStore.ValueType> = {};
-    const textColumns: string[] = ['direction', 'peer_fingerprint', 'peer_alias', 'file_name', 'terminal_state', 'reason'];
+    const textColumns: string[] = ['direction', 'peer_fingerprint', 'peer_alias', 'file_name',
+      'terminal_state', 'reason', 'source_path', 'file_type'];
     for (const column of textColumns) {
       const index: number = resultSet.getColumnIndex(column);
-      row[column] = resultSet.isColumnNull(index) ? null : resultSet.getString(index);
+      row[column] = index < 0 || resultSet.isColumnNull(index) ? null : resultSet.getString(index);
     }
     const numericColumns: string[] = ['size', 'finished_at_ms'];
     for (const column of numericColumns) {
       const index: number = resultSet.getColumnIndex(column);
-      row[column] = resultSet.isColumnNull(index) ? null : resultSet.getLong(index);
+      row[column] = index < 0 || resultSet.isColumnNull(index) ? null : resultSet.getLong(index);
     }
     return row;
   }

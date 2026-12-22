@@ -1,5 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { ConfirmCandidate, matchConfirmCandidate, receiveNavAction } from '../main/ets/ui/viewmodel/NavParams';
+import { ConfirmCandidate, matchConfirmCandidate, receiveNavAction, NavIntent, ComposePreset, ShareHandoff,
+  AIRLANE_SHARE_TEXT, AIRLANE_SHARE_URIS } from '../main/ets/ui/viewmodel/NavParams';
 
 /**
  * 回链路由参数契约纯函数单测：通知动作钮决策确认卡匹配（sessionId 精确优先、
@@ -36,6 +37,30 @@ export default function navParamsTest() {
       expect(receiveNavAction(['ReceiveProgressPage', 'DonePage'])).assertEqual('push');
       // S06 位于栈顶（其上有他页已 pop 回）→replace
       expect(receiveNavAction(['BatchPage', 'ReceiveProgressPage'])).assertEqual('replace');
+    });
+
+    it('navIntentComposeRouteCarriesPreset', 0, () => {
+      // 分享回链 compose 路由携 preset 等值（targets 空+share 载荷全等）
+      const preset: ComposePreset = { targets: [], share: { text: 'hello', uris: ['file://a.txt'] } };
+      const intent: NavIntent = { route: 'compose', sessionId: '', compose: preset };
+      expect(intent.route).assertEqual('compose');
+      expect(intent.sessionId).assertEqual('');
+      const carried: ComposePreset | null = intent.compose ?? null;
+      expect(carried !== null).assertTrue();
+      expect((carried as ComposePreset).targets.length).assertEqual(0);
+      expect((carried as ComposePreset).share !== null).assertTrue();
+      expect(((carried as ComposePreset).share as ShareHandoff).text).assertEqual('hello');
+      expect(((carried as ComposePreset).share as ShareHandoff).uris[0]).assertEqual('file://a.txt');
+      // 卡片速发同构单源：targets 预选+share null
+      const quick: NavIntent = { route: 'compose', sessionId: '', compose: { targets: ['fp-a'], share: null } };
+      expect((quick.compose as ComposePreset).targets[0]).assertEqual('fp-a');
+      expect((quick.compose as ComposePreset).share).assertNull();
+      // 既有三 route 构造零破裂：compose 缺省消费 ?? null 兜底
+      const legacy: NavIntent = { route: 'history', sessionId: '' };
+      expect(legacy.compose ?? null).assertNull();
+      // want.parameters 消费键与 ShareReceiveAbility 写入键同源常量
+      expect(AIRLANE_SHARE_TEXT).assertEqual('airlaneShareText');
+      expect(AIRLANE_SHARE_URIS).assertEqual('airlaneShareUris');
     });
   });
 }

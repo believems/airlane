@@ -13,28 +13,48 @@
       "value": "AirLane"
     },
     {
-      "name": "PocFormAbility_label",
+      "name": "FormAbility_label",
       "value": "AirLane service card"
     },
     {
-      "name": "PocFormAbility_desc",
-      "value": "AirLane PoC service card provider"
+      "name": "FormAbility_desc",
+      "value": "AirLane service card provider"
     },
     {
-      "name": "PocCard2x2_display_name",
+      "name": "widget_card_display_2x2",
       "value": "AirLane 2x2"
     },
     {
-      "name": "PocCard2x2_desc",
+      "name": "widget_card_desc_2x2",
       "value": "Online device count and latest transfer"
     },
     {
-      "name": "PocCard2x4_display_name",
+      "name": "widget_card_display_2x4",
       "value": "AirLane 2x4"
     },
     {
-      "name": "PocCard2x4_desc",
+      "name": "widget_card_desc_2x4",
       "value": "Quick send to devices and recent transfers"
+    },
+    {
+      "name": "widget_quick_send",
+      "value": "Quick send"
+    },
+    {
+      "name": "widget_recent",
+      "value": "Recent transfers"
+    },
+    {
+      "name": "widget_no_device",
+      "value": "No devices online"
+    },
+    {
+      "name": "widget_no_recent",
+      "value": "No transfers yet"
+    },
+    {
+      "name": "widget_online_count",
+      "value": "%d devices online"
     },
     {
       "name": "poc_read_media_reason",
@@ -46,7 +66,39 @@
     },
     {
       "name": "share_extension_desc",
-      "value": "Receive shared text and files for AirLane transfer PoC"
+      "value": "Receive shared text and files for AirLane transfer"
+    },
+    {
+      "name": "share_landing_title",
+      "value": "AirLane received share"
+    },
+    {
+      "name": "share_landing_kind_text",
+      "value": "Text"
+    },
+    {
+      "name": "share_landing_kind_single_uri",
+      "value": "Single file"
+    },
+    {
+      "name": "share_landing_kind_multi_uri",
+      "value": "Multiple files"
+    },
+    {
+      "name": "share_landing_kind_empty",
+      "value": "Empty payload"
+    },
+    {
+      "name": "share_landing_summary",
+      "value": "%1$d chars · %2$d files"
+    },
+    {
+      "name": "share_landing_handoff_note",
+      "value": "Send flow opened in AirLane"
+    },
+    {
+      "name": "share_landing_empty_note",
+      "value": "Empty payload; nothing to send"
     },
     {
       "name": "app_name",
@@ -1006,7 +1058,7 @@
     },
     {
       "name": "liveview_sending",
-      "value": "Sending"
+      "value": "Batch sending"
     },
     {
       "name": "liveview_receiving_progress",
@@ -1043,6 +1095,390 @@
     {
       "name": "peer_pin_cancel_toast",
       "value": "Send cancelled"
+    },
+    {
+      "name": "compose_tab_clipboard",
+      "value": "Clipboard"
+    },
+    {
+      "name": "clipboard_paste_import_text",
+      "value": "Paste text"
+    },
+    {
+      "name": "clipboard_paste_import_image",
+      "value": "Paste image"
+    },
+    {
+      "name": "clipboard_auth_hint",
+      "value": "Reading the clipboard requires system authorization. Content is read only when you tap import."
+    },
+    {
+      "name": "clipboard_preview_label_txt",
+      "value": "clipboard.txt"
+    },
+    {
+      "name": "clipboard_preview_label_png",
+      "value": "clipboard.png"
+    },
+    {
+      "name": "clipboard_too_large",
+      "value": "Clipboard content exceeds the 64 MB limit and was not imported."
+    },
+    {
+      "name": "clipboard_empty",
+      "value": "The clipboard is empty."
+    },
+    {
+      "name": "clipboard_mime_mismatch",
+      "value": "Clipboard content does not match the selected type."
+    },
+    {
+      "name": "clipboard_unavailable",
+      "value": "Clipboard service is unavailable."
+    },
+    {
+      "name": "clipboard_import_failed",
+      "value": "Import failed: %s"
+    },
+    {
+      "name": "clipboard_kind_text",
+      "value": "Text"
+    },
+    {
+      "name": "clipboard_kind_image",
+      "value": "Image"
+    },
+    {
+      "name": "compose_summary_clipboard",
+      "value": "Clipboard · %s · %s"
+    },
+    {
+      "name": "compose_summary_clipboard_empty",
+      "value": "Clipboard · not imported"
+    },
+    {
+      "name": "rules_title",
+      "value": "Screenshot exclusion rules"
+    },
+    {
+      "name": "rules_add",
+      "value": "Add"
+    },
+    {
+      "name": "rules_add_hint",
+      "value": "Glob pattern (* any chars · ? single char)"
+    },
+    {
+      "name": "rules_empty",
+      "value": "No rules = all screenshots are sent (backward-compatible default)"
+    },
+    {
+      "name": "rules_note",
+      "value": "Glob wildcards: * any characters, ? single character; whole-file-name match, case-insensitive. Screenshots matching a rule are skipped and recorded as an activity entry (visible in history)."
+    },
+    {
+      "name": "rules_note_star_rules_all",
+      "value": "A single * rule matches every file name, effectively disabling screenshot auto-send."
+    },
+    {
+      "name": "rules_duplicate",
+      "value": "Rule already exists"
+    },
+    {
+      "name": "rules_added",
+      "value": "Rule added"
+    },
+    {
+      "name": "rules_delete",
+      "value": "Delete"
+    },
+    {
+      "name": "rules_sample_screenshot",
+      "value": "Screenshot*"
+    },
+    {
+      "name": "rules_sample_screen_snapshot",
+      "value": "屏幕快照*"
+    },
+    {
+      "name": "rules_sample_cleanshot",
+      "value": "*CleanShot*"
+    },
+    {
+      "name": "rules_sample_snipaste",
+      "value": "*Snipaste*"
+    },
+    {
+      "name": "rules_sample_scr_wildcard",
+      "value": "Scr??nshot*"
+    },
+    {
+      "name": "rules_sample_private",
+      "value": "*私人*"
+    },
+    {
+      "name": "webshare_title",
+      "value": "Web share"
+    },
+    {
+      "name": "webshare_status_on",
+      "value": "Sharing active"
+    },
+    {
+      "name": "webshare_status_off",
+      "value": "Stopped"
+    },
+    {
+      "name": "webshare_status_note_plain_http",
+      "value": "Plain HTTP · port 53319 · independent of the main transfer service"
+    },
+    {
+      "name": "webshare_status_note_stopped",
+      "value": "Listener stopped · port released · rebinds when enabled"
+    },
+    {
+      "name": "webshare_link_label",
+      "value": "Share link"
+    },
+    {
+      "name": "webshare_copy",
+      "value": "Copy"
+    },
+    {
+      "name": "webshare_copied",
+      "value": "Link copied"
+    },
+    {
+      "name": "webshare_qr_hint",
+      "value": "Scan to open the real link"
+    },
+    {
+      "name": "webshare_qr_empty",
+      "value": "Link unavailable · the QR code appears once sharing is on and networking is ready"
+    },
+    {
+      "name": "webshare_pin_toggle",
+      "value": "Access PIN"
+    },
+    {
+      "name": "webshare_pin_on_note",
+      "value": "Link carries an 8-character access token · no PIN entry"
+    },
+    {
+      "name": "webshare_pin_off_note",
+      "value": "LAN visitors can upload without a PIN"
+    },
+    {
+      "name": "webshare_pin_off_confirm_title",
+      "value": "Turn off access PIN?"
+    },
+    {
+      "name": "webshare_pin_off_confirm_body",
+      "value": "The link becomes a bare address; anyone on the LAN can upload without a PIN (still subject to the receive gate)."
+    },
+    {
+      "name": "webshare_pin_enabled",
+      "value": "Access PIN enabled"
+    },
+    {
+      "name": "webshare_pin_disabled",
+      "value": "Access PIN disabled"
+    },
+    {
+      "name": "webshare_started",
+      "value": "Sharing listener started"
+    },
+    {
+      "name": "webshare_stopped",
+      "value": "Sharing listener stopped"
+    },
+    {
+      "name": "webshare_toggle_failed",
+      "value": "Toggle failed: %s"
+    },
+    {
+      "name": "webshare_note",
+      "value": "Web share is a separate plain-HTTP service (browser-compatible). Visitor uploads go through the receive gate; 3 wrong PIN/token attempts lock for 60 seconds."
+    },
+    {
+      "name": "home_quick_card",
+      "value": "Service card"
+    },
+    {
+      "name": "home_quick_share",
+      "value": "System share"
+    },
+    {
+      "name": "home_quick_web",
+      "value": "Web share"
+    },
+    {
+      "name": "home_card_guide_title",
+      "value": "Add the desktop service card"
+    },
+    {
+      "name": "home_card_guide_body",
+      "value": "Long-press the AirLane icon on the launcher and choose Service card to add it to the home screen. Apps cannot add cards on behalf of the system."
+    },
+    {
+      "name": "home_share_empty",
+      "value": "No received file to share yet"
+    },
+    {
+      "name": "home_share_failed",
+      "value": "Share failed: %s"
+    },
+    {
+      "name": "detail_conn_webshare",
+      "value": "Web share"
+    },
+    {
+      "name": "settings_clipboard_group",
+      "value": "Clipboard sync"
+    },
+    {
+      "name": "settings_clipboard_text",
+      "value": "Text sync"
+    },
+    {
+      "name": "settings_clipboard_image",
+      "value": "Image sync"
+    },
+    {
+      "name": "settings_clipboard_target",
+      "value": "Target device"
+    },
+    {
+      "name": "settings_clipboard_note",
+      "value": "Incoming clipboard payloads are written back automatically only when they come from the paired trusted target. Sending uses the visible Paste import action on the send page; no silent background reading."
+    },
+    {
+      "name": "settings_screenshot_group",
+      "value": "Screenshot watch"
+    },
+    {
+      "name": "settings_screenshot_watch",
+      "value": "Watch new screenshots"
+    },
+    {
+      "name": "settings_screenshot_target",
+      "value": "Target device"
+    },
+    {
+      "name": "settings_screenshot_rules",
+      "value": "Exclusion rules"
+    },
+    {
+      "name": "settings_screenshot_note",
+      "value": "Auto-send goes only to a single trusted online device. Screenshots matching an exclusion rule are skipped and recorded as an activity entry in history."
+    },
+    {
+      "name": "settings_web_group",
+      "value": "Web share"
+    },
+    {
+      "name": "settings_web_toggle",
+      "value": "Share listener"
+    },
+    {
+      "name": "settings_web_pin",
+      "value": "Access PIN"
+    },
+    {
+      "name": "settings_web_link_entry",
+      "value": "Share link & QR code"
+    },
+    {
+      "name": "settings_web_off_confirm_title",
+      "value": "Turn off Web share?"
+    },
+    {
+      "name": "settings_web_off_confirm_body",
+      "value": "The listener stops and port 53319 is released. Visitors can no longer upload or download until you turn it on again."
+    },
+    {
+      "name": "settings_target_unselected",
+      "value": "Not selected"
+    },
+    {
+      "name": "settings_download_dir",
+      "value": "Download directory"
+    },
+    {
+      "name": "settings_download_dir_current",
+      "value": "Sandbox Download/AirLane"
+    },
+    {
+      "name": "settings_download_dir_reactivate",
+      "value": "Needs activation"
+    },
+    {
+      "name": "settings_download_dir_hint",
+      "value": "Directory authorization is persisted · activation required after restart · tap to re-authorize"
+    },
+    {
+      "name": "settings_download_dir_pick_hint",
+      "value": "Using the sandbox directory · tap to pick an authorized directory"
+    },
+    {
+      "name": "settings_download_dir_busy",
+      "value": "Authorizing…"
+    },
+    {
+      "name": "settings_download_dir_activated",
+      "value": "Directory authorization activated"
+    },
+    {
+      "name": "settings_download_dir_fallback",
+      "value": "Activation failed; fell back to the sandbox directory (files are not lost)"
+    },
+    {
+      "name": "clipboard_badge_written",
+      "value": "Written to clipboard"
+    },
+    {
+      "name": "clipboard_preview_label",
+      "value": "Text preview"
+    },
+    {
+      "name": "clipboard_image_paste_hint",
+      "value": "Written to the clipboard. Paste it in other apps."
+    },
+    {
+      "name": "notify_clipboard_title",
+      "value": "Clipboard"
+    },
+    {
+      "name": "notify_web_request_title",
+      "value": "Web share request"
+    },
+    {
+      "name": "notify_web_request_format",
+      "value": "Visitor %s uploaded %d file(s) (adjudicated by the receive gate)"
+    },
+    {
+      "name": "notice_action_view",
+      "value": "View"
+    },
+    {
+      "name": "history_reveal_open",
+      "value": "Opened"
+    },
+    {
+      "name": "history_reveal_locate",
+      "value": "Located in file manager"
+    },
+    {
+      "name": "history_reveal_unavailable",
+      "value": "Source file unavailable"
+    },
+    {
+      "name": "history_retry_unavailable_peer",
+      "value": "Peer not in the device table or source unavailable; retry is disabled"
+    },
+    {
+      "name": "history_screenshot_excluded",
+      "value": "Screenshot watch · matched an exclusion rule"
     }
   ]
 }

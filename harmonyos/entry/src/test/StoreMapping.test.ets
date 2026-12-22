@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { relationalStore } from '@kit.ArkData';
 import { PeerNote, PEER_COLUMNS, HISTORY_COLUMNS, peerNoteFromRow, peerRowValues,
-  historyRecordFromRow, historyRowValues } from '../main/ets/store/StoreSchema';
+  historyRecordFromRow, historyRowValues, historyColumnsToAdd } from '../main/ets/store/StoreSchema';
 import { HistoryStore } from '../main/ets/store/HistoryStore';
 import { PeerStore } from '../main/ets/store/PeerStore';
 import { SettingsStore, defaultSettings, parseSettings, SettingsSnapshot } from '../main/ets/store/SettingsStore';
@@ -148,6 +148,76 @@ export default function storeMappingTest() {
       expect(historyRecordFromRow(badDirectionRow)).assertNull();
     });
 
+    it('historyRecordRow_roundtripTenFields', 0, () => {
+      const record: HistoryEntryRecord = {
+        direction: 'outgoing',
+        peerFingerprint: 'fp-peer',
+        peerAlias: 'PeerAlias',
+        fileName: 'a.txt',
+        size: 42,
+        finishedAtMs: 1700000000000,
+        terminalState: 'failed',
+        reason: 'connection_lost',
+        sourcePath: '/sandbox/a.txt',
+        fileType: 'text/plain'
+      };
+      const row: Record<string, relationalStore.ValueType> = rowOf(HISTORY_COLUMNS, historyRowValues(record));
+      const back: HistoryEntryRecord | null = historyRecordFromRow(row);
+      expect(back !== null).assertTrue();
+      const restored: HistoryEntryRecord = back as HistoryEntryRecord;
+      // 十字段全等往返（源路径/文件类型入史）
+      expect(restored.direction).assertEqual('outgoing');
+      expect(restored.peerFingerprint).assertEqual('fp-peer');
+      expect(restored.peerAlias).assertEqual('PeerAlias');
+      expect(restored.fileName).assertEqual('a.txt');
+      expect(restored.size).assertEqual(42);
+      expect(restored.finishedAtMs).assertEqual(1700000000000);
+      expect(restored.terminalState).assertEqual('failed');
+      expect(restored.reason).assertEqual('connection_lost');
+      expect(restored.sourcePath).assertEqual('/sandbox/a.txt');
+      expect(restored.fileType).assertEqual('text/plain');
+      // 列迁移纯函数：空输入=全量新建（DDL 含全列）返 []
+      expect(historyColumnsToAdd([]).length).assertEqual(0);
+      // 八列旧库→缺失清单恰两新列（供 ALTER TABLE，零 UPDATE 回填）
+      const legacyEight: string[] = ['direction', 'peer_fingerprint', 'peer_alias', 'file_name',
+        'size', 'finished_at_ms', 'terminal_state', 'reason'];
+      const missing: string[] = historyColumnsToAdd(legacyEight);
+      expect(missing.length).assertEqual(2);
+      expect(missing[0]).assertEqual('source_path');
+      expect(missing[1]).assertEqual('file_type');
+      // 部分列→全缺失清单（已含列排除）
+      const partial: string[] = historyColumnsToAdd(['direction']);
+      expect(partial.length).assertEqual(HISTORY_COLUMNS.length - 1);
+      expect(partial.indexOf('direction')).assertEqual(-1);
+      expect(partial.indexOf('source_path') >= 0).assertTrue();
+      expect(partial.indexOf('file_type') >= 0).assertTrue();
+      // 全列在表→[]
+      expect(historyColumnsToAdd(HISTORY_COLUMNS).length).assertEqual(0);
+    });
+
+    it('historyRow_legacyEightColumnMapsEmpty', 0, () => {
+      // I5：八列旧行新列缺失/NULL→映射层产出十字段且新字段 ''（迁移零回填口径闭环）
+      const legacyColumns: string[] = ['direction', 'peer_fingerprint', 'peer_alias', 'file_name',
+        'size', 'finished_at_ms', 'terminal_state', 'reason'];
+      const legacyValues: (string | number | null)[] = ['outgoing', 'fp-peer', 'PeerAlias', 'a.txt',
+        42, 1700000000000, 'failed', 'connection_lost'];
+      const row: Record<string, relationalStore.ValueType> = rowOf(legacyColumns, legacyValues);
+      const back: HistoryEntryRecord | null = historyRecordFromRow(row);
+      expect(back !== null).assertTrue();
+      const restored: HistoryEntryRecord = back as HistoryEntryRecord;
+      expect(restored.sourcePath).assertEqual('');
+      expect(restored.fileType).assertEqual('');
+      expect(restored.reason).assertEqual('connection_lost');
+      // 显式 NULL 两列同映射 ''（ALTER ADD COLUMN 后存量行形态）
+      const nullRow: Record<string, relationalStore.ValueType> = rowOf(HISTORY_COLUMNS, historyRowValues(restored));
+      nullRow['source_path'] = null;
+      nullRow['file_type'] = null;
+      const nullBack: HistoryEntryRecord | null = historyRecordFromRow(nullRow);
+      expect(nullBack !== null).assertTrue();
+      expect((nullBack as HistoryEntryRecord).sourcePath).assertEqual('');
+      expect((nullBack as HistoryEntryRecord).fileType).assertEqual('');
+    });
+
     it('parseSettings_nullAndBadJsonFallBack', 0, () => {
       // null/坏 JSON/非对象载荷→默认档全字段（损坏恢复语义）
       const payloads: (string | null)[] = [null, 'not-json', '123', '[1,2]', '"text"'];
@@ -191,6 +261,74 @@ export default function storeMappingTest() {
       expect(settings.notifyFail).assertTrue();
       expect(settings.alias).assertEqual('我的鸿蒙设备');
       expect(settings.language).assertEqual('zh_CN');
+    });
+
+    it('parseSettings_phase4Defaults', 0, () => {
+      // null 输入→九新字段全默认（剪贴板双开关开/截图与 Web 关/目标与口令空/规则空）
+      const settings: SettingsSnapshot = parseSettings(null);
+      expect(settings.clipboardTextSync).assertTrue();
+      expect(settings.clipboardImageSync).assertTrue();
+      expect(settings.clipboardTarget).assertEqual('');
+      expect(settings.screenshotWatch).assertFalse();
+      expect(settings.screenshotTarget).assertEqual('');
+      expect((settings.screenshotRules ?? []).length).assertEqual(0);
+      expect(settings.webShare).assertFalse();
+      expect(settings.webShareToken).assertEqual('');
+      expect(settings.downloadDirUri).assertEqual('');
+    });
+
+    it('parseSettings_phase4PartialOverride', 0, () => {
+      // 合法部分覆盖三字段，其余默认（JSON 键名=字段名同构）
+      const settings: SettingsSnapshot = parseSettings(
+        '{"clipboardTextSync":false,"webShareToken":"abcd2345","screenshotRules":["S*"]}');
+      expect(settings.clipboardTextSync).assertFalse();
+      expect(settings.webShareToken).assertEqual('abcd2345');
+      const rules: string[] = settings.screenshotRules ?? [];
+      expect(rules.length).assertEqual(1);
+      expect(rules[0]).assertEqual('S*');
+      expect(settings.clipboardImageSync).assertTrue();
+      expect(settings.clipboardTarget).assertEqual('');
+      expect(settings.screenshotWatch).assertFalse();
+      expect(settings.screenshotTarget).assertEqual('');
+      expect(settings.webShare).assertFalse();
+      expect(settings.downloadDirUri).assertEqual('');
+    });
+
+    it('parseSettings_phase4BadValuesFallBack', 0, () => {
+      // 指纹非字符串回落 ''；规则数组含非字符串项过滤保留合法项；口令非字符串回落 ''
+      const settings: SettingsSnapshot = parseSettings(
+        '{"clipboardTarget":123,"screenshotRules":["a",5],"webShareToken":true}');
+      expect(settings.clipboardTarget).assertEqual('');
+      const rules: string[] = settings.screenshotRules ?? [];
+      expect(rules.length).assertEqual(1);
+      expect(rules[0]).assertEqual('a');
+      expect(settings.webShareToken).assertEqual('');
+      // 规则非数组回落 []；布尔开关非 boolean 回落默认档
+      const bad: SettingsSnapshot = parseSettings(
+        '{"screenshotRules":"not-array","clipboardTextSync":"yes","screenshotWatch":1,"webShare":null}');
+      expect((bad.screenshotRules ?? []).length).assertEqual(0);
+      expect(bad.clipboardTextSync).assertTrue();
+      expect(bad.screenshotWatch).assertFalse();
+      expect(bad.webShare).assertFalse();
+      // 目标/URI 合法字符串覆盖（'' 未选态为合法值原样保留）
+      const targets: SettingsSnapshot = parseSettings(
+        '{"clipboardTarget":"fp-a","screenshotTarget":"fp-b","downloadDirUri":"file://docs/dir"}');
+      expect(targets.clipboardTarget).assertEqual('fp-a');
+      expect(targets.screenshotTarget).assertEqual('fp-b');
+      expect(targets.downloadDirUri).assertEqual('file://docs/dir');
+    });
+
+    it('defaultSettings_phase4Values', 0, () => {
+      const settings: SettingsSnapshot = defaultSettings();
+      expect(settings.clipboardTextSync).assertTrue();
+      expect(settings.clipboardImageSync).assertTrue();
+      expect(settings.clipboardTarget).assertEqual('');
+      expect(settings.screenshotWatch).assertFalse();
+      expect(settings.screenshotTarget).assertEqual('');
+      expect((settings.screenshotRules ?? []).length).assertEqual(0);
+      expect(settings.webShare).assertFalse();
+      expect(settings.webShareToken).assertEqual('');
+      expect(settings.downloadDirUri).assertEqual('');
     });
 
     it('historyInsert_prunesPerDirection', 0, async () => {

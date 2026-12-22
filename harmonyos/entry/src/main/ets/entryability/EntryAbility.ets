@@ -9,9 +9,10 @@ const TAG = 'AirLane';
 /**
  * 产品入口：onWindowStageCreate 组装 AppHost（identity 装载+EngineRuntime.start
  * 后台执行不阻塞 loadContent 首帧）+Index 挂载；onNewWant 回链分发（通知/实况窗/
- * 卡片点击 want.parameters→AppHost 导航意图 S05/S06/S02，冷启动回链经 pendingWant
- * 待装配就绪后补消费）；onForeground/onBackground 前后台桥供 NotifyGateway
- * 前台/后台通知形态判定与覆盖层恢复。
+ * 卡片点击/系统分享回链 want.parameters→AppHost 导航意图 S05/S06/S02/S04 compose
+ * 预置，冷启动回链经 pendingWant 待装配就绪后补消费——冷热两路同入 NavIntent
+ * 单源）；onForeground/onBackground 前后台桥供 NotifyGateway 前台/后台通知形态
+ * 判定与覆盖层恢复。
  */
 export default class EntryAbility extends UIAbility {
   private host: AppHost | null = null;

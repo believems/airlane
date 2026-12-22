@@ -18,9 +18,13 @@ import announceTimingTest from './AnnounceTiming.test';
 import httpWireTest from './HttpWire.test';
 import prepareUploadRoutingTest from './PrepareUploadRouting.test';
 import outboundWireTest from './OutboundWire.test';
-import pocClipboardRulesTest from './PocClipboardRules.test';
-import pocQrTest from './PocQr.test';
-import pocShareRulesTest from './PocShareRules.test';
+import clipboardRulesTest from './ClipboardRules.test';
+import clipboardGateTest from './ClipboardGate.test';
+import webShareLogicTest from './WebShareLogic.test';
+import screenshotRulesTest from './ScreenshotRules.test';
+import clipboardSyncTest from './ClipboardSync.test';
+import qrMatrixTest from './QrMatrix.test';
+import sharePayloadTest from './SharePayload.test';
 import snapshotTest from './Snapshot.test';
 import receiveCoordinatorTest from './ReceiveCoordinator.test';
 import historyRecorderTest from './HistoryRecorder.test';
@@ -37,6 +41,8 @@ import settingsViewModelTest from './SettingsViewModel.test';
 import deviceDetailViewModelTest from './DeviceDetailViewModel.test';
 import notifyGatewayTest from './NotifyGateway.test';
 import navParamsTest from './NavParams.test';
+import webShareViewModelTest from './WebShareViewModel.test';
+import formCardStoreTest from './FormCardStore.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -59,9 +65,13 @@ export default function testsuite() {
   httpWireTest();
   prepareUploadRoutingTest();
   outboundWireTest();
-  pocClipboardRulesTest();
-  pocQrTest();
-  pocShareRulesTest();
+  clipboardRulesTest();
+  clipboardGateTest();
+  webShareLogicTest();
+  screenshotRulesTest();
+  clipboardSyncTest();
+  qrMatrixTest();
+  sharePayloadTest();
   snapshotTest();
   receiveCoordinatorTest();
   historyRecorderTest();
@@ -78,4 +88,6 @@ export default function testsuite() {
   deviceDetailViewModelTest();
   notifyGatewayTest();
   navParamsTest();
+  webShareViewModelTest();
+  formCardStoreTest();
 }

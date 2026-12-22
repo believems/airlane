@@ -56,8 +56,11 @@ export interface BatchView {
 }
 
 /**
- * 非秘密设置快照（门卫档/三通知开关/本机别名/语言）——快照模型 settings 面。
- * 持久化壳（defaultSettings/parseSettings/SettingsStore）消费此形。
+ * 非秘密设置快照（门卫档/三通知开关/本机别名/语言＋剪贴板/截图/Web 分享/
+ * 下载目录四域）——快照模型 settings 面。持久化壳（defaultSettings/
+ * parseSettings/SettingsStore）消费此形。四域扩展字段一律可选（存量字面量
+ * 构造零破裂）：消费侧 ?? 兜底（boolean→默认档/string→''/数组→[]），
+ * 生产构造面（parseSettings/装配面）产出完整字段。
  */
 export interface SettingsSnapshot {
   gate: AccessGate;
@@ -66,6 +69,24 @@ export interface SettingsSnapshot {
   notifyFail: boolean;
   alias: string;
   language: 'zh_CN' | 'en_US';
+  /** 剪贴板文本收向写回开关（默认 true）。 */
+  clipboardTextSync?: boolean;
+  /** 剪贴板图片收向写回开关（默认 true）。 */
+  clipboardImageSync?: boolean;
+  /** 剪贴板写回配对对端指纹（仅该受信任目标的负载自动写回；''=未选择，写回自动化不生效）。 */
+  clipboardTarget?: string;
+  /** 截图监视开关（默认 false）。 */
+  screenshotWatch?: boolean;
+  /** 截图自动发送目标指纹（单设备+必须 trusted；''=未选择）。 */
+  screenshotTarget?: string;
+  /** 截图 glob 排除规则表（零规则=全发，单条 '*'=事实关停；默认 []）。 */
+  screenshotRules?: string[];
+  /** Web 分享开关（默认 false；监听生命周期=开启期间）。 */
+  webShare?: boolean;
+  /** Web 分享口令令牌（''=口令关；非空=口令开，链接携 /t/<token>；日志一律脱敏 /t/<redacted>）。 */
+  webShareToken?: string;
+  /** 授权下载目录 URI（''=沙箱兜底 filesDir/Download/AirLane）。 */
+  downloadDirUri?: string;
 }
 
 export interface AppSnapshot {

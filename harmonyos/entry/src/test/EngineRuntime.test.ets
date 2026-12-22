@@ -1,16 +1,18 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { EngineRuntime, EngineParts, EngineHooks, DecisionResolver, RuntimeStatus,
-  ManualPeerOutcome } from '../main/ets/runtime/EngineRuntime';
-import { AppSnapshot, BatchView, PeerView, mergeSnapshot, staleSnapshot } from '../main/ets/runtime/Snapshot';
+  ManualPeerOutcome, WebShareToggleOutcome, DownloadDirPickOutcome, DownloadDirState } from '../main/ets/runtime/EngineRuntime';
+import { WebShareControlFace } from '../main/ets/netstack/WebShareServer';
+import { WEB_PIN_ALPHABET, WEB_TOKEN_LENGTH } from '../main/ets/runtime/WebShareLogic';
+import { AppSnapshot, BatchView, PeerView, mergeSnapshot, staleSnapshot, resolvedAlias } from '../main/ets/runtime/Snapshot';
 import { ReceiveCoordinator } from '../main/ets/runtime/ReceiveCoordinator';
-import { SessionPinSlot, PinPromptOutcome } from '../main/ets/runtime/OutboundCoordinator';
+import { OutboundCoordinator, SessionPinSlot, PinPromptOutcome } from '../main/ets/runtime/OutboundCoordinator';
 import { HistoryStore } from '../main/ets/store/HistoryStore';
 import { PeerStore } from '../main/ets/store/PeerStore';
 import { SettingsStore, defaultSettings } from '../main/ets/store/SettingsStore';
 import { AssetPinStore } from '../main/ets/store/AssetPinStore';
 import { PeerNote } from '../main/ets/store/StoreSchema';
 import { EventHub, EventKind, EngineEvent } from '../main/ets/core/session/EventHub';
-import { PeerRegistry } from '../main/ets/core/discovery/PeerRegistry';
+import { PeerRegistry, PeerRecord } from '../main/ets/core/discovery/PeerRegistry';
 import { DeviceInfo, makeOwnDeviceInfo, deviceInfoToJson } from '../main/ets/core/discovery/DeviceInfo';
 import { IncomingRequest, AuthorizationResult, AuthorizationDecision,
   SavedFileSummary } from '../main/ets/policy/IncomingTransferHandler';
@@ -23,6 +25,10 @@ import { TransferMachine, TransferSessionState } from '../main/ets/core/session/
 import { AccessGate } from '../main/ets/core/security/AccessPolicy';
 import { ExchangeOutcome } from '../main/ets/netstack/TlsOutboundClient';
 import { SettingsSnapshot } from '../main/ets/runtime/Snapshot';
+import { ClipboardTextImport } from '../main/ets/runtime/ClipboardSync';
+import { ScreenshotHit, ScreenshotWatchFace } from '../main/ets/netstack/ScreenshotWatcher';
+import { RevealFace, RevealOutcome, RevealTarget } from '../main/ets/netstack/RevealGateway';
+import { DownloadDirFace } from '../main/ets/netstack/DownloadDirGateway';
 
 class FakeClock {
   nowMs: number = 0;
@@ -33,11 +39,13 @@ interface PendingStart {
   resolve: (result: OutboundResult) => void;
 }
 
-/** 受控 fake executor：start 返回挂起 Promise（手动 resolve 驱动终态）。 */
+/** 受控 fake executor：start 返回挂起 Promise（手动 resolve 驱动终态），spec 逐次记录。 */
 class ControlledExecutor implements OutboundExecutor {
   starts: PendingStart[] = [];
+  specs: OutboundSpec[] = [];
 
   start(spec: OutboundSpec, sessionId: string): Promise<OutboundResult> {
+    this.specs.push(spec);
     return new Promise<OutboundResult>((resolve: (result: OutboundResult) => void): void => {
       const pending: PendingStart = { sessionId: sessionId, resolve: resolve };
       this.starts.push(pending);
@@ -184,6 +192,376 @@ class EngineFixture {
   }
 }
 
+/** fake Web 分享控制件：start/stop 调用计数可观测，startFails 注入启动失败。 */
+class FakeWebShareFace implements WebShareControlFace {
+  startCalls: number = 0;
+  stopCalls: number = 0;
+  startFails: boolean = false;
+  private running: boolean = false;
+
+  async start(): Promise<void> {
+    this.startCalls += 1;
+    if (this.startFails) {
+      throw new Error('web listen failed');
+    }
+    this.running = true;
+  }
+
+  async stop(): Promise<void> {
+    this.stopCalls += 1;
+    this.running = false;
+  }
+
+  isRunning(): boolean {
+    return this.running;
+  }
+}
+
+/**
+ * Web 分享件装配夹具：独立于存量 EngineFixture（存量 fake 构造零改动——
+ * Constraint 16），parts 含 webShare 件；其余件与存量夹具同形。
+ */
+class WebShareFixture {
+  clock: FakeClock;
+  hub: EventHub;
+  registry: PeerRegistry;
+  history: RecordingHistoryStore;
+  notes: PeerStore;
+  settings: SettingsStore;
+  pinStore: RecordingPinStore;
+  sessionPin: FakeSessionPin;
+  executor: ControlledExecutor;
+  server: CapturedServer;
+  hooks: HookState;
+  face: FakeWebShareFace;
+  runtime: EngineRuntime;
+
+  constructor() {
+    this.clock = new FakeClock();
+    this.hub = new EventHub((): number => this.clock.nowMs);
+    this.registry = new PeerRegistry((): number => this.clock.nowMs, 'fp-own');
+    this.history = new RecordingHistoryStore();
+    this.notes = new PeerStore(null);
+    this.settings = new SettingsStore(null);
+    this.pinStore = new RecordingPinStore();
+    this.sessionPin = new FakeSessionPin();
+    this.executor = new ControlledExecutor();
+    this.server = new CapturedServer();
+    this.hooks = new HookState();
+    this.face = new FakeWebShareFace();
+    const parts: EngineParts = {
+      identity: { certPem: 'cert-pem', keyPem: 'key-pem', fingerprintHex: 'fp-own' },
+      announcerStart: (): Promise<void> => {
+        return Promise.resolve();
+      },
+      serverStart: (resolver: DecisionResolver,
+        established: (sessionId: string, request: IncomingRequest) => void,
+        declined: (request: IncomingRequest, reason: string) => void): Promise<void> => {
+        this.server.resolver = resolver;
+        this.server.established = established;
+        this.server.declined = declined;
+        return Promise.resolve();
+      },
+      executor: this.executor,
+      registry: this.registry,
+      hub: this.hub,
+      history: this.history,
+      notes: this.notes,
+      settings: this.settings,
+      pinStore: this.pinStore,
+      sessionPin: this.sessionPin,
+      webShare: this.face
+    };
+    const hooks: EngineHooks = {
+      incomingDecide: (request: IncomingRequest): Promise<boolean | null> => {
+        this.hooks.decideCalls += 1;
+        return Promise.resolve(this.hooks.decideResult);
+      },
+      pinPrompt: (targetAlias: string, targetFingerprint: string): Promise<PinPromptOutcome | null> => {
+        this.hooks.promptCalls += 1;
+        return Promise.resolve(null);
+      }
+    };
+    this.runtime = new EngineRuntime(parts, hooks, (): number => this.clock.nowMs);
+  }
+}
+
+/** fake 截图监视件：start/stop 调用计数可观测，hit/skip 监听持有可注入。 */
+class FakeScreenshotFace implements ScreenshotWatchFace {
+  startCalls: number = 0;
+  stopCalls: number = 0;
+  hitListener: ((hit: ScreenshotHit) => void) | null = null;
+  skipListener: ((hit: ScreenshotHit, pattern: string) => void) | null = null;
+  private running: boolean = false;
+
+  async start(): Promise<void> {
+    this.startCalls += 1;
+    this.running = true;
+  }
+
+  stop(): void {
+    this.stopCalls += 1;
+    this.running = false;
+  }
+
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  setHitListener(listener: ((hit: ScreenshotHit) => void) | null): void {
+    this.hitListener = listener;
+  }
+
+  setSkipListener(listener: ((hit: ScreenshotHit, pattern: string) => void) | null): void {
+    this.skipListener = listener;
+  }
+}
+
+/**
+ * 截图件装配夹具：独立于存量 EngineFixture（存量 fake 构造零改动——
+ * Constraint 16），parts 含 screenshot 件；其余件与存量夹具同形。
+ */
+class ScreenshotFixture {
+  clock: FakeClock;
+  hub: EventHub;
+  registry: PeerRegistry;
+  history: RecordingHistoryStore;
+  notes: PeerStore;
+  settings: SettingsStore;
+  pinStore: RecordingPinStore;
+  sessionPin: FakeSessionPin;
+  executor: ControlledExecutor;
+  server: CapturedServer;
+  hooks: HookState;
+  face: FakeScreenshotFace;
+  runtime: EngineRuntime;
+
+  constructor() {
+    this.clock = new FakeClock();
+    this.hub = new EventHub((): number => this.clock.nowMs);
+    this.registry = new PeerRegistry((): number => this.clock.nowMs, 'fp-own');
+    this.history = new RecordingHistoryStore();
+    this.notes = new PeerStore(null);
+    this.settings = new SettingsStore(null);
+    this.pinStore = new RecordingPinStore();
+    this.sessionPin = new FakeSessionPin();
+    this.executor = new ControlledExecutor();
+    this.server = new CapturedServer();
+    this.hooks = new HookState();
+    this.face = new FakeScreenshotFace();
+    const parts: EngineParts = {
+      identity: { certPem: 'cert-pem', keyPem: 'key-pem', fingerprintHex: 'fp-own' },
+      announcerStart: (): Promise<void> => {
+        return Promise.resolve();
+      },
+      serverStart: (resolver: DecisionResolver,
+        established: (sessionId: string, request: IncomingRequest) => void,
+        declined: (request: IncomingRequest, reason: string) => void): Promise<void> => {
+        this.server.resolver = resolver;
+        this.server.established = established;
+        this.server.declined = declined;
+        return Promise.resolve();
+      },
+      executor: this.executor,
+      registry: this.registry,
+      hub: this.hub,
+      history: this.history,
+      notes: this.notes,
+      settings: this.settings,
+      pinStore: this.pinStore,
+      sessionPin: this.sessionPin,
+      screenshot: this.face
+    };
+    const hooks: EngineHooks = {
+      incomingDecide: (request: IncomingRequest): Promise<boolean | null> => {
+        this.hooks.decideCalls += 1;
+        return Promise.resolve(this.hooks.decideResult);
+      },
+      pinPrompt: (targetAlias: string, targetFingerprint: string): Promise<PinPromptOutcome | null> => {
+        this.hooks.promptCalls += 1;
+        return Promise.resolve(null);
+      }
+    };
+    this.runtime = new EngineRuntime(parts, hooks, (): number => this.clock.nowMs);
+  }
+}
+
+/** fake 揭示网关：reveal 目标逐次记录，结果可注入（透传凭证）。 */
+class FakeRevealFace implements RevealFace {
+  targets: RevealTarget[] = [];
+  outcome: RevealOutcome = 'opened';
+
+  async reveal(target: RevealTarget): Promise<RevealOutcome> {
+    this.targets.push(target);
+    return this.outcome;
+  }
+}
+
+/** fake 授权目录网关：pick 结果/activate 结果可注入，activate 调用 uri 逐次记录。 */
+class FakeDownloadDirFace implements DownloadDirFace {
+  pickResult: string | null = null;
+  activateResult: boolean = true;
+  activateThrows: boolean = false;
+  activateCalls: string[] = [];
+
+  async pick(): Promise<string | null> {
+    return this.pickResult;
+  }
+
+  async activate(uri: string): Promise<boolean> {
+    this.activateCalls.push(uri);
+    if (this.activateThrows) {
+      throw new Error('persist_permission_failed');
+    }
+    return this.activateResult;
+  }
+}
+
+/**
+ * 揭示/授权目录件装配夹具：独立于存量 EngineFixture（存量 fake 构造零改动——
+ * Constraint 16），parts 含 reveal/downloadDir 两件；其余件与存量夹具同形。
+ */
+class GatewayFixture {
+  clock: FakeClock;
+  hub: EventHub;
+  registry: PeerRegistry;
+  history: RecordingHistoryStore;
+  notes: PeerStore;
+  settings: SettingsStore;
+  pinStore: RecordingPinStore;
+  sessionPin: FakeSessionPin;
+  executor: ControlledExecutor;
+  server: CapturedServer;
+  hooks: HookState;
+  reveal: FakeRevealFace;
+  dir: FakeDownloadDirFace;
+  runtime: EngineRuntime;
+
+  constructor() {
+    this.clock = new FakeClock();
+    this.hub = new EventHub((): number => this.clock.nowMs);
+    this.registry = new PeerRegistry((): number => this.clock.nowMs, 'fp-own');
+    this.history = new RecordingHistoryStore();
+    this.notes = new PeerStore(null);
+    this.settings = new SettingsStore(null);
+    this.pinStore = new RecordingPinStore();
+    this.sessionPin = new FakeSessionPin();
+    this.executor = new ControlledExecutor();
+    this.server = new CapturedServer();
+    this.hooks = new HookState();
+    this.reveal = new FakeRevealFace();
+    this.dir = new FakeDownloadDirFace();
+    const parts: EngineParts = {
+      identity: { certPem: 'cert-pem', keyPem: 'key-pem', fingerprintHex: 'fp-own' },
+      announcerStart: (): Promise<void> => {
+        return Promise.resolve();
+      },
+      serverStart: (resolver: DecisionResolver,
+        established: (sessionId: string, request: IncomingRequest) => void,
+        declined: (request: IncomingRequest, reason: string) => void): Promise<void> => {
+        this.server.resolver = resolver;
+        this.server.established = established;
+        this.server.declined = declined;
+        return Promise.resolve();
+      },
+      executor: this.executor,
+      registry: this.registry,
+      hub: this.hub,
+      history: this.history,
+      notes: this.notes,
+      settings: this.settings,
+      pinStore: this.pinStore,
+      sessionPin: this.sessionPin,
+      reveal: this.reveal,
+      downloadDir: this.dir
+    };
+    const hooks: EngineHooks = {
+      incomingDecide: (request: IncomingRequest): Promise<boolean | null> => {
+        this.hooks.decideCalls += 1;
+        return Promise.resolve(this.hooks.decideResult);
+      },
+      pinPrompt: (targetAlias: string, targetFingerprint: string): Promise<PinPromptOutcome | null> => {
+        this.hooks.promptCalls += 1;
+        return Promise.resolve(null);
+      }
+    };
+    this.runtime = new EngineRuntime(parts, hooks, (): number => this.clock.nowMs);
+  }
+}
+
+/** 收向完成历史行构造（揭示消费 sourcePath/fileType 载体）。 */
+function revealableRecord(sourcePath: string): HistoryEntryRecord {
+  const record: HistoryEntryRecord = {
+    direction: 'incoming',
+    peerFingerprint: 'fp-sender',
+    peerAlias: 'SenderAlias',
+    fileName: 'a.txt',
+    size: 10,
+    finishedAtMs: 1000,
+    terminalState: 'completed',
+    reason: '',
+    sourcePath: sourcePath,
+    fileType: 'text/plain'
+  };
+  return record;
+}
+
+/** 截图命中载荷构造（媒体库 URI 形态）。 */
+function makeScreenshotHit(): ScreenshotHit {
+  const hit: ScreenshotHit = { uri: 'file://media/Photo/7/IMG_0007', displayName: 'Screenshot_2026.png', size: 4096 };
+  return hit;
+}
+
+/** 截图自动发送目标现势注入：在表+受信任+在线+watch 开+目标指纹选定。 */
+function armScreenshotTarget(fixture: ScreenshotFixture): void {
+  const peer: DeviceInfo = makeOwnDeviceInfo('fp-target', 'TargetModel', false, 'TargetAlias', 53317);
+  fixture.registry.upsert(peer, '192.168.1.4');
+  fixture.runtime.setTrusted('fp-target', true);
+  const settings: SettingsSnapshot = defaultSettings();
+  settings.screenshotWatch = true;
+  settings.screenshotTarget = 'fp-target';
+  fixture.runtime.saveSettings(settings);
+}
+
+/** Web 合成对端请求（B 稿钉值身份：alias 'Web browser'/deviceType 'web'/port 0/protocol 'http'）。 */
+function makeWebRequest(): IncomingRequest {
+  const sender: DeviceInfo = {
+    alias: 'Web browser',
+    version: '2.2',
+    deviceModel: 'TestAgent/1.0',
+    deviceType: 'web',
+    fingerprint: 'fp-web-sender',
+    port: 0,
+    protocol: 'http',
+    download: false,
+    announce: false
+  };
+  const files: FileMetadata[] = [
+    makeFileMetadata('wf1', 'a.txt', 10, 'application/octet-stream', null, null),
+    makeFileMetadata('wf2', 'b.txt', 20, 'application/octet-stream', null, null)
+  ];
+  const request: IncomingRequest = {
+    sender: sender,
+    remoteAddress: '192.168.1.50',
+    files: files,
+    submittedPin: null
+  };
+  return request;
+}
+
+/** 令牌字符集断言（只比对长度/字符集，不回显值本体——Constraint 3）。 */
+function tokenCharsetValid(token: string): boolean {
+  if (token.length !== WEB_TOKEN_LENGTH) {
+    return false;
+  }
+  for (let i = 0; i < token.length; i++) {
+    if (WEB_PIN_ALPHABET.indexOf(token.charAt(i)) < 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function makeRequest(): IncomingRequest {
   const sender: DeviceInfo = makeOwnDeviceInfo('fp-sender', 'SenderModel', false, 'SenderAlias', 53317);
   const files: FileMetadata[] = [
@@ -223,6 +601,35 @@ function makeSpec(targetFingerprint: string): OutboundSpec {
 function fileSources(): Record<string, string> {
   const sources: Record<string, string> = { 'f1': '/sandbox/a.txt' };
   return sources;
+}
+
+/** 出站失败历史行构造（重试资格五要素参数化，反例逐项破坏用）。 */
+function failureRecordOf(direction: 'incoming' | 'outgoing', terminalState: string, reason: string,
+  sourcePath: string, fingerprint: string): HistoryEntryRecord {
+  const record: HistoryEntryRecord = {
+    direction: direction,
+    peerFingerprint: fingerprint,
+    peerAlias: 'TargetAlias',
+    fileName: 'a.txt',
+    size: 10,
+    finishedAtMs: 1000,
+    terminalState: terminalState,
+    reason: reason,
+    sourcePath: sourcePath,
+    fileType: 'text/plain'
+  };
+  return record;
+}
+
+/** 重建资格全过的出站失败行（内存规格表空态消费）。 */
+function retryableRecord(fingerprint: string): HistoryEntryRecord {
+  return failureRecordOf('outgoing', 'failed', 'connection_lost', '/sandbox/a.txt', fingerprint);
+}
+
+/** 设备表现势注入（重试重建 target 三元组的 fake 现势源）。 */
+function enrollTargetPeer(fixture: EngineFixture): void {
+  const peer: DeviceInfo = makeOwnDeviceInfo('fp-target', 'TargetModel', false, 'TargetAlias', 53317);
+  fixture.registry.upsert(peer, '192.168.1.4');
 }
 
 function requireResolver(server: CapturedServer): DecisionResolver {
@@ -277,6 +684,24 @@ export default function engineRuntimeTest() {
       expect(snapshot.settings.gate).assertEqual(AccessGate.ASK);
       expect(snapshot.peers.length).assertEqual(0);
       expect(snapshot.sequence).assertEqual(fixture.hub.lastSequence());
+      fixture.runtime.stop();
+    });
+
+    it('settingsSnapshot_phase4DefaultsPresent', 0, async () => {
+      // fake parts 构造面零回退：既有夹具不动，生产面（defaultSettings→load→快照）
+      // 产出九新字段完整默认档（Constraint 16 生产构造面不留 undefined）
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      const settings: SettingsSnapshot = fixture.runtime.getSnapshot().settings;
+      expect(settings.clipboardTextSync).assertTrue();
+      expect(settings.clipboardImageSync).assertTrue();
+      expect(settings.clipboardTarget).assertEqual('');
+      expect(settings.screenshotWatch).assertFalse();
+      expect(settings.screenshotTarget).assertEqual('');
+      expect((settings.screenshotRules ?? []).length).assertEqual(0);
+      expect(settings.webShare).assertFalse();
+      expect(settings.webShareToken).assertEqual('');
+      expect(settings.downloadDirUri).assertEqual('');
       fixture.runtime.stop();
     });
 
@@ -621,6 +1046,214 @@ export default function engineRuntimeTest() {
       fixture.runtime.stop();
     });
 
+    it('retrySessionForHistory_zeroSideEffects', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      enrollTargetPeer(fixture);
+      const record: HistoryEntryRecord = retryableRecord('fp-target');
+      const events: EngineEvent[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event);
+      });
+      const sequenceBefore: number = fixture.hub.lastSequence();
+      const historyBefore: number = fixture.runtime.getSnapshot().history.length;
+      // C1 使能查询零副作用：渲染期高频消费连调 3 次，引擎状态与调 0 次全同
+      expect(fixture.runtime.retrySessionForHistory(record)).assertEqual('');
+      expect(fixture.runtime.retrySessionForHistory(record)).assertEqual('');
+      expect(fixture.runtime.retrySessionForHistory(record)).assertEqual('');
+      // 零入队零建会话（executor.start 恒未被调）
+      expect(fixture.executor.starts.length).assertEqual(0);
+      expect(fixture.executor.specs.length).assertEqual(0);
+      // 零事件（序号不动）+零落库（历史镜像不动）
+      expect(events.length).assertEqual(0);
+      expect(fixture.hub.lastSequence()).assertEqual(sequenceBefore);
+      expect(fixture.runtime.getSnapshot().history.length).assertEqual(historyBefore);
+      // retrySpecs 表不变（仍空——使能查询不建规格不入表）
+      const coordinator: OutboundCoordinator | null = fixture.runtime.outboundHandler();
+      expect(coordinator !== null).assertTrue();
+      expect((coordinator as OutboundCoordinator).retrySessionFor('fp-target', 'a.txt', 'connection_lost')).assertNull();
+      fixture.runtime.stop();
+    });
+
+    it('retrySessionForHistory_rebuildEligibleReturnsPlaceholder', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      enrollTargetPeer(fixture);
+      // 内存未命中+重建资格全过→'' 占位（非 null；重建 sessionId 由执行面生成）
+      const result: string | null = fixture.runtime.retrySessionForHistory(retryableRecord('fp-target'));
+      expect(result !== null).assertTrue();
+      expect(result).assertEqual('');
+      fixture.runtime.stop();
+    });
+
+    it('retrySessionForHistory_notEligibleReturnsNull', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      enrollTargetPeer(fixture);
+      // 五反例：incoming/非 failed/file_not_found/sourcePath 空/peer 不在表
+      expect(fixture.runtime.retrySessionForHistory(
+        failureRecordOf('incoming', 'failed', 'connection_lost', '/sandbox/a.txt', 'fp-target'))).assertNull();
+      expect(fixture.runtime.retrySessionForHistory(
+        failureRecordOf('outgoing', 'completed', '', '/sandbox/a.txt', 'fp-target'))).assertNull();
+      expect(fixture.runtime.retrySessionForHistory(
+        failureRecordOf('outgoing', 'failed', 'file_not_found', '/sandbox/a.txt', 'fp-target'))).assertNull();
+      expect(fixture.runtime.retrySessionForHistory(
+        failureRecordOf('outgoing', 'failed', 'connection_lost', '', 'fp-target'))).assertNull();
+      expect(fixture.runtime.retrySessionForHistory(
+        failureRecordOf('outgoing', 'failed', 'connection_lost', '/sandbox/a.txt', 'fp-ghost'))).assertNull();
+      fixture.runtime.stop();
+    });
+
+    it('retryFromHistory_rebuildsSpecViaRegistry', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      enrollTargetPeer(fixture);
+      const note: PeerNote = { fingerprint: 'fp-target', noteAlias: '备注名', manual: false, address: '', port: 0 };
+      fixture.runtime.upsertNote(note);
+      // 无内存 retrySpecs（重启后形态）+registry get 在表→重建入队返新 sessionId
+      const newId: string | null = fixture.runtime.retryFromHistory(retryableRecord('fp-target'));
+      expect(newId !== null).assertTrue();
+      const sessionId: string = newId as string;
+      expect(sessionId.length > 0).assertTrue();
+      expect(fixture.executor.starts.length).assertEqual(1);
+      const spec: OutboundSpec = fixture.executor.specs[0];
+      // 单文件 spec 等值（fileName/size/fileType 透传历史行）
+      expect(spec.files.length).assertEqual(1);
+      expect(spec.files[0].id).assertEqual('retry');
+      expect(spec.files[0].fileName).assertEqual('a.txt');
+      expect(spec.files[0].size).assertEqual(10);
+      expect(spec.files[0].fileType).assertEqual('text/plain');
+      expect(spec.targetFingerprint).assertEqual('fp-target');
+      expect(spec.pinPromptPolicy).assertEqual(PinPromptPolicy.PROMPT);
+      // target 三元组钉值（I7）：与 registry/notes 注入现势全等
+      const peerRecord: PeerRecord | null = fixture.registry.get('fp-target');
+      expect(peerRecord !== null).assertTrue();
+      expect(spec.targetAddress).assertEqual((peerRecord as PeerRecord).address);
+      expect(spec.targetPort).assertEqual((peerRecord as PeerRecord).info.port);
+      let view: PeerView | null = null;
+      for (const candidate of fixture.runtime.listPeers()) {
+        if (candidate.fingerprint === 'fp-target') {
+          view = candidate;
+        }
+      }
+      expect(view !== null).assertTrue();
+      expect(spec.targetAlias).assertEqual(resolvedAlias(view as PeerView));
+      expect(spec.targetAlias).assertEqual('备注名');
+      // fileSources 源路径等值（历史 sourcePath→retry 键）
+      const coordinator: OutboundCoordinator | null = fixture.runtime.outboundHandler();
+      expect(coordinator !== null).assertTrue();
+      const sources: Record<string, string> | null = (coordinator as OutboundCoordinator).fileSourcesOf(sessionId);
+      expect(sources !== null).assertTrue();
+      expect((sources as Record<string, string>)['retry']).assertEqual('/sandbox/a.txt');
+      // 活跃投影承接（入队通知登记规格索引）
+      const snapshot: AppSnapshot = fixture.runtime.getSnapshot();
+      expect(snapshot.activeTransfers.length).assertEqual(1);
+      expect(snapshot.activeTransfers[0].sessionId).assertEqual(sessionId);
+      fixture.runtime.stop();
+    });
+
+    it('retryFromHistory_inMemorySpecPrefersRetryOutbound', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      const sessionId: string = fixture.runtime.sendOutbound(makeSpec('fp-target'), fileSources());
+      fixture.executor.settle(0, false, 'connection_lost');
+      await flush();
+      let failed: HistoryEntryRecord | null = null;
+      for (const record of fixture.runtime.getSnapshot().history) {
+        if (record.terminalState === 'failed') {
+          failed = record;
+        }
+      }
+      expect(failed !== null).assertTrue();
+      // 内存表命中→走 retryOutbound 既有语义（不重建：原 spec 对象重入队）
+      const newId: string | null = fixture.runtime.retryFromHistory(failed as HistoryEntryRecord);
+      expect(newId !== null).assertTrue();
+      expect((newId as string) !== sessionId).assertTrue();
+      expect(fixture.executor.starts.length).assertEqual(2);
+      expect(fixture.executor.specs[1] === fixture.executor.specs[0]).assertTrue();
+      // 投影索引继承（引擎 retryOutbound 登记新会话规格）
+      const snapshot: AppSnapshot = fixture.runtime.getSnapshot();
+      expect(snapshot.activeTransfers.length).assertEqual(1);
+      expect(snapshot.activeTransfers[0].sessionId).assertEqual(newId as string);
+      const coordinator: OutboundCoordinator | null = fixture.runtime.outboundHandler();
+      expect(coordinator !== null).assertTrue();
+      const sources: Record<string, string> | null = (coordinator as OutboundCoordinator).fileSourcesOf(newId as string);
+      expect(sources !== null).assertTrue();
+      expect((sources as Record<string, string>)['f1']).assertEqual('/sandbox/a.txt');
+      fixture.runtime.stop();
+    });
+
+    it('retryFromHistory_singleClickExactlyOneEnqueue', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      enrollTargetPeer(fixture);
+      const record: HistoryEntryRecord = retryableRecord('fp-target');
+      // 重建路径点击一次→enqueueOutbound 恰一次（计数=1，非 0 非 2）
+      const firstId: string | null = fixture.runtime.retryFromHistory(record);
+      expect(firstId !== null).assertTrue();
+      expect(fixture.executor.starts.length).assertEqual(1);
+      // 重建会话可重试失败→retrySpecs 已有新会话
+      fixture.executor.settle(0, false, 'connection_lost');
+      await flush();
+      // 同 record 第二次点击→走内存命中不重复重建（原 spec 对象重入队）
+      const secondId: string | null = fixture.runtime.retryFromHistory(record);
+      expect(secondId !== null).assertTrue();
+      expect((secondId as string) !== (firstId as string)).assertTrue();
+      expect(fixture.executor.starts.length).assertEqual(2);
+      expect(fixture.executor.specs[1] === fixture.executor.specs[0]).assertTrue();
+      fixture.runtime.stop();
+    });
+
+    it('retryFromHistory_peerMissingReturnsNull', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      // registry get→null（设备不在表）→返回 null 零入队
+      expect(fixture.runtime.retryFromHistory(retryableRecord('fp-target'))).assertNull();
+      expect(fixture.executor.starts.length).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('retryFromHistory_notEligibleRejected', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      enrollTargetPeer(fixture);
+      // 使能五反例同口径→null 零入队
+      expect(fixture.runtime.retryFromHistory(
+        failureRecordOf('incoming', 'failed', 'connection_lost', '/sandbox/a.txt', 'fp-target'))).assertNull();
+      expect(fixture.runtime.retryFromHistory(
+        failureRecordOf('outgoing', 'completed', '', '/sandbox/a.txt', 'fp-target'))).assertNull();
+      expect(fixture.runtime.retryFromHistory(
+        failureRecordOf('outgoing', 'failed', 'file_not_found', '/sandbox/a.txt', 'fp-target'))).assertNull();
+      expect(fixture.runtime.retryFromHistory(
+        failureRecordOf('outgoing', 'failed', 'connection_lost', '', 'fp-target'))).assertNull();
+      expect(fixture.runtime.retryFromHistory(
+        failureRecordOf('outgoing', 'failed', 'connection_lost', '/sandbox/a.txt', 'fp-ghost'))).assertNull();
+      expect(fixture.executor.starts.length).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('retryFromHistory_unknownFileTypeFallsBack', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      enrollTargetPeer(fixture);
+      // fileType ''→application/octet-stream 兜底
+      const emptyType: HistoryEntryRecord = retryableRecord('fp-target');
+      emptyType.fileType = '';
+      const firstId: string | null = fixture.runtime.retryFromHistory(emptyType);
+      expect(firstId !== null).assertTrue();
+      expect(fixture.executor.specs[0].files[0].fileType).assertEqual('application/octet-stream');
+      // fileType 缺省（旧记录 undefined）同兜底
+      const legacy: HistoryEntryRecord = {
+        direction: 'outgoing', peerFingerprint: 'fp-target', peerAlias: 'TargetAlias',
+        fileName: 'a.txt', size: 10, finishedAtMs: 1000, terminalState: 'failed',
+        reason: 'connection_lost', sourcePath: '/sandbox/a.txt'
+      };
+      const secondId: string | null = fixture.runtime.retryFromHistory(legacy);
+      expect(secondId !== null).assertTrue();
+      expect(fixture.executor.specs[1].files[0].fileType).assertEqual('application/octet-stream');
+      fixture.runtime.stop();
+    });
+
     it('heartbeatDrivesPeriodicRefresh', 0, async () => {
       const fixture: EngineFixture = new EngineFixture();
       await fixture.runtime.start();
@@ -879,6 +1512,572 @@ export default function engineRuntimeTest() {
       fixture.runtime.getSnapshot();
       expect(savedRefs.has('s-ref')).assertFalse();
       expect(incomingRequests.has('s-ref')).assertFalse();
+      fixture.runtime.stop();
+    });
+
+    it('clipboardAbsent_receiveChainUnchanged', 0, async () => {
+      // Constraint 16 引擎级凭证：clipboard 件缺省（存量 fake 构造零改动）——
+      // 写回自动化不生效，接收链终态入史/摘表语义与旧完全一致
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      const events: string[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event.payload);
+      });
+      const established: (sessionId: string, request: IncomingRequest) => void = requireEstablished(fixture.server);
+      established('s-clip', makeRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-clip', savedTwo());
+      await flush();
+      const snapshot: AppSnapshot = fixture.runtime.getSnapshot();
+      expect(snapshot.history.length).assertEqual(2);
+      expect(snapshot.history[0].terminalState).assertEqual('completed');
+      expect(snapshot.activeTransfers.length).assertEqual(0);
+      // 零剪贴板事件（件 null 写回容错跳过）
+      let clipboardEvent: boolean = false;
+      for (const payload of events) {
+        if (payload.startsWith('clipboard:')) {
+          clipboardEvent = true;
+        }
+      }
+      expect(clipboardEvent).assertFalse();
+      // 粘贴导入动作件 null→clipboard_unavailable
+      const text: ClipboardTextImport = await fixture.runtime.importClipboardText();
+      expect(text.ok).assertFalse();
+      expect(text.rejectReason).assertEqual('clipboard_unavailable');
+      fixture.runtime.stop();
+    });
+
+    it('toggleWebShare_startStopFlow', 0, async () => {
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      const events: EngineEvent[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event);
+      });
+      // 开：face.start 被调+settings.webShare=true+持久面写入+config_changed
+      const on: WebShareToggleOutcome = await fixture.runtime.toggleWebShare(true);
+      expect(on.ok).assertTrue();
+      expect(on.reason).assertEqual('');
+      expect(fixture.face.startCalls).assertEqual(1);
+      expect(fixture.face.isRunning()).assertTrue();
+      expect(fixture.runtime.getSnapshot().settings.webShare).assertTrue();
+      let configSeen: boolean = false;
+      for (const event of events) {
+        if (event.kind === EventKind.CONFIG_CHANGED && event.payload === 'config:webshare') {
+          configSeen = true;
+        }
+      }
+      expect(configSeen).assertTrue();
+      await flush();
+      expect((await fixture.settings.load()).webShare).assertTrue();
+      // 关：face.stop 被调+false 持久
+      const off: WebShareToggleOutcome = await fixture.runtime.toggleWebShare(false);
+      expect(off.ok).assertTrue();
+      expect(fixture.face.stopCalls).assertEqual(1);
+      expect(fixture.face.isRunning()).assertFalse();
+      expect(fixture.runtime.getSnapshot().settings.webShare).assertFalse();
+      await flush();
+      expect((await fixture.settings.load()).webShare).assertFalse();
+      fixture.runtime.stop();
+    });
+
+    it('toggleWebShare_startFailureRollsBack', 0, async () => {
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      fixture.face.startFails = true;
+      const result: WebShareToggleOutcome = await fixture.runtime.toggleWebShare(true);
+      // 启动失败：ok=false+reason 透传+设置回滚（webShare 与按需令牌同回滚）
+      expect(result.ok).assertFalse();
+      expect(result.reason.length > 0).assertTrue();
+      expect(fixture.runtime.getSnapshot().settings.webShare).assertFalse();
+      expect(fixture.runtime.getSnapshot().settings.webShareToken).assertEqual('');
+      expect(fixture.face.isRunning()).assertFalse();
+      await flush();
+      expect((await fixture.settings.load()).webShare).assertFalse();
+      fixture.runtime.stop();
+    });
+
+    it('toggleWebShare_enablesPinTokenOnDemand', 0, async () => {
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      expect(fixture.runtime.getSnapshot().settings.webShareToken).assertEqual('');
+      await fixture.runtime.toggleWebShare(true);
+      // 令牌空时开→自动生成 8 位无歧义令牌（只断言长度/字符集/等值，不回显值）
+      const token: string = fixture.runtime.getSnapshot().settings.webShareToken ?? '';
+      expect(tokenCharsetValid(token)).assertTrue();
+      await flush();
+      expect((await fixture.settings.load()).webShareToken).assertEqual(token);
+      fixture.runtime.stop();
+    });
+
+    it('regenerateToken_invalidatesOld', 0, async () => {
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      await fixture.runtime.toggleWebShare(true);
+      const old: string = fixture.runtime.getSnapshot().settings.webShareToken ?? '';
+      const events: EngineEvent[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event);
+      });
+      const fresh: string = fixture.runtime.regenerateWebShareToken();
+      // 旧链接失效：新≠旧+长度字符集合规+持久+config_changed
+      expect(fresh !== old).assertTrue();
+      expect(tokenCharsetValid(fresh)).assertTrue();
+      expect(fixture.runtime.getSnapshot().settings.webShareToken).assertEqual(fresh);
+      let configSeen: boolean = false;
+      for (const event of events) {
+        if (event.kind === EventKind.CONFIG_CHANGED && event.payload === 'config:webshare') {
+          configSeen = true;
+        }
+      }
+      expect(configSeen).assertTrue();
+      await flush();
+      expect((await fixture.settings.load()).webShareToken).assertEqual(fresh);
+      fixture.runtime.stop();
+      // 口令关态（token 空）调用先开后生成：产出非空 8 位令牌即口令门生效
+      const offFixture: WebShareFixture = new WebShareFixture();
+      await offFixture.runtime.start();
+      expect(offFixture.runtime.getSnapshot().settings.webShareToken).assertEqual('');
+      const fromOff: string = offFixture.runtime.regenerateWebShareToken();
+      expect(tokenCharsetValid(fromOff)).assertTrue();
+      expect(offFixture.runtime.getSnapshot().settings.webShareToken).assertEqual(fromOff);
+      offFixture.runtime.stop();
+    });
+
+    it('saveSettings_webShareDeltaDrivesFace', 0, async () => {
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      await fixture.runtime.toggleWebShare(true);
+      expect(fixture.face.startCalls).assertEqual(1);
+      const current: SettingsSnapshot = fixture.runtime.getSnapshot().settings;
+      // true→false 差量→face.stop 被调
+      const offSettings: SettingsSnapshot = {
+        gate: current.gate,
+        notifyRequest: current.notifyRequest,
+        notifyComplete: current.notifyComplete,
+        notifyFail: current.notifyFail,
+        alias: current.alias,
+        language: current.language,
+        webShare: false,
+        webShareToken: current.webShareToken ?? ''
+      };
+      fixture.runtime.saveSettings(offSettings);
+      expect(fixture.face.stopCalls).assertEqual(1);
+      // 同值再存零差量→face 零额外调用
+      fixture.runtime.saveSettings(offSettings);
+      expect(fixture.face.stopCalls).assertEqual(1);
+      expect(fixture.face.startCalls).assertEqual(1);
+      // false→true 差量→face.start 被调
+      const onSettings: SettingsSnapshot = {
+        gate: current.gate,
+        notifyRequest: current.notifyRequest,
+        notifyComplete: current.notifyComplete,
+        notifyFail: current.notifyFail,
+        alias: current.alias,
+        language: current.language,
+        webShare: true,
+        webShareToken: current.webShareToken ?? ''
+      };
+      fixture.runtime.saveSettings(onSettings);
+      expect(fixture.face.startCalls).assertEqual(2);
+      fixture.runtime.stop();
+    });
+
+    it('webSharePersistedOn_bootStartsFace', 0, async () => {
+      // 启停持久语义：重启装载 webShare=true→装配启动期 face.start（监听生命周期=开启期间）
+      const fixture: WebShareFixture = new WebShareFixture();
+      const persisted: SettingsSnapshot = defaultSettings();
+      persisted.webShare = true;
+      await fixture.settings.save(persisted);
+      await fixture.runtime.start();
+      expect(fixture.face.startCalls).assertEqual(1);
+      expect(fixture.face.isRunning()).assertTrue();
+      expect(fixture.runtime.getSnapshot().settings.webShare).assertTrue();
+      fixture.runtime.stop();
+    });
+
+    it('webAuthorize_offGateRejectsNoUiBridge', 0, async () => {
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      fixture.runtime.setGate(AccessGate.OFF);
+      // C2：OFF 档恒拒——四档评估先行直返 REJECT，UI 决策桥零调用
+      const result: AuthorizationResult = requireResult(await fixture.runtime.webAuthorize('web-off', makeWebRequest()));
+      expect(result.decision).assertEqual(AuthorizationDecision.REJECT);
+      expect(result.acceptedFiles.length).assertEqual(0);
+      expect(fixture.hooks.decideCalls).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('webAuthorize_trustedOnlyUntrustedRejects', 0, async () => {
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      fixture.runtime.setGate(AccessGate.TRUSTED_ONLY);
+      // C2：白名单档未信任 Web 合成对端→REJECT+零 UI 桥（白名单档不失效）
+      const result: AuthorizationResult = requireResult(await fixture.runtime.webAuthorize('web-trusted', makeWebRequest()));
+      expect(result.decision).assertEqual(AuthorizationDecision.REJECT);
+      expect(result.acceptedFiles.length).assertEqual(0);
+      expect(fixture.hooks.decideCalls).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('webAuthorize_fullAccessAllowsDirectly', 0, async () => {
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      fixture.runtime.setGate(AccessGate.FULL_ACCESS);
+      // C2：直放行零 UI 桥——ACCEPT+acceptedFiles 全量逐文件 token
+      const request: IncomingRequest = makeWebRequest();
+      const result: AuthorizationResult = requireResult(await fixture.runtime.webAuthorize('web-full', request));
+      expect(result.decision).assertEqual(AuthorizationDecision.ACCEPT);
+      expect(result.acceptedFiles.length).assertEqual(request.files.length);
+      for (const file of result.acceptedFiles) {
+        expect(file.token.length > 0).assertTrue();
+      }
+      expect(fixture.hooks.decideCalls).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('webAuthorize_askGateRoutesUiBridge', 0, async () => {
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      fixture.runtime.setGate(AccessGate.ASK);
+      fixture.hooks.decideResult = true;
+      // C2：仅 AWAIT_DECISION 挂 UI 决策桥——incomingDecide 恰一次+decide true→ACCEPT
+      const result: AuthorizationResult = requireResult(await fixture.runtime.webAuthorize('web-ask', makeWebRequest()));
+      expect(result.decision).assertEqual(AuthorizationDecision.ACCEPT);
+      expect(result.acceptedFiles.length).assertEqual(2);
+      expect(fixture.hooks.decideCalls).assertEqual(1);
+      fixture.runtime.stop();
+    });
+
+    it('webAuthorize_askUserRejectReturnsReject', 0, async () => {
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      fixture.runtime.setGate(AccessGate.ASK);
+      fixture.hooks.decideResult = false;
+      // 用户拒绝透传：REJECT 空集（入史由服务器 deps.declined 统一）
+      const result: AuthorizationResult = requireResult(await fixture.runtime.webAuthorize('web-reject', makeWebRequest()));
+      expect(result.decision).assertEqual(AuthorizationDecision.REJECT);
+      expect(result.acceptedFiles.length).assertEqual(0);
+      expect(fixture.hooks.decideCalls).assertEqual(1);
+      fixture.runtime.stop();
+    });
+
+    it('webSession_lifecycleThroughEngineHooks', 0, async () => {
+      // C3：web- 前缀会话与 TLS 通道共用登记/进度/收尾链（id 前缀隔离互不串）
+      const fixture: WebShareFixture = new WebShareFixture();
+      await fixture.runtime.start();
+      const established: (sessionId: string, request: IncomingRequest) => void = requireEstablished(fixture.server);
+      established('web-life', makeWebRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      const machine: TransferMachine | null = handler.machineOf('web-life');
+      expect(machine !== null).assertTrue();
+      expect((machine as TransferMachine).sessionState()).assertEqual(TransferSessionState.QUEUED);
+      handler.onProgress('web-life', 'wf1', 50);
+      expect((machine as TransferMachine).sessionState()).assertEqual(TransferSessionState.TRANSFERRING);
+      // 未登记会话 settle 恒 no-op（零入史零事件）
+      const historyBefore: number = fixture.runtime.getSnapshot().history.length;
+      const sequenceBefore: number = fixture.hub.lastSequence();
+      handler.onCompleted('web-ghost', savedTwo());
+      expect(fixture.runtime.getSnapshot().history.length).assertEqual(historyBefore);
+      expect(fixture.hub.lastSequence()).assertEqual(sequenceBefore);
+      // onProgress(100) 先行再 settle completed（settleUpload 时序同构）
+      handler.onProgress('web-life', 'wf1', 100);
+      const saved: SavedFileSummary[] = [
+        { fileId: 'wf1', fileName: 'a.txt', finalPath: '/dl/a.txt', size: 10, sha256Hex: 'aa' },
+        { fileId: 'wf2', fileName: 'b.txt', finalPath: '/dl/b.txt', size: 20, sha256Hex: 'bb' }
+      ];
+      handler.onCompleted('web-life', saved);
+      const snapshot: AppSnapshot = fixture.runtime.getSnapshot();
+      expect(snapshot.history.length).assertEqual(2);
+      expect(snapshot.history[0].terminalState).assertEqual('completed');
+      expect(snapshot.history[0].direction).assertEqual('incoming');
+      expect(snapshot.activeTransfers.length).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('sendScreenshot_targetMissingDrops', 0, async () => {
+      const fixture: ScreenshotFixture = new ScreenshotFixture();
+      await fixture.runtime.start();
+      const events: string[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event.payload);
+      });
+      const hit: ScreenshotHit = makeScreenshotHit();
+      // 默认档 watch 关→目标 null：零出站（executor.start 未被调）+drop 事件入流
+      expect(fixture.runtime.sendScreenshot(hit)).assertNull();
+      expect(fixture.executor.starts.length).assertEqual(0);
+      expect(events).assertContain('screenshot:dropped:no_target');
+      // F3 目标三缺一：watch 开+目标选定但对端未受信任→drop
+      const peer: DeviceInfo = makeOwnDeviceInfo('fp-target', 'TargetModel', false, 'TargetAlias', 53317);
+      fixture.registry.upsert(peer, '192.168.1.4');
+      const settings: SettingsSnapshot = defaultSettings();
+      settings.screenshotWatch = true;
+      settings.screenshotTarget = 'fp-target';
+      fixture.runtime.saveSettings(settings);
+      expect(fixture.runtime.sendScreenshot(hit)).assertNull();
+      // 受信任但离线（lastSeen 超在线阈值）→drop
+      fixture.runtime.setTrusted('fp-target', true);
+      fixture.clock.nowMs = 90001;
+      expect(fixture.runtime.sendScreenshot(hit)).assertNull();
+      expect(fixture.executor.starts.length).assertEqual(0);
+      expect(fixture.executor.specs.length).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('sendScreenshot_enqueuesSingleFileSpec', 0, async () => {
+      const fixture: ScreenshotFixture = new ScreenshotFixture();
+      await fixture.runtime.start();
+      armScreenshotTarget(fixture);
+      const note: PeerNote = { fingerprint: 'fp-target', noteAlias: '备注名', manual: false, address: '', port: 0 };
+      fixture.runtime.upsertNote(note);
+      const events: string[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event.payload);
+      });
+      const hit: ScreenshotHit = makeScreenshotHit();
+      const sessionId: string | null = fixture.runtime.sendScreenshot(hit);
+      expect(sessionId !== null).assertTrue();
+      expect(fixture.executor.starts.length).assertEqual(1);
+      const spec: OutboundSpec = fixture.executor.specs[0];
+      // 单文件 spec 等值（id='screenshot'/displayName/size/'image/png'/preview 不填）
+      expect(spec.files.length).assertEqual(1);
+      expect(spec.files[0].id).assertEqual('screenshot');
+      expect(spec.files[0].fileName).assertEqual(hit.displayName);
+      expect(spec.files[0].size).assertEqual(hit.size);
+      expect(spec.files[0].fileType).assertEqual('image/png');
+      expect(spec.files[0].preview).assertNull();
+      expect(spec.targetFingerprint).assertEqual('fp-target');
+      expect(spec.pinPromptPolicy).assertEqual(PinPromptPolicy.PROMPT);
+      // target 三元组钉值（I7，与重试重建分支同形）：peerViews 对位项现势全等
+      let view: PeerView | null = null;
+      for (const candidate of fixture.runtime.listPeers()) {
+        if (candidate.fingerprint === 'fp-target') {
+          view = candidate;
+        }
+      }
+      expect(view !== null).assertTrue();
+      expect(spec.targetAddress).assertEqual((view as PeerView).address);
+      expect(spec.targetPort).assertEqual((view as PeerView).port);
+      expect(spec.targetAlias).assertEqual(resolvedAlias(view as PeerView));
+      expect(spec.targetAlias).assertEqual('备注名');
+      // fileSources 含 hit.uri（screenshot 键——出站 readFileChunk 数据源）
+      const coordinator: OutboundCoordinator | null = fixture.runtime.outboundHandler();
+      expect(coordinator !== null).assertTrue();
+      const sources: Record<string, string> | null =
+        (coordinator as OutboundCoordinator).fileSourcesOf(sessionId as string);
+      expect(sources !== null).assertTrue();
+      expect((sources as Record<string, string>)['screenshot']).assertEqual(hit.uri);
+      // autosent 事件携 sessionId（payload 零内容零 PIN）
+      expect(events).assertContain(`screenshot:autosent:${sessionId as string}`);
+      fixture.runtime.stop();
+    });
+
+    it('screenshotWatchToggle_drivesFace', 0, async () => {
+      const fixture: ScreenshotFixture = new ScreenshotFixture();
+      await fixture.runtime.start();
+      expect(fixture.face.startCalls).assertEqual(0);
+      // 开：saveSettings watch 差量→face.start
+      const on: SettingsSnapshot = defaultSettings();
+      on.screenshotWatch = true;
+      fixture.runtime.saveSettings(on);
+      expect(fixture.face.startCalls).assertEqual(1);
+      expect(fixture.face.isRunning()).assertTrue();
+      // 同值再存零差量→零额外调用
+      fixture.runtime.saveSettings(on);
+      expect(fixture.face.startCalls).assertEqual(1);
+      // 关：差量→face.stop
+      const off: SettingsSnapshot = defaultSettings();
+      off.screenshotWatch = false;
+      fixture.runtime.saveSettings(off);
+      expect(fixture.face.stopCalls).assertEqual(1);
+      expect(fixture.face.isRunning()).assertFalse();
+      fixture.runtime.stop();
+    });
+
+    it('screenshotWatchPersistedOn_bootStartsFace', 0, async () => {
+      // 启停持久语义：重启装载 screenshotWatch=true→装配启动期 face.start
+      const fixture: ScreenshotFixture = new ScreenshotFixture();
+      const persisted: SettingsSnapshot = defaultSettings();
+      persisted.screenshotWatch = true;
+      await fixture.settings.save(persisted);
+      await fixture.runtime.start();
+      expect(fixture.face.startCalls).assertEqual(1);
+      expect(fixture.face.isRunning()).assertTrue();
+      fixture.runtime.stop();
+    });
+
+    it('recordScreenshotExcluded_writesActivity', 0, async () => {
+      const fixture: ScreenshotFixture = new ScreenshotFixture();
+      await fixture.runtime.start();
+      const events: string[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event.payload);
+      });
+      const hit: ScreenshotHit = makeScreenshotHit();
+      fixture.runtime.recordScreenshotExcluded(hit);
+      // A 稿 S10「记一笔活动」：outgoing/cancelled/screenshot_excluded/fileName/size
+      const snapshot: AppSnapshot = fixture.runtime.getSnapshot();
+      expect(snapshot.history.length).assertEqual(1);
+      const record: HistoryEntryRecord = snapshot.history[0];
+      expect(record.direction).assertEqual('outgoing');
+      expect(record.terminalState).assertEqual('cancelled');
+      expect(record.reason).assertEqual('screenshot_excluded');
+      expect(record.fileName).assertEqual(hit.displayName);
+      expect(record.size).assertEqual(hit.size);
+      expect(record.sourcePath).assertEqual(hit.uri);
+      expect(events).assertContain('history:appended');
+      // 零出站（排除跳过不建会话）
+      expect(fixture.executor.starts.length).assertEqual(0);
+      // 异步落库落定（镜像真值面+持久面一致）
+      await flush();
+      expect((await fixture.history.queryRecent('outgoing', 10)).length).assertEqual(1);
+      fixture.runtime.stop();
+    });
+
+    it('revealDelegatesByRecord', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      await fixture.runtime.start();
+      const record: HistoryEntryRecord = revealableRecord('/dl/a.txt');
+      // sourcePath 非空→face.reveal 收 RevealTarget 等值+返回透传
+      const opened: RevealOutcome = await fixture.runtime.revealHistoryEntry(record);
+      expect(opened).assertEqual('opened');
+      expect(fixture.reveal.targets.length).assertEqual(1);
+      expect(fixture.reveal.targets[0].path).assertEqual('/dl/a.txt');
+      expect(fixture.reveal.targets[0].fileType).assertEqual('text/plain');
+      fixture.reveal.outcome = 'fellBackToManager';
+      expect(await fixture.runtime.revealHistoryEntry(record)).assertEqual('fellBackToManager');
+      fixture.reveal.outcome = 'unavailable';
+      expect(await fixture.runtime.revealHistoryEntry(record)).assertEqual('unavailable');
+      // sourcePath 空→unavailable 零 face 调用
+      const empty: HistoryEntryRecord = revealableRecord('');
+      expect(await fixture.runtime.revealHistoryEntry(empty)).assertEqual('unavailable');
+      // sourcePath 缺省（旧记录 undefined）同口径
+      const legacy: HistoryEntryRecord = {
+        direction: 'incoming', peerFingerprint: 'fp-sender', peerAlias: 'SenderAlias',
+        fileName: 'a.txt', size: 10, finishedAtMs: 1000, terminalState: 'completed', reason: ''
+      };
+      expect(await fixture.runtime.revealHistoryEntry(legacy)).assertEqual('unavailable');
+      expect(fixture.reveal.targets.length).assertEqual(3);
+      fixture.runtime.stop();
+      // 件 null（存量夹具无 reveal 件）→unavailable
+      const plain: EngineFixture = new EngineFixture();
+      await plain.runtime.start();
+      expect(await plain.runtime.revealHistoryEntry(record)).assertEqual('unavailable');
+      plain.runtime.stop();
+    });
+
+    it('pickDownloadDir_persistsAndActivates', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      await fixture.runtime.start();
+      const events: string[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event.payload);
+      });
+      const uri: string = 'file://docs/storage/Users/currentUser/Download';
+      fixture.dir.pickResult = uri;
+      fixture.dir.activateResult = true;
+      const outcome: DownloadDirPickOutcome = await fixture.runtime.pickDownloadDir();
+      expect(outcome.ok).assertTrue();
+      expect(outcome.uri).assertEqual(uri);
+      // activate 收选取 URI+settings 持久+stagingRoot 切换（receiveDeps 查询面可见）
+      expect(fixture.dir.activateCalls.length).assertEqual(1);
+      expect(fixture.dir.activateCalls[0]).assertEqual(uri);
+      expect(fixture.runtime.getSnapshot().settings.downloadDirUri).assertEqual(uri);
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual(uri);
+      // S03 行右值数据源（同步查询，不进快照）
+      const state: DownloadDirState = fixture.runtime.downloadDirState();
+      expect(state.uri).assertEqual(uri);
+      expect(state.active).assertTrue();
+      expect(events).assertContain('config:downloaddir');
+      await flush();
+      expect((await fixture.settings.load()).downloadDirUri).assertEqual(uri);
+      fixture.runtime.stop();
+    });
+
+    it('pickDownloadDir_activationFailKeepsSandbox', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      await fixture.runtime.start();
+      const uri: string = 'file://docs/storage/Users/currentUser/Download';
+      fixture.dir.pickResult = uri;
+      fixture.dir.activateResult = false;
+      const outcome: DownloadDirPickOutcome = await fixture.runtime.pickDownloadDir();
+      // D5 甲：激活失败保持沙箱兜底+ok=false（URI 仍持久——S03 如实呈现未激活态）
+      expect(outcome.ok).assertFalse();
+      expect(outcome.uri).assertEqual(uri);
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual('Download/AirLane');
+      const state: DownloadDirState = fixture.runtime.downloadDirState();
+      expect(state.uri).assertEqual(uri);
+      expect(state.active).assertFalse();
+      await flush();
+      expect((await fixture.settings.load()).downloadDirUri).assertEqual(uri);
+      // 用户取消选取（pick null）→ok=false 空 URI，零 activate 调用
+      fixture.dir.pickResult = null;
+      const cancelled: DownloadDirPickOutcome = await fixture.runtime.pickDownloadDir();
+      expect(cancelled.ok).assertFalse();
+      expect(cancelled.uri).assertEqual('');
+      expect(fixture.dir.activateCalls.length).assertEqual(1);
+      fixture.runtime.stop();
+    });
+
+    it('startActivatesPersistedDir', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      const uri: string = 'file://docs/storage/Users/currentUser/Download';
+      const persisted: SettingsSnapshot = defaultSettings();
+      persisted.downloadDirUri = uri;
+      await fixture.settings.save(persisted);
+      fixture.dir.activateResult = true;
+      await fixture.runtime.start();
+      // 启动序重激活：已存 URI→activate→成功 setStagingRoot
+      expect(fixture.dir.activateCalls.length).assertEqual(1);
+      expect(fixture.dir.activateCalls[0]).assertEqual(uri);
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual(uri);
+      expect(fixture.runtime.downloadDirState().active).assertTrue();
+      expect(fixture.runtime.status()).assertEqual('running');
+      fixture.runtime.stop();
+    });
+
+    it('startActivationFailureFallsBackSandbox', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      const uri: string = 'file://docs/storage/Users/currentUser/Download';
+      const persisted: SettingsSnapshot = defaultSettings();
+      persisted.downloadDirUri = uri;
+      await fixture.settings.save(persisted);
+      fixture.dir.activateResult = false;
+      await fixture.runtime.start();
+      // 重启后 persistPermission 失效：沙箱兜底不静默丢文件+引擎不 error 态
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual('Download/AirLane');
+      expect(fixture.runtime.downloadDirState().active).assertFalse();
+      expect(fixture.runtime.status()).assertEqual('running');
+      expect(fixture.runtime.getSnapshot().runtimeError).assertEqual('');
+      fixture.runtime.stop();
+    });
+
+    it('refreshDownloadDirActivation_reactivatesPersisted', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      await fixture.runtime.start();
+      const uri: string = 'file://docs/storage/Users/currentUser/Download';
+      const settings: SettingsSnapshot = defaultSettings();
+      settings.downloadDirUri = uri;
+      fixture.runtime.saveSettings(settings);
+      // 重激活成功→stagingRoot 切换+返回 true
+      fixture.dir.activateResult = true;
+      expect(await fixture.runtime.refreshDownloadDirActivation()).assertTrue();
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual(uri);
+      // 再激活失败→回退沙箱兜底+返回 false（激活态如实复位）
+      fixture.dir.activateResult = false;
+      expect(await fixture.runtime.refreshDownloadDirActivation()).assertFalse();
+      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual('Download/AirLane');
+      expect(fixture.runtime.downloadDirState().active).assertFalse();
+      // activate 异常同口径容错（不炸引擎）
+      fixture.dir.activateThrows = true;
+      expect(await fixture.runtime.refreshDownloadDirActivation()).assertFalse();
+      expect(fixture.runtime.status()).assertEqual('running');
       fixture.runtime.stop();
     });
   });

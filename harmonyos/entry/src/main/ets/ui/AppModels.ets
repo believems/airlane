@@ -7,7 +7,8 @@
  * OverlayState 状态机：kind=receiveConfirm/peerPin/confirm/rename/picker
  * 五类挂起态（各携 resolve 回调——决策结果唯一出口，值流不落状态文本）；
  * bubble/toast 为独立队列面（气泡单槽后来替换/Toast FIFO 逐条消隐）；
- * navIntent 为回链导航意图单槽（Want 回链/胶囊点击经此入 Index 宿主消费）。
+ * navIntent 为回链导航意图单槽（Want 回链/胶囊点击/系统分享回链经此入
+ * Index 宿主消费；compose 路由携 ComposePreset 预置，消费侧 ?? null 兜底）。
  */
 import { AppSnapshot, staleSnapshot } from '../runtime/Snapshot';
 import { IncomingRequest } from '../policy/IncomingTransferHandler';
@@ -69,6 +70,17 @@ export interface RejectBubbleItem {
   peerAlias: string;
 }
 
+/**
+ * 应用内通知卡呈现项（A 稿 5.7：logo+标题资源键+副题串+动作路由）：
+ * route null=无动作钮（纯告知）；非 null 动作钮点击经 requestNavigation 跳对应页。
+ * payload 零 PIN 零内容（副题为摘要串，剪贴板/Web 请求场景）。
+ */
+export interface NoticeItem {
+  title: Resource;
+  body: string;
+  route: NavIntent | null;
+}
+
 @ObservedV2
 export class AppViewModel {
   @Trace snapshot: AppSnapshot | null = null;
@@ -76,6 +88,9 @@ export class AppViewModel {
   @Trace bubble: RejectBubbleItem | null = null;
   @Trace toastQueue: string[] = [];
   @Trace navIntent: NavIntent | null = null;
+  @Trace noticeQueue: NoticeItem[] = [];
+  /** 自检台断点注入面（开发验证：''=跟随窗口断点；sm/md/lg 覆写供 emulator 三态走查）。 */
+  @Trace debugBreakpoint: string = '';
 
   /** 快照静默替换（stale 守卫复用 runtime 纯函数：迟到快照丢弃不覆盖）。 */
   applySnapshot(snapshot: AppSnapshot): void {
@@ -110,6 +125,15 @@ export class AppViewModel {
 
   dequeueToast(): void {
     this.toastQueue.shift();
+  }
+
+  /** 应用内通知卡 FIFO 队列：入队尾，队首由 InAppNoticeCard 单卡呈现 4.6s 后出队。 */
+  enqueueNotice(item: NoticeItem): void {
+    this.noticeQueue.push(item);
+  }
+
+  dequeueNotice(): void {
+    this.noticeQueue.shift();
   }
 
   /** 回链导航意图入槽（后来替换——同屏至多一条待消费意图）。 */

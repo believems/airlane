@@ -242,7 +242,8 @@ export struct BatchPage {
       failureReason: failureReason,
       fileCount: 0,
       saved: [],
-      retry: retry
+      retry: retry,
+      clipboard: null
     };
     if (this.navStack !== null) {
       this.navStack.pushPath({ name: 'DonePage', param: param });

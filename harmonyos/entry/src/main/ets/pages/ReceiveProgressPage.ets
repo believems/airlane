@@ -8,9 +8,10 @@
 import { common } from '@kit.AbilityKit';
 import { AppViewModel } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
+import { AppHost } from '../ui/AppHost';
 import { ReceiveViewModel, ReceiveSavedRef } from '../ui/viewmodel/ReceiveViewModel';
 import { mimeFromFileName } from '../ui/viewmodel/ComposeViewModel';
-import { DoneNavParam } from '../ui/viewmodel/NavParams';
+import { DoneNavParam, DoneClipboardInfo } from '../ui/viewmodel/NavParams';
 import { IncomingRequest } from '../policy/IncomingTransferHandler';
 import { FileLineView } from '../runtime/Snapshot';
 import { ProgressTrack } from '../ui/components/ProgressTrack';
@@ -81,6 +82,12 @@ export struct ReceiveProgressPage {
     const completed: boolean = terminal !== null && terminal.terminalState === 'completed';
     const reason: string = terminal !== null ? terminal.reason :
       this.stringOf($r('app.string.notify_timeout'));
+    // 剪贴板完成态透传（收向写回簿记按落盘终路径查询；写回异步晚于终态时
+    // DonePage 经快照重读补呈——此处先取构造时现势，缺省 null）
+    const host: AppHost | null = AppHost.current();
+    const firstPath: string = this.savedRef.items.length > 0 ? this.savedRef.items[0].finalPath : '';
+    const clipboard: DoneClipboardInfo | null =
+      host !== null ? host.clipboardWritebackOfPath(firstPath) : null;
     const param: DoneNavParam = {
       direction: 'incoming',
       outcome: completed ? 'completed' : 'failed',
@@ -88,7 +95,8 @@ export struct ReceiveProgressPage {
       failureReason: reason,
       fileCount: fileCount,
       saved: this.savedRef.items,
-      retry: null
+      retry: null,
+      clipboard: clipboard
     };
     this.navStack.replacePath({ name: 'DonePage', param: param });
   }

@@ -91,17 +91,18 @@ export class HistoryViewModel {
   }
 
   /**
-   * 出站失败重试：可达性查询先行（null=无规格 Toast 拦截）；重试=原 spec 重入队
-   * 新会话（PIN 需求由 401 流统一触发，D8），返回新会话 id 供批次页路由。
+   * 出站失败重试执行面（C1 修复钉面——单函数消费）：点击一次调
+   * dispatch.retryFromHistory 恰一入队——内存 retrySpecs 命中走 retryOutbound
+   * 既有语义/未命中重建 spec 入队，两路对 UI 透明返回新会话 id 供批次页路由
+   * （PIN 需求由 401 流统一触发，D8）；null=不可达（peer 不在表/不可重试）Toast 拦截。
+   * 使能查询（HistoryPage.retryEnabled 调 retrySessionForHistory 只读零副作用）
+   * 与本执行面职责严格分离——禁两段式（取 id 后 retryOutbound 二跳）：重建路径
+   * 返回的会话不在 retrySpecs 投影表面，二跳会 null 失灵，单函数即唯一消费形态。
    */
   retry(dispatch: AppDispatch | null, record: HistoryEntryRecord): string | null {
     if (dispatch === null) {
       return null;
     }
-    const sessionId: string | null = dispatch.retrySessionForHistory(record);
-    if (sessionId === null) {
-      return null;
-    }
-    return dispatch.retryOutbound(sessionId);
+    return dispatch.retryFromHistory(record);
   }
 }

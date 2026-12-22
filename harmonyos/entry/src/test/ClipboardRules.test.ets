@@ -1,16 +1,16 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { isClipboardTextPayload, isClipboardImagePayload, globMatch,
-  POC_CLIPBOARD_MAX_BYTES } from '../main/ets/poc/clipboard/PocClipboardRules';
+  CLIPBOARD_MAX_BYTES } from '../main/ets/runtime/ClipboardRules';
 
 /**
  * 剪贴板负载判定纯函数单测：文本/图片四形态 + 大小写不敏感 +
  * 64MB 边界 + globMatch（* / ? / 大小写 / 整名锚定 / 字面量转义）。
  * 纯函数无设备依赖，本地单测直跑。
  */
-export default function pocClipboardRulesTest() {
-  describe('PocClipboardRulesTest', () => {
+export default function clipboardRulesTest() {
+  describe('ClipboardRulesTest', () => {
     it('maxBytesConstant_is64MB', 0, () => {
-      expect(POC_CLIPBOARD_MAX_BYTES).assertEqual(67108864);
+      expect(CLIPBOARD_MAX_BYTES).assertEqual(67108864);
     });
 
     it('text_clipboardTxtName', 0, () => {
@@ -49,11 +49,20 @@ export default function pocClipboardRulesTest() {
 
     it('text_size64MBBoundary', 0, () => {
       // 恰好 64MB 放行，超一字节拒收
-      expect(isClipboardTextPayload('clipboard.txt', 'text/plain', POC_CLIPBOARD_MAX_BYTES)).assertTrue();
-      expect(isClipboardTextPayload('clipboard.txt', 'text/plain', POC_CLIPBOARD_MAX_BYTES + 1)).assertFalse();
+      expect(isClipboardTextPayload('clipboard.txt', 'text/plain', CLIPBOARD_MAX_BYTES)).assertTrue();
+      expect(isClipboardTextPayload('clipboard.txt', 'text/plain', CLIPBOARD_MAX_BYTES + 1)).assertFalse();
       // 非法大小拒收
       expect(isClipboardTextPayload('clipboard.txt', 'text/plain', -1)).assertFalse();
       expect(isClipboardTextPayload('clipboard.txt', 'text/plain', Number.NaN)).assertFalse();
+    });
+
+    it('textPayload_multiFileSessionNotJudgedHere', 0, () => {
+      // 口径钉死：判定函数仅接受单文件元数据形态（fileName/mime/size 三元组），
+      // 整会话单文件门槛（files.length===1 且 saved.length===1）由收向写回编排
+      // clipboardWritebackPlan 消费——多文件会话不进本函数判定，此处钉单文件判定本身
+      expect(isClipboardTextPayload('clipboard.txt', 'text/plain', 10)).assertTrue();
+      expect(isClipboardTextPayload('1234567890.txt', 'text/plain', 10)).assertTrue();
+      expect(isClipboardTextPayload('note.txt', 'text/plain', 10)).assertFalse();
     });
 
     it('image_form1_clipboardPng', 0, () => {
@@ -114,10 +123,10 @@ export default function pocClipboardRulesTest() {
 
     it('image_size64MBBoundary', 0, () => {
       // 恰好 64MB 放行，超一字节拒收（四形态同闸）
-      expect(isClipboardImagePayload('clipboard.png', 'image/png', POC_CLIPBOARD_MAX_BYTES)).assertTrue();
-      expect(isClipboardImagePayload('clipboard.png', 'image/png', POC_CLIPBOARD_MAX_BYTES + 1)).assertFalse();
-      expect(isClipboardImagePayload('clipboard-image.jpg', 'image/jpeg', POC_CLIPBOARD_MAX_BYTES + 1)).assertFalse();
-      expect(isClipboardImagePayload('Mac_Clipboard_1.png', 'image/png', POC_CLIPBOARD_MAX_BYTES + 1)).assertFalse();
+      expect(isClipboardImagePayload('clipboard.png', 'image/png', CLIPBOARD_MAX_BYTES)).assertTrue();
+      expect(isClipboardImagePayload('clipboard.png', 'image/png', CLIPBOARD_MAX_BYTES + 1)).assertFalse();
+      expect(isClipboardImagePayload('clipboard-image.jpg', 'image/jpeg', CLIPBOARD_MAX_BYTES + 1)).assertFalse();
+      expect(isClipboardImagePayload('Mac_Clipboard_1.png', 'image/png', CLIPBOARD_MAX_BYTES + 1)).assertFalse();
       expect(isClipboardImagePayload('clipboard_a.png', 'image/png', -1)).assertFalse();
     });
 
@@ -164,6 +173,13 @@ export default function pocClipboardRulesTest() {
       expect(globMatch('shot(1).png', 'shot(1).png')).assertTrue();
       expect(globMatch('shot[1].png', 'shot[1].png')).assertTrue();
       expect(globMatch('a^b$c.png', 'a^b$c.png')).assertTrue();
+    });
+
+    it('globMatch_starAloneMatchesAll', 0, () => {
+      // 单条 '*' 对任意名（含空名）恒 true——截图排除规则「单条 *=事实关停」语义载体
+      expect(globMatch('*', 'Screenshot_1.png')).assertTrue();
+      expect(globMatch('*', 'photo.jpg')).assertTrue();
+      expect(globMatch('*', '')).assertTrue();
     });
   });
 }

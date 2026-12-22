@@ -6,11 +6,21 @@
 import { IncomingRequest, SavedFileSummary } from '../policy/IncomingTransferHandler';
 import { HistoryEntryRecord } from '../core/history/HistoryPrune';
 
-/** 成功路径：每 saved 文件一条 completed 记录（终名/落盘大小取 SavedFileSummary）。 */
+/**
+ * 成功路径：每 saved 文件一条 completed 记录（终名/落盘大小取 SavedFileSummary；
+ * 源路径=落盘终路径 finalPath，fileType 按 fileId 对位 request.files，缺对位 ''）。
+ */
 export function historyEntriesFromIncoming(request: IncomingRequest, saved: SavedFileSummary[],
   finishedAtMs: number): HistoryEntryRecord[] {
   const records: HistoryEntryRecord[] = [];
   for (const file of saved) {
+    let fileType: string = '';
+    for (const meta of request.files) {
+      if (meta.id === file.fileId) {
+        fileType = meta.fileType;
+        break;
+      }
+    }
     const record: HistoryEntryRecord = {
       direction: 'incoming',
       peerFingerprint: request.sender.fingerprint,
@@ -19,7 +29,9 @@ export function historyEntriesFromIncoming(request: IncomingRequest, saved: Save
       size: file.size,
       finishedAtMs: finishedAtMs,
       terminalState: 'completed',
-      reason: ''
+      reason: '',
+      sourcePath: file.finalPath,
+      fileType: fileType
     };
     records.push(record);
   }
@@ -29,7 +41,7 @@ export function historyEntriesFromIncoming(request: IncomingRequest, saved: Save
 /**
  * 失败/拒绝/取消路径：文件名取 request.files 逐项，终态由 reason 判别
  * （cancelled→cancelled；declined/decision_timeout→declined；其余→failed），
- * reason 透传保留诊断信息。
+ * reason 透传保留诊断信息；fileType 同源 request.files，源路径 ''（未落盘不可得）。
  */
 export function historyEntriesFromIncomingFailure(request: IncomingRequest, reason: string,
   finishedAtMs: number): HistoryEntryRecord[] {
@@ -44,7 +56,9 @@ export function historyEntriesFromIncomingFailure(request: IncomingRequest, reas
       size: file.size,
       finishedAtMs: finishedAtMs,
       terminalState: terminalState,
-      reason: reason
+      reason: reason,
+      sourcePath: '',
+      fileType: file.fileType
     };
     records.push(record);
   }

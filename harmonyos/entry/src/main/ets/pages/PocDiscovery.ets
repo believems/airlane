@@ -5,7 +5,6 @@
  */
 import { common } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
-import { image } from '@kit.ImageKit';
 import { PocLog } from '../poc/PocLog';
 import { pocEncodeUtf8 } from '../poc/PocText';
 import { DeviceInfo, TRANSFER_PORT, makeOwnDeviceInfo, deviceInfoToJson } from '../core/discovery/DeviceInfo';
@@ -21,21 +20,31 @@ import { HttpServerSubset } from '../netstack/HttpServerSubset';
 import { IncomingTransferHandler, IncomingRequest, AuthorizationResult, AuthorizationDecision,
   AcceptedFile, SavedFileSummary } from '../policy/IncomingTransferHandler';
 import { generateToken } from '../core/transfer/ProtocolMessages';
-import { PocPlainHttpServer, POC_WEB_SHARE_PORT } from '../poc/webshare/PocPlainHttpServer';
+import { WebShareServer, WebShareDeps, WebShareSettleOutcome } from '../netstack/WebShareServer';
+import { WEB_SHARE_PORT, WebShareFileView } from '../runtime/WebShareLogic';
+import { bytesToHex } from '../core/identity/Fingerprint';
 import { TransferMachine, TransferSessionState, TransferEventKind } from '../core/session/TransferMachine';
 import { Staging, StagingResult } from '../core/transfer/Staging';
 import { DeviceStagingEnv } from '../netstack/DeviceStagingEnv';
 import { LiveViewTracker } from '../netstack/LiveViewTracker';
 import { BackgroundTaskGuard } from '../netstack/BackgroundTaskGuard';
 import { NotifyGateway } from '../netstack/NotifyGateway';
-import { WANT_ROUTE_KEY } from '../ui/viewmodel/NavParams';
-import PocFormAbility from '../poc/form/PocFormAbility';
-import { PocClipboard, PocClipboardTextResult, PocClipboardImageResult } from '../poc/clipboard/PocClipboard';
-import { isClipboardTextPayload, isClipboardImagePayload } from '../poc/clipboard/PocClipboardRules';
-import { PocScreenshotWatcher, PocScreenshotHit } from '../poc/screenshot/PocScreenshotWatcher';
-import { pocQrGenerate, pocQrRenderPixelMap, PocQrMatrix, PocQrRenderResult } from '../poc/qr/PocQr';
-import { PocShareSender } from '../poc/share/PocShareSender';
-import PocShareReceiver from '../poc/share/PocShareReceiver';
+import { WANT_ROUTE_KEY, AIRLANE_SHARE_TEXT, AIRLANE_SHARE_URIS } from '../ui/viewmodel/NavParams';
+import { http } from '@kit.NetworkKit';
+import FormAbility from '../form/FormAbility';
+import { formCardDataOf, FormCardData } from '../store/FormCardStore';
+import { ServiceCard2x2 } from '../widget/pages/ServiceCard2x2';
+import { ServiceCard2x4 } from '../widget/pages/ServiceCard2x4';
+import { HistoryEntryRecord } from '../core/history/HistoryPrune';
+import { ClipboardPort } from '../netstack/ClipboardPort';
+import { ClipboardTextImport, ClipboardImageImport } from '../runtime/ClipboardSync';
+import { isClipboardTextPayload, isClipboardImagePayload } from '../runtime/ClipboardRules';
+import { addExcludeRule, removeExcludeRule } from '../runtime/ScreenshotRules';
+import { ScreenshotWatcher, ScreenshotHit } from '../netstack/ScreenshotWatcher';
+import { RevealFace, RevealOutcome, RevealTarget } from '../netstack/RevealGateway';
+import { image } from '@kit.ImageKit';
+import { qrMatrixOf, QrMatrix } from '../ui/viewmodel/QrMatrix';
+import { ShareOutGateway } from '../netstack/ShareOutGateway';
 import { PeerView } from '../runtime/Snapshot';
 import { DeviceCard } from '../ui/components/DeviceCard';
 import { TransferBadge } from '../ui/components/TransferBadge';
@@ -50,13 +59,13 @@ import { ToastHost } from '../ui/components/ToastHost';
 import { RejectBubble } from '../ui/components/RejectBubble';
 import { SbCapsule } from '../ui/components/SbCapsule';
 import { AppHost, ReceiveNavParam } from '../ui/AppHost';
-import { fileIo as fs } from '@kit.CoreFileKit';
+import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { EngineRuntime, EngineParts, EngineHooks, DecisionResolver } from '../runtime/EngineRuntime';
-import { AppSnapshot } from '../runtime/Snapshot';
+import { AppSnapshot, SettingsSnapshot, mergeSnapshot } from '../runtime/Snapshot';
 import { AppViewModel } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
 import { DeviceDetailNavParam, ComposeNavParam, BatchNavParam, DoneNavParam,
-  NavIntent, receiveNavAction } from '../ui/viewmodel/NavParams';
+  DoneClipboardInfo, NavIntent, receiveNavAction } from '../ui/viewmodel/NavParams';
 import { ReceiveSavedRef, basenameOf } from '../ui/viewmodel/ReceiveViewModel';
 import { HomePage } from './HomePage';
 import { HistoryPage } from './HistoryPage';
@@ -65,12 +74,15 @@ import { PinSettingsPage } from './PinSettingsPage';
 import { TrustManagePage } from './TrustManagePage';
 import { DeviceDetailPage } from './DeviceDetailPage';
 import { ComposePage } from './ComposePage';
+import { ComposeClipboardSeed } from '../ui/viewmodel/ComposeViewModel';
+import { RulesPage } from './RulesPage';
+import { WebSharePage } from './WebSharePage';
 import { BatchPage } from './BatchPage';
 import { ReceiveProgressPage } from './ReceiveProgressPage';
 import { DonePage } from './DonePage';
 import { HistoryStore } from '../store/HistoryStore';
 import { PeerStore } from '../store/PeerStore';
-import { SettingsStore } from '../store/SettingsStore';
+import { SettingsStore, defaultSettings } from '../store/SettingsStore';
 import { AssetPinStore } from '../store/AssetPinStore';
 import { EventHub, EventKind } from '../core/session/EventHub';
 import { SessionPinSlot, PinPromptOutcome } from '../runtime/OutboundCoordinator';
@@ -81,6 +93,50 @@ import { PinPromptPolicy } from '../core/session/RetrySpec';
 const POC_PAGE_LOG_LIMIT = 150;
 // 自检台设备别名（makeOwnDeviceInfo 注入值）
 const POC_ALIAS = 'AirLane-PoC';
+
+/**
+ * 自检台 Web 分享依赖桩：页面渲染与 53319 启停生命周期为自检项；无接收链——
+ * authorize 恒 REJECT（门卫 OFF 档语义，上传 403 不入史），下载列表空（自检台
+ * 不做 staging 扫描）。生产装配（门卫四档+会话登记+进度钩）归 AppHost。
+ */
+function pocWebShareDeps(): WebShareDeps {
+  const deps: WebShareDeps = {
+    settings: (): SettingsSnapshot => {
+      return defaultSettings();
+    },
+    recentFiles: (): WebShareFileView[] => {
+      return [];
+    },
+    authorize: (sessionId: string, request: IncomingRequest): Promise<AuthorizationResult | null> => {
+      const rejected: AuthorizationResult = { decision: AuthorizationDecision.REJECT, acceptedFiles: [] };
+      return Promise.resolve(rejected);
+    },
+    establish: (sessionId: string, request: IncomingRequest): void => {
+    },
+    progress: (sessionId: string, fileId: string, percent: number): void => {
+    },
+    declined: (request: IncomingRequest, reason: string): void => {
+    },
+    stagingPath: (request: IncomingRequest, fileId: string): string => {
+      return '';
+    },
+    settle: (sessionId: string, outcome: WebShareSettleOutcome): void => {
+    },
+    onEvent: (payload: string): void => {
+      PocLog.append('web-share', payload);
+    },
+    sha256Hex: async (bytes: Uint8Array): Promise<string> => {
+      return bytesToHex(await new CryptoDigestSource().sha256(bytes));
+    },
+    clock: (): number => {
+      return Date.now();
+    },
+    log: (line: string): void => {
+      PocLog.append('web-share', line);
+    }
+  };
+  return deps;
+}
 
 /**
  * 自检台接收处理器桩（full_access 全收形态）：authorize 逐文件发 token 全收，
@@ -144,6 +200,19 @@ class PreviewSessionPin implements SessionPinSlot {
   }
 }
 
+/** 预览揭示网关结果桩（开发验证面：结果经注入闭包读现势，S02 揭示 Toast 三态渲染）。 */
+class PreviewRevealFace implements RevealFace {
+  private outcomeOf: () => RevealOutcome;
+
+  constructor(outcomeOf: () => RevealOutcome) {
+    this.outcomeOf = outcomeOf;
+  }
+
+  reveal(_target: RevealTarget): Promise<RevealOutcome> {
+    return Promise.resolve(this.outcomeOf());
+  }
+}
+
 /** 预览出站数据源读块（fileId→URI 映射经装配闭包查询，fs 按偏移读）。 */
 function previewReadChunk(uri: string, offset: number, length: number): Promise<ArrayBuffer> {
   try {
@@ -178,7 +247,8 @@ function doneParamOf(param: object): DoneNavParam {
   const p: DoneNavParam = param as DoneNavParam;
   const copy: DoneNavParam = {
     direction: p.direction, outcome: p.outcome, peerAlias: p.peerAlias,
-    failureReason: p.failureReason, fileCount: p.fileCount, saved: p.saved, retry: p.retry
+    failureReason: p.failureReason, fileCount: p.fileCount, saved: p.saved, retry: p.retry,
+    clipboard: p.clipboard ?? null
   };
   return copy;
 }
@@ -299,6 +369,10 @@ struct PagePreviewHost {
   @Param receiveSessionId: string = '';
   @Param receiveRequest: IncomingRequest | null = null;
   @Param savedRef: ReceiveSavedRef = { items: [] };
+  /** S04 剪贴板导入态预览注入载荷（种子仅存自检台域）。 */
+  @Param clipboardSeed: ComposeClipboardSeed | null = null;
+  /** S07 剪贴板完成态预览注入载荷（种子仅存自检台域）。 */
+  @Param doneParam: DoneNavParam | null = null;
   @Event onExit: () => void = () => {};
   @Event onAdvanceReceive: () => void = () => {};
   @Event onCompleteReceive: () => void = () => {};
@@ -404,6 +478,21 @@ struct PagePreviewHost {
           if (this.entry === 'settings') {
             SettingsPage({ model: this.model, dispatch: this.dispatch, navStack: this.nav })
           }
+          if (this.entry === 'compose') {
+            ComposePage({
+              model: this.model,
+              dispatch: this.dispatch,
+              navStack: this.nav,
+              initialTargets: ['preview-mobile'],
+              clipboardSeed: this.clipboardSeed
+            })
+          }
+          if (this.entry === 'rules') {
+            RulesPage({ model: this.model, dispatch: this.dispatch, navStack: this.nav })
+          }
+          if (this.entry === 'webshare') {
+            WebSharePage({ model: this.model, dispatch: this.dispatch, navStack: this.nav })
+          }
           if (this.entry === 'receive') {
             ReceiveProgressPage({
               model: this.model,
@@ -412,6 +501,14 @@ struct PagePreviewHost {
               sessionId: this.receiveSessionId,
               request: this.receiveRequest,
               savedRef: this.savedRef
+            })
+          }
+          if (this.entry === 'done' && this.doneParam !== null) {
+            DonePage({
+              model: this.model,
+              dispatch: this.dispatch,
+              navStack: this.nav,
+              param: this.doneParam
             })
           }
         }
@@ -439,7 +536,10 @@ struct PagePreviewHost {
   }
 }
 
-@Entry
+/** 卡片预览注入存储（自检台域：卡片子件 @LocalStorageProp 绑定本页 @Entry 存储）。 */
+let cardPreviewStorage = new LocalStorage();
+
+@Entry(cardPreviewStorage)
 @Component
 struct PocDiscovery {
   @State logLines: string[] = [];
@@ -462,8 +562,10 @@ struct PocDiscovery {
   @State qrIp: string = '192.168.1.100';
   @State qrUrl: string = '';
   @State qrInfo: string = '';
-  @State qrPixelMap: image.PixelMap | null = null;
-  @State sharePendingCount: number = 0;
+  private qrMatrix: QrMatrix | null = null;
+  private qrCanvasReady: boolean = false;
+  private qrSettings: RenderingContextSettings = new RenderingContextSettings(true);
+  private qrContext: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.qrSettings);
   @State previewProgress: number = 20;
 
   /** 组件预览种子（自检台域开发验证面：三类设备底座色+徽标组合+在线/离线）。 */
@@ -522,6 +624,12 @@ struct PocDiscovery {
 
   /** 页面预览宿主态（开发验证面：previewPage 非空即全屏呈现 PagePreviewHost）。 */
   @State previewPage: string = '';
+  /** S04 剪贴板导入态预览注入载荷（假导入态种子仅存自检台域）。 */
+  @State previewClipboardSeed: ComposeClipboardSeed | null = null;
+  /** S07 剪贴板完成态预览注入载荷（假写回态种子仅存自检台域）。 */
+  @State previewDoneParam: DoneNavParam | null = null;
+  /** 预览揭示网关结果桩（S02 揭示 Toast 三态验证面；跳转链本身挂真机 D6）。 */
+  @State previewRevealOutcome: RevealOutcome = 'opened';
   @State previewEngineReady: boolean = false;
   @State previewReceiveRace: boolean = false;
   private previewModel: AppViewModel = new AppViewModel();
@@ -562,15 +670,19 @@ struct PocDiscovery {
       PocLog.append('tls-client', line);
     },
     null);
-  private webShareServer: PocPlainHttpServer = new PocPlainHttpServer();
+  private webShareServer: WebShareServer = new WebShareServer(pocWebShareDeps());
   private bgTask: BackgroundTaskGuard = new BackgroundTaskGuard((line: string): void => {
     PocLog.append('bgtask', line);
   });
   private liveView: LiveViewTracker | null = null;
   private notify: NotifyGateway | null = null;
-  private clipboard: PocClipboard = new PocClipboard();
-  private screenshotWatcher: PocScreenshotWatcher | null = null;
-  private shareSender: PocShareSender | null = null;
+  private clipboard: ClipboardPort = new ClipboardPort((line: string): void => {
+    PocLog.append('clipboard', line);
+  });
+  private screenshotWatcher: ScreenshotWatcher | null = null;
+  /** 自检台排除规则表（watcher 设置闭包读现势——增删即时生效）。 */
+  private screenshotExcludeRules: string[] = [];
+  private shareSender: ShareOutGateway | null = null;
 
   aboutToAppear(): void {
     PocLog.setListener((line: string) => {
@@ -598,16 +710,10 @@ struct PocDiscovery {
       this.previewModel.snapshot = null;
       this.previewPage = '';
     }
-    this.clipboard.stopWatching();
-    const watcher: PocScreenshotWatcher | null = this.screenshotWatcher;
+    this.clipboard.offUpdate();
+    const watcher: ScreenshotWatcher | null = this.screenshotWatcher;
     if (watcher !== null && watcher.isRunning()) {
       watcher.stop();
-    }
-    const qrPixelMap: image.PixelMap | null = this.qrPixelMap;
-    if (qrPixelMap !== null) {
-      qrPixelMap.release().catch((err: Error) => {
-        PocLog.append('page', `QR PixelMap 释放失败: ${(err as Error).message}`);
-      });
     }
   }
 
@@ -620,13 +726,25 @@ struct PocDiscovery {
     this.notify = new NotifyGateway(context, (line: string): void => {
       PocLog.append('notify', line);
     });
-    this.shareSender = new PocShareSender(context);
-    this.sharePendingCount = PocShareReceiver.pendingCount();
-    this.screenshotWatcher = new PocScreenshotWatcher(context);
-    this.screenshotWatcher.setHitListener((hit: PocScreenshotHit): void => {
+    this.shareSender = new ShareOutGateway(context, (line: string): void => {
+      PocLog.append('share-tx', line);
+    });
+    this.screenshotWatcher = new ScreenshotWatcher(context, (): SettingsSnapshot => {
+      const settings: SettingsSnapshot = defaultSettings();
+      settings.screenshotRules = this.screenshotExcludeRules;
+      return settings;
+    }, null, (line: string): void => {
+      PocLog.append('screenshot', line);
+    });
+    this.screenshotWatcher.setHitListener((hit: ScreenshotHit): void => {
       this.lastScreenshotHit = `${hit.displayName} (${hit.size}B)`;
     });
-    this.clipboard.startWatching();
+    this.screenshotWatcher.setSkipListener((hit: ScreenshotHit, pattern: string): void => {
+      PocLog.append('screenshot', `命中排除规则 ${pattern}：${hit.displayName}（跳过）`);
+    });
+    this.clipboard.onUpdate((): void => {
+      PocLog.append('clipboard', '外部剪贴板更新（前台粘贴导入可读取）');
+    });
     this.clipboardWatching = this.clipboard.isWatching();
     try {
       await this.identity.load(context);
@@ -806,16 +924,78 @@ struct PocDiscovery {
     PocLog.append('walkthrough', `出站会话注入 ${sessionId}（回产品页观察胶囊发送态，约 8s 连接超时失败）`);
   }
 
-  private async pushFormDemoData(): Promise<void> {
-    const pushed: number = await PocFormAbility.pushDemoDataToAll();
-    PocLog.append('page', `服务卡片推送完成 ${pushed} 张`);
+  private async pushFormCardData(): Promise<void> {
+    const host: AppHost | null = AppHost.current();
+    const engine: AppDispatch | null = host !== null ? host.dispatch() : null;
+    if (engine === null) {
+      PocLog.append('page', '产品总装未挂载（卡片数据源=引擎快照）');
+      return;
+    }
+    const pushed: number = await FormAbility.pushToAll(formCardDataOf(engine.getSnapshot()));
+    PocLog.append('page', `服务卡片推送完成 ${pushed} 张（引擎快照数据）`);
+  }
+
+  /**
+   * 卡片预览注入（自检台域开发验证面）：零数据态=空 LocalStorage 键（卡片空态
+   * 呈现）；样例数据态=样例快照经 formCardDataOf 产品投影函数组装注入（样例种子
+   * 仅存自检台域，产品卡片数据全来自引擎快照持久面）。渲染真实 ServiceCard 件。
+   */
+  private injectCardPreview(populated: boolean): void {
+    let data: FormCardData;
+    if (populated) {
+      const thirdOnline: PeerView = {
+        fingerprint: 'preview-third', alias: 'Windows PC', noteAlias: null, deviceModel: 'Surface',
+        deviceType: 'desktop', address: '192.168.1.25', port: 53317, online: true,
+        trusted: false, favorite: false, lastSeenMs: 0, manual: false
+      };
+      const peers: PeerView[] = [this.previewPeerMobile, this.previewPeerDesktop, thirdOnline,
+        this.previewPeerTablet];
+      const history: HistoryEntryRecord[] = [
+        {
+          direction: 'incoming', peerFingerprint: 'preview-mobile', peerAlias: 'Pixel 8',
+          fileName: 'photo.jpg', size: 2457600, finishedAtMs: Date.now(),
+          terminalState: 'completed', reason: ''
+        },
+        {
+          direction: 'outgoing', peerFingerprint: 'preview-desktop', peerAlias: 'ARM Mac',
+          fileName: 'report.pdf', size: 1048576, finishedAtMs: Date.now() - 60000,
+          terminalState: 'failed', reason: 'connection_lost'
+        }
+      ];
+      const snapshot: AppSnapshot = mergeSnapshot(1, peers, [], null, history, defaultSettings(), '');
+      data = formCardDataOf(snapshot, (state: string): string =>
+        state === 'completed' ? '成功' : (state === 'failed' ? '失败' : '已取消'));
+    } else {
+      data = formCardDataOf(mergeSnapshot(1, [], [], null, [], defaultSettings(), ''));
+    }
+    cardPreviewStorage.setOrCreate('onlineCount', data.onlineCount);
+    cardPreviewStorage.setOrCreate('recent1', data.recent1);
+    cardPreviewStorage.setOrCreate('device1', data.device1);
+    cardPreviewStorage.setOrCreate('device2', data.device2);
+    cardPreviewStorage.setOrCreate('device3', data.device3);
+    cardPreviewStorage.setOrCreate('recent2', data.recent2);
+    PocLog.append('form', `卡片预览注入${populated ? '样例数据' : '零数据'}态 online=${data.onlineCount}`);
+  }
+
+  /**
+   * 一多断点注入（自检台域开发验证面）：覆写产品 Index 生效断点（emulator 手机
+   * 固定 sm，注入 md/lg 走查分栏/侧边页签/限宽三态与往返切换态保持）；''=跟随窗口。
+   */
+  private injectBreakpoint(bp: string): void {
+    const host: AppHost | null = AppHost.current();
+    if (host === null) {
+      PocLog.append('page', '产品总装未挂载（断点注入需 Index 宿主）');
+      return;
+    }
+    host.model.debugBreakpoint = bp;
+    PocLog.append('page', `断点注入 ${bp === '' ? '跟随窗口' : bp}（回产品页目验三态）`);
   }
 
   /**
    * 粘贴导入文本：用户触发读取 → 会话负载判定示范（clipboard.txt 命名约定）。
    */
   private async pasteImportText(): Promise<void> {
-    const result: PocClipboardTextResult = await this.clipboard.readTextByUser();
+    const result: ClipboardTextImport = await this.clipboard.readTextByUser();
     if (!result.ok) {
       PocLog.append('clipboard', `粘贴导入文本被拒: ${result.rejectReason}`);
       return;
@@ -827,42 +1007,82 @@ struct PocDiscovery {
   }
 
   /**
-   * 粘贴导入图片：用户触发读取 → 会话负载判定示范（clipboard.png 命名约定，
-   * 像素字节数按 RGBA_8888 估算）。
+   * 粘贴导入图片：用户触发读取 → PNG 打包落盘（发向数据源形态）→
+   * 会话负载判定示范（clipboard.png 命名约定，落盘字节数计）。
    */
   private async pasteImportImage(): Promise<void> {
-    const result: PocClipboardImageResult = await this.clipboard.readImageByUser();
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const result: ClipboardImageImport =
+      await this.clipboard.importImageToPngFile(`${context.cacheDir}/poc-clipboard`);
     if (!result.ok) {
       PocLog.append('clipboard', `粘贴导入图片被拒: ${result.rejectReason}`);
       return;
     }
-    const pixelBytes: number = result.width * result.height * 4;
-    const verdict: boolean = isClipboardImagePayload('clipboard.png', 'image/png', pixelBytes);
+    const verdict: boolean = isClipboardImagePayload('clipboard.png', 'image/png', result.size);
     PocLog.append('clipboard',
-      `负载判定 isClipboardImagePayload(clipboard.png, image/png, ${pixelBytes})=${verdict} ` +
-      `尺寸=${result.width}x${result.height}`);
+      `负载判定 isClipboardImagePayload(clipboard.png, image/png, ${result.size})=${verdict} ` +
+      `尺寸=${result.width}x${result.height} 落盘=${result.path}`);
   }
 
   private async writeClipboardText(): Promise<void> {
     await this.clipboard.writeText(`AirLane PoC 剪贴板文本 ${new Date().toISOString()}`);
   }
 
+  /**
+   * 写图片到剪贴板：自检台演示件（64x64 纯色 PNG 落 cacheDir，自检台域
+   * 演示数据）→ writeImageFile 真实写回面（fs 读 PNG→pixelMap→setData）。
+   */
   private async writeClipboardImage(): Promise<void> {
-    await this.clipboard.writeDemoImage();
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const dir: string = `${context.cacheDir}/poc-clipboard`;
+    if (!fs.accessSync(dir)) {
+      fs.mkdirSync(dir, true);
+    }
+    const path: string = `${dir}/demo-write.png`;
+    const side: number = 64;
+    const buffer: ArrayBuffer = new ArrayBuffer(side * side * 4);
+    const view: Uint8Array = new Uint8Array(buffer);
+    for (let i = 0; i < view.length; i += 4) {
+      view[i] = 0x33;
+      view[i + 1] = 0x66;
+      view[i + 2] = 0x99;
+      view[i + 3] = 0xff;
+    }
+    const options: image.InitializationOptions = {
+      size: { width: side, height: side },
+      pixelFormat: image.PixelMapFormat.RGBA_8888,
+      editable: true
+    };
+    const pixelMap: image.PixelMap = await image.createPixelMap(buffer, options);
+    const packer: image.ImagePacker = image.createImagePacker();
+    let packed: ArrayBuffer;
+    try {
+      const packOptions: image.PackingOption = { format: 'image/png', quality: 100 };
+      packed = await packer.packing(pixelMap, packOptions);
+    } finally {
+      await packer.release();
+      await pixelMap.release();
+    }
+    const file: fs.File = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+    fs.writeSync(file.fd, packed);
+    fs.closeSync(file);
+    await this.clipboard.writeImageFile(path);
   }
 
   private startClipboardWatching(): void {
-    this.clipboard.startWatching();
+    this.clipboard.onUpdate((): void => {
+      PocLog.append('clipboard', '外部剪贴板更新（前台粘贴导入可读取）');
+    });
     this.clipboardWatching = this.clipboard.isWatching();
   }
 
   private stopClipboardWatching(): void {
-    this.clipboard.stopWatching();
+    this.clipboard.offUpdate();
     this.clipboardWatching = false;
   }
 
   private async startScreenshotWatch(): Promise<void> {
-    const watcher: PocScreenshotWatcher | null = this.screenshotWatcher;
+    const watcher: ScreenshotWatcher | null = this.screenshotWatcher;
     if (watcher === null) {
       PocLog.append('page', '截图模块未初始化');
       return;
@@ -872,7 +1092,7 @@ struct PocDiscovery {
   }
 
   private stopScreenshotWatch(): void {
-    const watcher: PocScreenshotWatcher | null = this.screenshotWatcher;
+    const watcher: ScreenshotWatcher | null = this.screenshotWatcher;
     if (watcher !== null && watcher.isRunning()) {
       watcher.stop();
     }
@@ -880,45 +1100,56 @@ struct PocDiscovery {
   }
 
   private addScreenshotExclude(): void {
-    const watcher: PocScreenshotWatcher | null = this.screenshotWatcher;
-    if (watcher === null) {
-      PocLog.append('page', '截图模块未初始化');
-      return;
-    }
-    watcher.addExcludePattern('Screenshot*');
-    this.screenshotExcludeCount = watcher.excludePatternSnapshot().length;
+    this.screenshotExcludeRules = addExcludeRule(this.screenshotExcludeRules, 'Screenshot*');
+    this.screenshotExcludeCount = this.screenshotExcludeRules.length;
+    PocLog.append('screenshot', `排除规则已添加 Screenshot*（共 ${this.screenshotExcludeCount} 条）`);
   }
 
   private removeScreenshotExclude(): void {
-    const watcher: PocScreenshotWatcher | null = this.screenshotWatcher;
-    if (watcher === null) {
-      PocLog.append('page', '截图模块未初始化');
-      return;
-    }
-    watcher.removeExcludePattern('Screenshot*');
-    this.screenshotExcludeCount = watcher.excludePatternSnapshot().length;
+    this.screenshotExcludeRules = removeExcludeRule(this.screenshotExcludeRules, 'Screenshot*');
+    this.screenshotExcludeCount = this.screenshotExcludeRules.length;
+    PocLog.append('screenshot', `排除规则已移除 Screenshot*（余 ${this.screenshotExcludeCount} 条）`);
   }
 
   /**
-   * 生成并展示 QR：http://<ip>:53319 形态 URL → 矩阵 → PixelMap。
-   * 旧 PixelMap 落定后释放，避免像素内存累积。
+   * 生成并展示 QR：http://<ip>:53319 形态 URL → 裸矩阵 → Canvas 重绘
+   * （白底黑块含静区，矩阵纯函数归 ui/viewmodel/QrMatrix）。
    */
   private async generateQr(): Promise<void> {
     const ip: string = this.qrIp.trim();
-    const url: string = `http://${ip}:${POC_WEB_SHARE_PORT}`;
-    const matrix: PocQrMatrix = pocQrGenerate(url);
-    const result: PocQrRenderResult = await pocQrRenderPixelMap(matrix);
-    const old: image.PixelMap | null = this.qrPixelMap;
-    this.qrPixelMap = result.pixelMap;
+    const url: string = `http://${ip}:${WEB_SHARE_PORT}`;
+    const matrix: QrMatrix = qrMatrixOf(url);
+    this.qrMatrix = matrix;
     this.qrUrl = url;
-    this.qrInfo = `${result.side}x${result.side} · 模块 ${result.moduleCount}`;
-    if (old !== null) {
-      await old.release();
+    this.qrInfo = `200x200 · 模块 ${matrix.size}`;
+    this.drawQr();
+  }
+
+  /** Canvas 重绘：200x200 画幅，静区 2 模块，暗块按模块比例放大填黑。 */
+  private drawQr(): void {
+    const matrix: QrMatrix | null = this.qrMatrix;
+    if (matrix === null || !this.qrCanvasReady) {
+      return;
+    }
+    const side: number = 200;
+    const border: number = 2;
+    const scale: number = side / (matrix.size + border * 2);
+    const block: number = Math.ceil(scale);
+    this.qrContext.fillStyle = '#ffffff';
+    this.qrContext.fillRect(0, 0, side, side);
+    this.qrContext.fillStyle = '#000000';
+    for (let my = 0; my < matrix.size; my++) {
+      for (let mx = 0; mx < matrix.size; mx++) {
+        if (!matrix.modules[my][mx]) {
+          continue;
+        }
+        this.qrContext.fillRect((mx + border) * scale, (my + border) * scale, block, block);
+      }
     }
   }
 
   private async shareTextToPanel(): Promise<void> {
-    const sender: PocShareSender | null = this.shareSender;
+    const sender: ShareOutGateway | null = this.shareSender;
     if (sender === null) {
       PocLog.append('page', '分享发起模块未初始化');
       return;
@@ -926,23 +1157,29 @@ struct PocDiscovery {
     await sender.shareText(`AirLane PoC 分享文本 ${new Date().toISOString()}`);
   }
 
+  /**
+   * 分享文件到系统面板：自检台演示件（cacheDir 落文本文件，自检台域
+   * 演示数据）→ fileUri 真实 URI 入参 shareFiles（授读标志发起侧语义）。
+   */
   private async shareFileToPanel(): Promise<void> {
-    const sender: PocShareSender | null = this.shareSender;
+    const sender: ShareOutGateway | null = this.shareSender;
     if (sender === null) {
       PocLog.append('page', '分享发起模块未初始化');
       return;
     }
-    await sender.shareDemoFile();
-  }
-
-  private refreshSharePending(): void {
-    this.sharePendingCount = PocShareReceiver.pendingCount();
-    PocLog.append('page', `分享待发送列表 ${this.sharePendingCount} 条`);
-  }
-
-  private clearSharePending(): void {
-    PocShareReceiver.clearPending();
-    this.sharePendingCount = 0;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const dir: string = `${context.cacheDir}/poc-share`;
+    if (!fs.accessSync(dir)) {
+      fs.mkdirSync(dir, true);
+    }
+    const name: string = `poc-share-${Date.now()}.txt`;
+    const path: string = `${dir}/${name}`;
+    const file: fs.File = fs.openSync(path,
+      fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+    fs.writeSync(file.fd, 'AirLane PoC share file payload');
+    fs.closeSync(file);
+    const uri: string = fileUri.getUriFromPath(path);
+    await sender.shareFiles([uri], 'text/plain');
   }
 
   private async startAll(): Promise<void> {
@@ -986,7 +1223,9 @@ struct PocDiscovery {
   private stopAll(): void {
     this.multicast.stop();
     this.tlsServer.stop();
-    this.webShareServer.stop();
+    this.webShareServer.stop().catch((err: Error): void => {
+      PocLog.append('page', `Web 分享停止失败: ${err.message}`);
+    });
     this.running = false;
     this.serverRunning = false;
     this.webShareRunning = false;
@@ -1006,7 +1245,9 @@ struct PocDiscovery {
   }
 
   private stopWebShare(): void {
-    this.webShareServer.stop();
+    this.webShareServer.stop().catch((err: Error): void => {
+      PocLog.append('page', `Web 分享停止失败: ${err.message}`);
+    });
     this.webShareRunning = false;
   }
 
@@ -1246,6 +1487,8 @@ struct PocDiscovery {
       (line: string): void => {
         PocLog.append('preview-discovery', line);
       });
+    // 揭示网关结果桩（开发验证面：S02 揭示 Toast 三态渲染；真实跳转链挂真机 D6）
+    const revealFace: RevealFace = new PreviewRevealFace((): RevealOutcome => this.previewRevealOutcome);
     const parts: EngineParts = {
       identity: this.identity,
       announcerStart: (): Promise<void> => {
@@ -1266,7 +1509,8 @@ struct PocDiscovery {
       notes: new PeerStore(null),
       settings: new SettingsStore(null),
       pinStore: pinStore,
-      sessionPin: sessionPin
+      sessionPin: sessionPin,
+      reveal: revealFace
     };
     const hooks: EngineHooks = {
       incomingDecide: (request: IncomingRequest): Promise<boolean | null> => {
@@ -1567,6 +1811,93 @@ struct PocDiscovery {
   }
 
   /**
+   * Web 分享开态种子（开发验证面）：预览引擎设置 webShare=true+令牌测试桩
+   * （S08 地址行/S11 四卡渲染验证面；预览引擎无 webShare 件，saveSettings
+   * 启停联动 face null 跳过零监听副作用）。种子入口仅存自检台域。
+   */
+  private seedWebShare(): void {
+    const dispatch: AppDispatch | null = this.previewDispatch;
+    if (dispatch === null) {
+      PocLog.append('preview', '预览引擎未就绪，Web 分享种子不可注入');
+      return;
+    }
+    const base: SettingsSnapshot = dispatch.settings();
+    const next: SettingsSnapshot = {
+      gate: base.gate,
+      notifyRequest: base.notifyRequest,
+      notifyComplete: base.notifyComplete,
+      notifyFail: base.notifyFail,
+      alias: base.alias,
+      language: base.language,
+      clipboardTextSync: base.clipboardTextSync ?? true,
+      clipboardImageSync: base.clipboardImageSync ?? true,
+      clipboardTarget: base.clipboardTarget ?? '',
+      screenshotWatch: base.screenshotWatch ?? false,
+      screenshotTarget: base.screenshotTarget ?? '',
+      screenshotRules: base.screenshotRules ?? [],
+      webShare: true,
+      webShareToken: 'abcd2345',
+      downloadDirUri: base.downloadDirUri ?? ''
+    };
+    dispatch.saveSettings(next);
+    PocLog.append('preview', 'Web 分享开态种子注入（令牌测试桩，值不入日志）');
+  }
+
+  /**
+   * 授权目录 URI 种子（开发验证面）：预览引擎设置 downloadDirUri 测试桩
+   * （S03 下载目录行授权名+待激活+副行渲染验证面；预览引擎无 downloadDir 件，
+   * 点按重激活 refreshDownloadDirActivation 件 null→false 回沙箱兜底提示）。
+   * 真实 DocumentViewPicker 选取完成态挂真机实证。种子入口仅存自检台域。
+   */
+  private seedDownloadDir(): void {
+    const dispatch: AppDispatch | null = this.previewDispatch;
+    if (dispatch === null) {
+      PocLog.append('preview', '预览引擎未就绪，授权目录种子不可注入');
+      return;
+    }
+    const base: SettingsSnapshot = dispatch.settings();
+    const next: SettingsSnapshot = {
+      gate: base.gate,
+      notifyRequest: base.notifyRequest,
+      notifyComplete: base.notifyComplete,
+      notifyFail: base.notifyFail,
+      alias: base.alias,
+      language: base.language,
+      clipboardTextSync: base.clipboardTextSync ?? true,
+      clipboardImageSync: base.clipboardImageSync ?? true,
+      clipboardTarget: base.clipboardTarget ?? '',
+      screenshotWatch: base.screenshotWatch ?? false,
+      screenshotTarget: base.screenshotTarget ?? '',
+      screenshotRules: base.screenshotRules ?? [],
+      webShare: base.webShare ?? false,
+      webShareToken: base.webShareToken ?? '',
+      downloadDirUri: 'file://docs/storage/Users/currentUser/Download'
+    };
+    dispatch.saveSettings(next);
+    PocLog.append('preview', '授权目录 URI 种子注入（测试桩，未激活态）');
+  }
+
+  /**
+   * 截图排除活动记录种子（开发验证面）：经引擎 recordScreenshotExcluded 真实
+   * 入史链（outgoing/cancelled/screenshot_excluded）——S02 灰徽章+副行「截图监视·
+   * 命中排除规则」+重试钮 terminalState 门槛排除验证面。种子入口仅存自检台域。
+   */
+  private seedScreenshotExcluded(): void {
+    const dispatch: AppDispatch | null = this.previewDispatch;
+    if (dispatch === null) {
+      PocLog.append('preview', '预览引擎未就绪，截图排除种子不可注入');
+      return;
+    }
+    const hit: ScreenshotHit = {
+      uri: 'file://media/Photo/123/IMG_123.png',
+      displayName: 'Screenshot_20261222_120000.png',
+      size: 245760
+    };
+    dispatch.recordScreenshotExcluded(hit);
+    PocLog.append('preview', '截图排除活动记录种子注入（outgoing/cancelled/screenshot_excluded）');
+  }
+
+  /**
    * 出站失败种子（开发验证面）：真实出站到不可达端口→connection_lost 失败
    * 终态入史+可重试规格入表（历史页出站失败行重试钮可达性验证面）。
    */
@@ -1588,6 +1919,258 @@ struct PocDiscovery {
     const sources: Record<string, string> = { 'seed-out-1': `${context.filesDir}/seed-out-1.pdf` };
     const sessionId: string = dispatch.sendOutbound(spec, sources);
     PocLog.append('preview', `出站失败种子入队 ${sessionId}（127.0.0.1:9 不可达→connection_lost）`);
+  }
+
+  /**
+   * 剪贴板导入态预览注入（开发验证面）：假导入态种子仅存自检台域——文本样例
+   * 直接构造导入结果；图片经 createPixelMapFromPixels→PNG 打包落 cacheDir
+   * （预览卡 Image(path) 缩略数据源）。产品剪贴板面板零种子。
+   */
+  private injectClipboardPreview(kind: 'text' | 'image' | 'empty'): void {
+    this.ensurePreviewEngine().then((): void => {
+      if (kind === 'empty') {
+        const seed: ComposeClipboardSeed = { text: null, image: null };
+        this.previewClipboardSeed = seed;
+        this.previewPage = 'compose';
+        PocLog.append('preview', '剪贴板未导入态注入（摘要占位+发送禁用验证面）');
+        return;
+      }
+      if (kind === 'text') {
+        const text: string = '剪贴板文本预览样例——粘贴导入后呈现于预览卡，超长内容截断呈现。';
+        const seed: ComposeClipboardSeed = {
+          text: { ok: true, text: text, byteLength: pocEncodeUtf8(text).byteLength, rejectReason: '' },
+          image: null
+        };
+        this.previewClipboardSeed = seed;
+        this.previewPage = 'compose';
+        PocLog.append('preview', '剪贴板文本导入态注入（预览卡+摘要第三形态+发送使能）');
+        return;
+      }
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const width: number = 96;
+      const height: number = 64;
+      const pixels: ArrayBuffer = new ArrayBuffer(width * height * 4);
+      const view: Uint8Array = new Uint8Array(pixels);
+      for (let i = 0; i < width * height; i++) {
+        view[i * 4] = 138;
+        view[i * 4 + 1] = 99;
+        view[i * 4 + 2] = 244;
+        view[i * 4 + 3] = 255;
+      }
+      const options: image.InitializationOptions = {
+        size: { width: width, height: height },
+        pixelFormat: image.PixelMapFormat.RGBA_8888
+      };
+      const pixelMap: image.PixelMap = image.createPixelMapFromPixelsSync(pixels, options);
+      const packer: image.ImagePacker = image.createImagePacker();
+      const packing: image.PackingOption = { format: 'image/png', quality: 100 };
+      packer.packing(pixelMap, packing).then((packed: ArrayBuffer): void => {
+        const path: string = `${context.cacheDir}/preview-clipboard.png`;
+        const file: fs.File = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+        fs.writeSync(file.fd, packed);
+        fs.closeSync(file);
+        const size: number = fs.statSync(path).size;
+        const seed: ComposeClipboardSeed = {
+          text: null,
+          image: { ok: true, path: path, size: size, width: width, height: height, rejectReason: '' }
+        };
+        this.previewClipboardSeed = seed;
+        this.previewPage = 'compose';
+        PocLog.append('preview', `剪贴板图片导入态注入（PNG ${size} 字节落盘→预览卡缩略）`);
+      }).catch((err: Error): void => {
+        PocLog.append('preview', `剪贴板图片种子打包失败: ${err.message}`);
+      }).then(async (): Promise<void> => {
+        await packer.release();
+        await pixelMap.release();
+      });
+    });
+  }
+
+  /**
+   * S07 剪贴板完成态预览注入（开发验证面）：假写回态种子仅存自检台域——
+   * DoneNavParam.clipboard 携 kind+预览（文本样例截断/图片空预览），收向完成态。
+   * 产品 S07 零种子——写回完成态由 AppHost 真实写回事件簿记透传。
+   */
+  private injectDoneClipboard(kind: 'text' | 'image'): void {
+    this.ensurePreviewEngine().then((): void => {
+      const previewText: string = kind === 'text' ?
+        '剪贴板文本预览样例——收向写回完成后呈现于完成态扩展块，超长内容截断呈现。' : '';
+      const clipboard: DoneClipboardInfo = { kind: kind, previewText: previewText };
+      const param: DoneNavParam = {
+        direction: 'incoming',
+        outcome: 'completed',
+        peerAlias: 'Pixel 8',
+        failureReason: '',
+        fileCount: 1,
+        saved: [],
+        retry: null,
+        clipboard: clipboard
+      };
+      this.previewDoneParam = param;
+      this.previewPage = 'done';
+      PocLog.append('preview', `剪贴板完成态注入（${kind} 紫徽章+蓝对勾+扩展块）`);
+    });
+  }
+
+  /**
+   * 剪贴板写回事件注入（产品引擎真实事件总线）：clipboard:written:text 经文法
+   * 入 hub→AppHost hubHandler 前缀分发→前台应用内通知卡（回产品页观察 4.6s 消隐）。
+   */
+  private walkthroughClipboardWritten(): void {
+    const host: AppHost | null = AppHost.current();
+    if (host === null) {
+      PocLog.append('walkthrough', '产品总装未挂载');
+      return;
+    }
+    host.engineHub().emit(EventKind.TRANSFER_CHANGED, 'clipboard:written:text');
+    PocLog.append('walkthrough', '剪贴板写回事件注入 clipboard:written:text（回产品页观察通知卡）');
+  }
+
+  /**
+   * 剪贴板写回延迟注入（后台系统通知通道验证面）：4s 后 emit——点击后按 Home
+   * 退后台，事件落定时 foregroundValue=false→AppHost 走 NotifyGateway 系统通知
+   * （publishTransferResult 既有公开面）。仅自检台域验证用延迟。
+   */
+  private walkthroughClipboardWrittenDelayed(): void {
+    const host: AppHost | null = AppHost.current();
+    if (host === null) {
+      PocLog.append('walkthrough', '产品总装未挂载');
+      return;
+    }
+    setTimeout((): void => {
+      host.engineHub().emit(EventKind.TRANSFER_CHANGED, 'clipboard:written:text');
+      PocLog.append('walkthrough', '剪贴板写回延迟事件落定（后台态应走系统通知）');
+    }, 4000);
+    PocLog.append('walkthrough', '剪贴板写回延迟注入已起（4s 内按 Home 退后台验系统通知）');
+  }
+
+  /**
+   * Web 访客上传事件注入（产品引擎真实事件总线）：web:visitor:<ip>:uploaded:1
+   * 经文法入 hub→AppHost 前缀分发→前台 Web 请求通知卡（A 稿 5.7 文案例）。
+   */
+  private walkthroughWebVisitor(): void {
+    const host: AppHost | null = AppHost.current();
+    if (host === null) {
+      PocLog.append('walkthrough', '产品总装未挂载');
+      return;
+    }
+    host.engineHub().emit(EventKind.TRANSFER_CHANGED, 'web:visitor:192.168.1.50:uploaded:1');
+    PocLog.append('walkthrough', 'Web 访客事件注入 web:visitor:192.168.1.50:uploaded:1（回产品页观察通知卡）');
+  }
+
+  /**
+   * 分享回链 want 注入（文本分支）：经 AppHost.handleWantRoute 真实 want 路由
+   * （载荷键与 ShareReceiveAbility 写入同源）→compose 预置→S04 文本面板预填，
+   * 目标待选（回产品页观察预置呈现）。
+   */
+  private walkthroughShareText(): void {
+    const host: AppHost | null = AppHost.current();
+    if (host === null) {
+      PocLog.append('walkthrough', '产品总装未挂载');
+      return;
+    }
+    const parameters: Record<string, Object> = {};
+    parameters[WANT_ROUTE_KEY] = 'compose';
+    parameters[AIRLANE_SHARE_TEXT] = '系统分享回链文本样例——分享面板投递后预填于发送页文本面板，目标待选。';
+    host.handleWantRoute(parameters);
+    PocLog.append('walkthrough', '分享回链 want 注入（文本）→S04 文本面板预填（回产品页观察）');
+  }
+
+  /**
+   * 分享回链 want 注入（文件分支）：cacheDir 落演示文件（自检台域演示数据）→
+   * fileUri 转 URI 经 handleWantRoute→compose 预置→S04 文件面板 fs.stat 预选
+   * （默认勾选，回产品页观察预置呈现）。
+   */
+  private walkthroughShareFile(): void {
+    const host: AppHost | null = AppHost.current();
+    if (host === null) {
+      PocLog.append('walkthrough', '产品总装未挂载');
+      return;
+    }
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const path: string = `${context.cacheDir}/share-handoff-demo.txt`;
+    const file: fs.File = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+    fs.writeSync(file.fd, 'AirLane 分享回链文件载荷样例。');
+    fs.closeSync(file);
+    const uri: string = fileUri.getUriFromPath(path);
+    const parameters: Record<string, Object> = {};
+    parameters[WANT_ROUTE_KEY] = 'compose';
+    parameters[AIRLANE_SHARE_URIS] = uri;
+    host.handleWantRoute(parameters);
+    PocLog.append('walkthrough', `分享回链 want 注入（文件 ${uri}）→S04 文件面板预选（回产品页观察）`);
+  }
+
+  /**
+   * Web Ask 决策链 fake 上传流（C4 消费面走查）：经产品 53319 真实 HTTP 门卫链路——
+   * 开启分享+Ask 档→prepare-web-upload（合成 Web 对端未信任→AWAIT_DECISION 确认卡
+   * 挂起，回产品页接受）→接受后无 S06 导航（web- 前缀判别·停留当前页）→upload 定长
+   * body 推进→204 入史+访客通知卡。令牌仅入请求体/URL 不入日志（脱敏纪律）。
+   * 模拟器无真实浏览器对端，本注入态验路由行为（协议面结论挂真机）。
+   */
+  private async walkthroughWebAsk(): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    const host: AppHost | null = AppHost.current();
+    if (host === null || host.dispatch() === null) {
+      PocLog.append('walkthrough', '产品总装未挂载');
+      return;
+    }
+    this.busy = true;
+    const dispatch: AppDispatch = host.dispatch() as AppDispatch;
+    try {
+      if (!(dispatch.settings().webShare ?? false)) {
+        const outcome = await dispatch.toggleWebShare(true);
+        if (!outcome.ok) {
+          PocLog.append('walkthrough', `Web 分享开启失败: ${outcome.reason}`);
+          return;
+        }
+      }
+      dispatch.setGate(AccessGate.ASK);
+      const token: string = dispatch.settings().webShareToken ?? '';
+      const content: string = 'AirLane Web 访客 fake 上传流演示载荷（经门卫四档链路）。';
+      const bytes: Uint8Array = pocEncodeUtf8(content);
+      const prepBody: string = JSON.stringify({ fileName: 'web-visitor-demo.txt', size: bytes.byteLength, pin: token });
+      PocLog.append('walkthrough', 'Web Ask fake 上传流：prepare-web-upload 发出（Ask 档决策挂起，回产品页 60s 内接受确认卡）');
+      const prep: http.HttpResponse = await this.webAskRequest(
+        'http://127.0.0.1:53319/api/localsend/v2/prepare-web-upload', 'application/json', prepBody);
+      if (prep.responseCode !== 200) {
+        PocLog.append('walkthrough', `Web Ask prepare 拒绝/超时: ${prep.responseCode}（拒绝/超时入史）`);
+        return;
+      }
+      const resp: Record<string, Object> = JSON.parse(prep.result as string) as Record<string, Object>;
+      const sessionId: string = resp['sessionId'] as string;
+      const fileId: string = resp['fileId'] as string;
+      const uploadToken: string = resp['token'] as string;
+      PocLog.append('walkthrough', 'Web Ask 确认接受（无 S06 导航·停留当前页）→upload 推进');
+      const uploadUrl: string =
+        `http://127.0.0.1:53319/api/localsend/v2/upload?sessionId=${sessionId}&fileId=${fileId}&token=${uploadToken}`;
+      const up: http.HttpResponse = await this.webAskRequest(uploadUrl, 'application/octet-stream', bytes.buffer);
+      PocLog.append('walkthrough', `Web Ask fake 上传流完成: prepare=200 upload=${up.responseCode}（204=入史+访客通知卡）`);
+    } catch (err) {
+      PocLog.append('walkthrough', `Web Ask fake 上传流异常: ${(err as Error).message}`);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Web Ask fake 上传流 HTTP 请求（定长 body，Content-Length 由 http 模块自动附；超时窗覆盖 60s 决策）。 */
+  private async webAskRequest(url: string, contentType: string, body: string | ArrayBuffer): Promise<http.HttpResponse> {
+    const requester: http.HttpRequest = http.createHttp();
+    try {
+      const header: Record<string, string> = { 'Content-Type': contentType };
+      const options: http.HttpRequestOptions = {
+        method: http.RequestMethod.POST,
+        header: header,
+        extraData: body,
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 65000,
+        readTimeout: 65000
+      };
+      return await requester.request(url, options);
+    } finally {
+      requester.destroy();
+    }
   }
 
   build() {
@@ -1682,7 +2265,7 @@ struct PocDiscovery {
           .fontSize(12)
 
         Divider()
-        Text(`Web 分享 ${POC_WEB_SHARE_PORT}`).fontSize(14).fontWeight(FontWeight.Bold)
+        Text(`Web 分享 ${WEB_SHARE_PORT}`).fontSize(14).fontWeight(FontWeight.Bold)
         Row({ space: 8 }) {
           Button(this.webShareRunning ? 'Web 分享运行中' : '启动 Web 分享')
             .enabled(!this.webShareRunning)
@@ -1695,8 +2278,8 @@ struct PocDiscovery {
               this.stopWebShare();
             })
         }
-        Text(`明文 TCP 0.0.0.0:${POC_WEB_SHARE_PORT} · ` +
-          `${this.webShareRunning ? '任意路径回 200 文本页' : '未启动'}`)
+        Text(`明文 TCP 0.0.0.0:${WEB_SHARE_PORT} · ` +
+          `${this.webShareRunning ? '分享页/上传/下载路由' : '未启动'}`)
           .fontSize(12)
 
         Divider()
@@ -1746,10 +2329,64 @@ struct PocDiscovery {
           Button('推送服务卡片数据')
             .enabled(!this.busy)
             .onClick(() => {
-              this.runPocAction('服务卡片推送', (): Promise<void> => this.pushFormDemoData());
+              this.runPocAction('服务卡片推送', (): Promise<void> => this.pushFormCardData());
             })
         }
         Text('实况窗 1s 节流·100% 立即发 · 长时任务 DATA_TRANSFER · 卡片 2x2/2x4 桌面添加后推送')
+          .fontSize(12)
+
+        Divider()
+        Text('卡片预览（2×2 / 2×4 产品卡渲染验证面）').fontSize(14).fontWeight(FontWeight.Bold)
+        Row({ space: 8 }) {
+          Button('零数据态')
+            .onClick(() => {
+              this.injectCardPreview(false);
+            })
+          Button('样例数据态')
+            .onClick(() => {
+              this.injectCardPreview(true);
+            })
+        }
+        Row({ space: 12 }) {
+          Column() {
+            ServiceCard2x2()
+          }
+          .width(160)
+          .height(160)
+          .borderRadius(16)
+          .clip(true)
+          Column() {
+            ServiceCard2x4()
+          }
+          .width(340)
+          .height(160)
+          .borderRadius(16)
+          .clip(true)
+        }
+        Text('卡片宿主模拟器不拉起（FormExtension 平台缺陷）——桌面添加与点按回链挂真机')
+          .fontSize(12)
+
+        Divider()
+        Text('一多断点注入（回产品页目验 sm/md/lg 三态）').fontSize(14).fontWeight(FontWeight.Bold)
+        Row({ space: 8 }) {
+          Button('sm')
+            .onClick(() => {
+              this.injectBreakpoint('sm');
+            })
+          Button('md')
+            .onClick(() => {
+              this.injectBreakpoint('md');
+            })
+          Button('lg')
+            .onClick(() => {
+              this.injectBreakpoint('lg');
+            })
+          Button('跟随窗口')
+            .onClick(() => {
+              this.injectBreakpoint('');
+            })
+        }
+        Text('md 分栏 S01/S08 联动+S02 筛选右栏 · lg 侧边页签+全屏流限宽 ≤600vp · 往返切换态保持')
           .fontSize(12)
 
         Divider()
@@ -1778,7 +2415,47 @@ struct PocDiscovery {
               this.walkthroughOutbound();
             })
         }
+        Row({ space: 8 }) {
+          Button('剪贴板写回事件注入')
+            .enabled(!this.busy)
+            .onClick(() => {
+              this.walkthroughClipboardWritten();
+            })
+          Button('Web访客事件注入')
+            .enabled(!this.busy)
+            .onClick(() => {
+              this.walkthroughWebVisitor();
+            })
+        }
+        Row({ space: 8 }) {
+          Button('剪贴板延迟注入(后台)')
+            .enabled(!this.busy)
+            .onClick(() => {
+              this.walkthroughClipboardWrittenDelayed();
+            })
+        }
+        Row({ space: 8 }) {
+          Button('分享回链(文本)')
+            .enabled(!this.busy)
+            .onClick(() => {
+              this.walkthroughShareText();
+            })
+          Button('分享回链(文件)')
+            .enabled(!this.busy)
+            .onClick(() => {
+              this.walkthroughShareFile();
+            })
+        }
+        Row({ space: 8 }) {
+          Button('Web Ask fake上传流')
+            .enabled(!this.busy)
+            .onClick(() => {
+              this.walkthroughWebAsk();
+            })
+        }
         Text('经 AppHost 真实 UI 决策桥/引擎事件总线/dispatch 面注入 · 回产品页观察呈现 · PIN 值不入日志')
+          .fontSize(12)
+        Text('分享回链经 handleWantRoute 真实 want 路由→S04 预置 · Web Ask 经产品 53319 真实 HTTP 门卫链路（接受后无 S06 导航·上传推进）')
           .fontSize(12)
 
         Divider()
@@ -1844,7 +2521,7 @@ struct PocDiscovery {
         Text(`截图监视 ${this.screenshotRunning ? '运行中' : '未启动'} · 排除规则 ${this.screenshotExcludeCount} 条 · ` +
           `最近命中 ${this.lastScreenshotHit === '' ? '无' : this.lastScreenshotHit}`)
           .fontSize(12)
-        Text('剪贴板前台会话级·抑制门 500ms·64MB 预检 · 截图启动前申请 READ_IMAGEVIDEO+媒体库根订阅+新鲜度窗 60s（粒度/延迟实测后置）')
+        Text('剪贴板读写·64MB 预检·抑制/去重门在 runtime 写回编排 · 截图启动前申请 READ_IMAGEVIDEO+媒体库根订阅+新鲜度窗 60s（粒度/延迟/后台挂真机实测）')
           .fontSize(12)
 
         Divider()
@@ -1861,12 +2538,13 @@ struct PocDiscovery {
               this.runPocAction('QR 生成', (): Promise<void> => this.generateQr());
             })
         }
-        if (this.qrPixelMap !== null) {
-          Image(this.qrPixelMap)
-            .width(200)
-            .height(200)
-            .objectFit(ImageFit.Contain)
-        }
+        Canvas(this.qrContext)
+          .width(200)
+          .height(200)
+          .onReady((): void => {
+            this.qrCanvasReady = true;
+            this.drawQr();
+          })
         Text(this.qrUrl === '' ? 'QR 未生成' : `${this.qrUrl} · ${this.qrInfo}`)
           .fontSize(12)
         Row({ space: 8 }) {
@@ -1881,18 +2559,8 @@ struct PocDiscovery {
               this.runPocAction('分享文件', (): Promise<void> => this.shareFileToPanel());
             })
         }
-        Row({ space: 8 }) {
-          Button(`刷新待发送(${this.sharePendingCount})`)
-            .onClick(() => {
-              this.refreshSharePending();
-            })
-          Button('清空待发送')
-            .onClick(() => {
-              this.clearSharePending();
-            })
-        }
-        Text('接收侧 ShareExtensionAbility 三载荷分流 · 发起侧隐式 Want sendData · ' +
-          'QR @ohos/qr-code-generator(MIT)（面板呈现/富类型差异/真机回链实测后置）')
+        Text('接收侧 ShareExtensionAbility 三载荷分流+主应用回链（授读转发） · 发起侧隐式 Want sendData · ' +
+          'QR @ohos/qr-code-generator(MIT)（面板呈现/富类型差异/回链授读链挂真机实证）')
           .fontSize(12)
 
         Divider()
@@ -2027,6 +2695,21 @@ struct PocDiscovery {
             })
         }
         Row({ space: 8 }) {
+          Button('种子截图排除')
+            .enabled(this.previewEngineReady)
+            .onClick(() => {
+              this.seedScreenshotExcluded();
+            })
+          Button(`揭示桩:${this.previewRevealOutcome}`)
+            .enabled(this.previewEngineReady)
+            .onClick(() => {
+              this.previewRevealOutcome = this.previewRevealOutcome === 'opened' ?
+                'fellBackToManager' : (this.previewRevealOutcome === 'fellBackToManager' ?
+                  'unavailable' : 'opened');
+              PocLog.append('preview', `揭示结果桩切换 ${this.previewRevealOutcome}`);
+            })
+        }
+        Row({ space: 8 }) {
           Button('S03 设置页')
             .onClick(() => {
               this.openPreviewPage('settings');
@@ -2035,6 +2718,52 @@ struct PocDiscovery {
             .enabled(this.previewEngineReady)
             .onClick(() => {
               this.seedPeerPin();
+            })
+          Button('种子Web分享开')
+            .enabled(this.previewEngineReady)
+            .onClick(() => {
+              this.seedWebShare();
+            })
+        }
+        Row({ space: 8 }) {
+          Button('种子授权目录')
+            .enabled(this.previewEngineReady)
+            .onClick(() => {
+              this.seedDownloadDir();
+            })
+        }
+        Row({ space: 8 }) {
+          Button('S04 剪贴板文本态')
+            .onClick(() => {
+              this.injectClipboardPreview('text');
+            })
+          Button('S04 剪贴板图片态')
+            .onClick(() => {
+              this.injectClipboardPreview('image');
+            })
+        }
+        Row({ space: 8 }) {
+          Button('S07 剪贴板文本态')
+            .onClick(() => {
+              this.injectDoneClipboard('text');
+            })
+          Button('S07 剪贴板图片态')
+            .onClick(() => {
+              this.injectDoneClipboard('image');
+            })
+        }
+        Row({ space: 8 }) {
+          Button('S04 剪贴板未导入态')
+            .onClick(() => {
+              this.injectClipboardPreview('empty');
+            })
+          Button('S10 规则屏')
+            .onClick(() => {
+              this.openPreviewPage('rules');
+            })
+          Button('S11 Web 分享屏')
+            .onClick(() => {
+              this.openPreviewPage('webshare');
             })
         }
         Row({ space: 8 }) {
@@ -2212,8 +2941,12 @@ struct PocDiscovery {
           receiveSessionId: this.previewReceiveSessionId,
           receiveRequest: this.previewReceiveRace ? null : this.previewRequest,
           savedRef: this.previewSavedRef,
+          clipboardSeed: this.previewClipboardSeed,
+          doneParam: this.previewDoneParam,
           onExit: (): void => {
             this.previewPage = '';
+            this.previewClipboardSeed = null;
+            this.previewDoneParam = null;
           },
           onAdvanceReceive: (): void => {
             this.advanceReceive();

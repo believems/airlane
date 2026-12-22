@@ -1,7 +1,8 @@
 /**
  * S01 设备首页（tab=home）：强调型标题头（大标题+副题+刷新钮）→本机身份卡
- * （渐变头像+别名+机型+改名 chip）→快捷操作行（多选群发单钮，单目标发送经
- * 设备行点击承载）→在线设备节（计数+设备卡列表：收藏置顶/离线 62% 透明沉底，
+ * （渐变头像+别名+机型+改名 chip）→快捷操作行 4 钮（多选群发/服务卡片 guide
+ * 半模态/系统分享最近接收文件 P5/Web 分享 push S11；单目标发送经设备行点击承载）
+ * →在线设备节（计数+设备卡列表：收藏置顶/离线 62% 透明沉底，
  * online 判定=快照投影 PEER_ONLINE_TIMEOUT_MS 单源）→空态卡（重新扫描/手动
  * 添加双 chip）→引擎错误行（容错呈现）→页脚门卫摘要。
  * 多选模式底部浮出 selbar（已选 N 台+取消+发送）；下拉刷新=快照重建（D10）。
@@ -10,15 +11,19 @@
  */
 import { common } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
+import { fileUri } from '@kit.CoreFileKit';
 import { AppViewModel } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
 import { HomeViewModel, sortedPeerViews, manualPeerInputError } from '../ui/viewmodel/HomeViewModel';
 import { ComposeNavParam, DeviceDetailNavParam } from '../ui/viewmodel/NavParams';
 import { PeerView } from '../runtime/Snapshot';
 import { ManualPeerOutcome } from '../runtime/EngineRuntime';
+import { HistoryEntryRecord } from '../core/history/HistoryPrune';
+import { ShareOutGateway } from '../netstack/ShareOutGateway';
 import { AccessGate } from '../core/security/AccessPolicy';
 import { DeviceCard } from '../ui/components/DeviceCard';
 import { RenameSheet } from '../ui/components/RenameSheet';
+import { SheetHandle } from '../ui/components/SheetHandle';
 import { TokenColorMode, tokenColor, brandGradientColors,
   RADIUS_CARD, RADIUS_ICON, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
   SCREEN_MARGIN_H, SCREEN_MARGIN_TOP, SPACE_28,
@@ -32,11 +37,17 @@ export struct HomePage {
   @Param dispatch: AppDispatch | null = null;
   @Param navStack: NavPathStack | null = null;
   @Param mode: TokenColorMode = 'light';
+  /** md/lg 分栏左主栏态：设备行选中高亮联动右栏详情（S01/S08 联动消费面）。 */
+  @Param splitMode: boolean = false;
   @Local vm: HomeViewModel = new HomeViewModel();
+  /** 分栏态当前右栏详情设备指纹（info 点击登记，选中行高亮源）。 */
+  @Local activeDetailFp: string = '';
   @Local manualAddress: string = '';
   @Local manualPort: string = '53317';
   @Local manualFingerprint: string = '';
   @Local manualTried: boolean = false;
+  /** 服务卡片 guide 半模态挂起（应用不代系统添加卡片——桌面长按图标添加说明）。 */
+  @Local cardGuideVisible: boolean = false;
 
   aboutToAppear(): void {
     if (this.model.snapshot === null && this.dispatch !== null) {
@@ -114,6 +125,39 @@ export struct HomePage {
     }
   }
 
+  /**
+   * 系统分享最近接收文件（P5）：快照 history 最新收向 completed 且 sourcePath
+   * 在位的记录→ShareOutGateway 隐式 Want 分享（沙箱路径转 fileUri，授权目录
+   * URI 直传）；无记录 Toast 引导。分享面板实际呈现真机实证校准。
+   */
+  private shareRecentReceived(): void {
+    const snapshot = this.model.snapshot;
+    const history: HistoryEntryRecord[] = snapshot !== null ? snapshot.history : [];
+    let latest: HistoryEntryRecord | null = null;
+    for (const record of history) {
+      if (record.direction !== 'incoming' || record.terminalState !== 'completed' ||
+        (record.sourcePath ?? '') === '') {
+        continue;
+      }
+      if (latest === null || record.finishedAtMs > latest.finishedAtMs) {
+        latest = record;
+      }
+    }
+    if (latest === null) {
+      this.toast($r('app.string.home_share_empty'));
+      return;
+    }
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const path: string = latest.sourcePath ?? '';
+    const uri: string = path.startsWith('file://') ? path : fileUri.getUriFromPath(path);
+    const fileType: string = latest.fileType ?? '';
+    const gateway: ShareOutGateway = new ShareOutGateway(context, (): void => {});
+    gateway.shareFiles([uri], fileType !== '' ? fileType : 'application/octet-stream')
+      .catch((err: Error): void => {
+        this.model.enqueueToast(localeStringFormat(context, $r('app.string.home_share_failed'), err.message));
+      });
+  }
+
   /** 设备行点击：多选=勾选（离线不可选）；常态=在线进 S04 单目标/离线 Toast。 */
   private onPeerTap(peer: PeerView): void {
     if (this.vm.multiSelect) {
@@ -133,6 +177,7 @@ export struct HomePage {
 
   private onPeerInfo(peer: PeerView): void {
     const param: DeviceDetailNavParam = { fingerprint: peer.fingerprint };
+    this.activeDetailFp = peer.fingerprint;
     if (this.navStack !== null) {
       this.navStack.pushPath({ name: 'DeviceDetailPage', param: param });
     }
@@ -262,11 +307,7 @@ export struct HomePage {
         })
 
       Column({ space: SPACE_12 }) {
-        Row()
-          .width(36)
-          .height(4)
-          .borderRadius(2)
-          .backgroundColor(tokenColor('groupBackground', this.mode))
+        SheetHandle({ mode: this.mode })
 
         Column({ space: SPACE_4 }) {
           Text($r('app.string.home_manual_title'))
@@ -339,6 +380,55 @@ export struct HomePage {
             })
         }
         .width('100%')
+      }
+      .width('100%')
+      .padding({ left: SPACE_16, right: SPACE_16, top: SPACE_8, bottom: SPACE_16 + SPACE_8 })
+      .borderRadius({ topLeft: 32, topRight: 32 })
+      .backgroundColor(tokenColor('cardBackground', this.mode))
+      .backgroundBlurStyle(MATERIAL_SHEET)
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  /** 服务卡片 guide 半模态（桌面长按图标添加说明——应用不代系统添加卡片如实）。 */
+  @Builder
+  cardGuideSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(SCRIM_COLOR)
+        .onClick(() => {
+          this.cardGuideVisible = false;
+        })
+
+      Column({ space: SPACE_12 }) {
+        SheetHandle({ mode: this.mode })
+
+        Column({ space: SPACE_4 }) {
+          Text($r('app.string.home_card_guide_title'))
+            .fontSize(18)
+            .fontWeight(700)
+            .fontColor(tokenColor('textPrimary', this.mode))
+          Text($r('app.string.home_card_guide_body'))
+            .fontSize(FONT_BODY)
+            .fontColor(tokenColor('textSecondary', this.mode))
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        Button($r('app.string.confirm_ok'))
+          .width('100%')
+          .height(44)
+          .borderRadius(RADIUS_BUTTON)
+          .backgroundColor(tokenColor('brand', this.mode))
+          .fontColor(Color.White)
+          .fontSize(FONT_BODY)
+          .onClick(() => {
+            this.cardGuideVisible = false;
+          })
       }
       .width('100%')
       .padding({ left: SPACE_16, right: SPACE_16, top: SPACE_8, bottom: SPACE_16 + SPACE_8 })
@@ -472,6 +562,20 @@ export struct HomePage {
                 (): void => {
                   this.vm.enterMultiSelect();
                 })
+              this.quickButton($r('sys.symbol.rectangle_stack'), $r('app.string.home_quick_card'),
+                (): void => {
+                  this.cardGuideVisible = true;
+                })
+              this.quickButton($r('sys.symbol.share'), $r('app.string.home_quick_share'),
+                (): void => {
+                  this.shareRecentReceived();
+                })
+              this.quickButton($r('sys.symbol.link'), $r('app.string.home_quick_web'),
+                (): void => {
+                  if (this.navStack !== null) {
+                    this.navStack.pushPath({ name: 'WebSharePage' });
+                  }
+                })
             }
             .width('100%')
 
@@ -518,6 +622,9 @@ export struct HomePage {
                       }
                       .layoutWeight(1)
                       .opacity(peer.online ? 1 : 0.62)
+                      .borderRadius(RADIUS_CARD)
+                      .backgroundColor(this.splitMode && this.activeDetailFp === peer.fingerprint ?
+                        tokenColor('selected', this.mode) : Color.Transparent)
                     }
                     .width('100%')
                     .alignItems(VerticalAlign.Center)
@@ -596,6 +703,10 @@ export struct HomePage {
 
       if (this.vm.manualVisible) {
         this.manualSheet()
+      }
+
+      if (this.cardGuideVisible) {
+        this.cardGuideSheet()
       }
     }
     .width('100%')

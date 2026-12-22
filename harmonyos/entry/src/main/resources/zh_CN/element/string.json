@@ -13,28 +13,48 @@
       "value": "AirLane"
     },
     {
-      "name": "PocFormAbility_label",
+      "name": "FormAbility_label",
       "value": "AirLane 服务卡片"
     },
     {
-      "name": "PocFormAbility_desc",
-      "value": "AirLane PoC 服务卡片提供方"
+      "name": "FormAbility_desc",
+      "value": "AirLane 服务卡片提供方"
     },
     {
-      "name": "PocCard2x2_display_name",
+      "name": "widget_card_display_2x2",
       "value": "AirLane 2x2"
     },
     {
-      "name": "PocCard2x2_desc",
+      "name": "widget_card_desc_2x2",
       "value": "在线设备数与最近传输"
     },
     {
-      "name": "PocCard2x4_display_name",
+      "name": "widget_card_display_2x4",
       "value": "AirLane 2x4"
     },
     {
-      "name": "PocCard2x4_desc",
+      "name": "widget_card_desc_2x4",
       "value": "设备速发与最近传输"
+    },
+    {
+      "name": "widget_quick_send",
+      "value": "设备速发"
+    },
+    {
+      "name": "widget_recent",
+      "value": "最近传输"
+    },
+    {
+      "name": "widget_no_device",
+      "value": "暂无在线设备"
+    },
+    {
+      "name": "widget_no_recent",
+      "value": "暂无传输"
+    },
+    {
+      "name": "widget_online_count",
+      "value": "在线设备 %d 台"
     },
     {
       "name": "poc_read_media_reason",
@@ -46,7 +66,39 @@
     },
     {
       "name": "share_extension_desc",
-      "value": "AirLane 传输 PoC 接收分享文本与文件"
+      "value": "AirLane 接收分享文本与文件"
+    },
+    {
+      "name": "share_landing_title",
+      "value": "AirLane 收到分享"
+    },
+    {
+      "name": "share_landing_kind_text",
+      "value": "文本"
+    },
+    {
+      "name": "share_landing_kind_single_uri",
+      "value": "单文件"
+    },
+    {
+      "name": "share_landing_kind_multi_uri",
+      "value": "多文件"
+    },
+    {
+      "name": "share_landing_kind_empty",
+      "value": "空载荷"
+    },
+    {
+      "name": "share_landing_summary",
+      "value": "文本 %1$d 字符 · 文件 %2$d 个"
+    },
+    {
+      "name": "share_landing_handoff_note",
+      "value": "已在 AirLane 打开发送选择流"
+    },
+    {
+      "name": "share_landing_empty_note",
+      "value": "载荷为空，未发起发送"
     },
     {
       "name": "app_name",
@@ -1002,11 +1054,11 @@
     },
     {
       "name": "liveview_receiving",
-      "value": "接收中"
+      "value": "正在接收"
     },
     {
       "name": "liveview_sending",
-      "value": "发送中"
+      "value": "批次发送中"
     },
     {
       "name": "liveview_receiving_progress",
@@ -1043,6 +1095,390 @@
     {
       "name": "peer_pin_cancel_toast",
       "value": "已取消发送"
+    },
+    {
+      "name": "compose_tab_clipboard",
+      "value": "剪贴板"
+    },
+    {
+      "name": "clipboard_paste_import_text",
+      "value": "粘贴导入文本"
+    },
+    {
+      "name": "clipboard_paste_import_image",
+      "value": "粘贴导入图片"
+    },
+    {
+      "name": "clipboard_auth_hint",
+      "value": "读取剪贴板需系统授权 · 仅在你点按导入时读取"
+    },
+    {
+      "name": "clipboard_preview_label_txt",
+      "value": "clipboard.txt"
+    },
+    {
+      "name": "clipboard_preview_label_png",
+      "value": "clipboard.png"
+    },
+    {
+      "name": "clipboard_too_large",
+      "value": "剪贴板内容超过 64MB 上限，未导入"
+    },
+    {
+      "name": "clipboard_empty",
+      "value": "剪贴板为空"
+    },
+    {
+      "name": "clipboard_mime_mismatch",
+      "value": "剪贴板内容与所选类型不符"
+    },
+    {
+      "name": "clipboard_unavailable",
+      "value": "剪贴板服务不可用"
+    },
+    {
+      "name": "clipboard_import_failed",
+      "value": "导入失败：%s"
+    },
+    {
+      "name": "clipboard_kind_text",
+      "value": "文本"
+    },
+    {
+      "name": "clipboard_kind_image",
+      "value": "图片"
+    },
+    {
+      "name": "compose_summary_clipboard",
+      "value": "剪贴板 · %s · %s"
+    },
+    {
+      "name": "compose_summary_clipboard_empty",
+      "value": "剪贴板 · 未导入"
+    },
+    {
+      "name": "rules_title",
+      "value": "截图排除规则"
+    },
+    {
+      "name": "rules_add",
+      "value": "添加"
+    },
+    {
+      "name": "rules_add_hint",
+      "value": "glob 模式（* 任意字符 · ? 单字符）"
+    },
+    {
+      "name": "rules_empty",
+      "value": "零规则 = 全部截图发送（向后兼容默认）"
+    },
+    {
+      "name": "rules_note",
+      "value": "glob 通配：* 任意字符、? 单字符，整文件名匹配大小写不敏感；命中规则的截图跳过发送并记一笔活动（历史可见）。"
+    },
+    {
+      "name": "rules_note_star_rules_all",
+      "value": "单条 * 规则匹配所有文件名 = 事实关停截图自动发送。"
+    },
+    {
+      "name": "rules_duplicate",
+      "value": "规则已存在"
+    },
+    {
+      "name": "rules_added",
+      "value": "规则已添加"
+    },
+    {
+      "name": "rules_delete",
+      "value": "删除"
+    },
+    {
+      "name": "rules_sample_screenshot",
+      "value": "Screenshot*"
+    },
+    {
+      "name": "rules_sample_screen_snapshot",
+      "value": "屏幕快照*"
+    },
+    {
+      "name": "rules_sample_cleanshot",
+      "value": "*CleanShot*"
+    },
+    {
+      "name": "rules_sample_snipaste",
+      "value": "*Snipaste*"
+    },
+    {
+      "name": "rules_sample_scr_wildcard",
+      "value": "Scr??nshot*"
+    },
+    {
+      "name": "rules_sample_private",
+      "value": "*私人*"
+    },
+    {
+      "name": "webshare_title",
+      "value": "Web 分享"
+    },
+    {
+      "name": "webshare_status_on",
+      "value": "分享进行中"
+    },
+    {
+      "name": "webshare_status_off",
+      "value": "已停止"
+    },
+    {
+      "name": "webshare_status_note_plain_http",
+      "value": "明文 HTTP · 端口 53319 · 与主传输服务独立"
+    },
+    {
+      "name": "webshare_status_note_stopped",
+      "value": "监听已停止 · 端口已释放 · 开启后重绑"
+    },
+    {
+      "name": "webshare_link_label",
+      "value": "分享链接"
+    },
+    {
+      "name": "webshare_copy",
+      "value": "复制"
+    },
+    {
+      "name": "webshare_copied",
+      "value": "链接已复制"
+    },
+    {
+      "name": "webshare_qr_hint",
+      "value": "可扫出真实链接"
+    },
+    {
+      "name": "webshare_qr_empty",
+      "value": "链接不可用 · 开启分享并组网后生成二维码"
+    },
+    {
+      "name": "webshare_pin_toggle",
+      "value": "访问口令"
+    },
+    {
+      "name": "webshare_pin_on_note",
+      "value": "链接携带 8 位访问令牌 · 免输口令"
+    },
+    {
+      "name": "webshare_pin_off_note",
+      "value": "局域网访客免口令直传"
+    },
+    {
+      "name": "webshare_pin_off_confirm_title",
+      "value": "关闭访问口令？"
+    },
+    {
+      "name": "webshare_pin_off_confirm_body",
+      "value": "关闭后链接变为裸地址，局域网访客可免口令直接上传（仍经接收门卫裁决）。"
+    },
+    {
+      "name": "webshare_pin_enabled",
+      "value": "访问口令已开启"
+    },
+    {
+      "name": "webshare_pin_disabled",
+      "value": "访问口令已关闭"
+    },
+    {
+      "name": "webshare_started",
+      "value": "分享监听已开启"
+    },
+    {
+      "name": "webshare_stopped",
+      "value": "分享监听已停止"
+    },
+    {
+      "name": "webshare_toggle_failed",
+      "value": "启停失败：%s"
+    },
+    {
+      "name": "webshare_note",
+      "value": "Web 分享为独立明文 HTTP 服务（浏览器兼容形态）；访客上传经接收门卫裁决，错口令/错令牌 3 次锁定 60 秒。"
+    },
+    {
+      "name": "home_quick_card",
+      "value": "服务卡片"
+    },
+    {
+      "name": "home_quick_share",
+      "value": "系统分享"
+    },
+    {
+      "name": "home_quick_web",
+      "value": "Web 分享"
+    },
+    {
+      "name": "home_card_guide_title",
+      "value": "添加桌面服务卡片"
+    },
+    {
+      "name": "home_card_guide_body",
+      "value": "在桌面长按 AirLane 图标，弹出菜单中选择「服务卡片」即可添加到桌面。应用不能代替系统添加卡片。"
+    },
+    {
+      "name": "home_share_empty",
+      "value": "暂无可分享文件"
+    },
+    {
+      "name": "home_share_failed",
+      "value": "分享发起失败：%s"
+    },
+    {
+      "name": "detail_conn_webshare",
+      "value": "Web 分享"
+    },
+    {
+      "name": "settings_clipboard_group",
+      "value": "剪贴板同步"
+    },
+    {
+      "name": "settings_clipboard_text",
+      "value": "文本同步"
+    },
+    {
+      "name": "settings_clipboard_image",
+      "value": "图片同步"
+    },
+    {
+      "name": "settings_clipboard_target",
+      "value": "目标设备"
+    },
+    {
+      "name": "settings_clipboard_note",
+      "value": "收向剪贴板负载仅来自配对受信任目标时自动写回；发向经发送页「粘贴导入」用户可见交互，不做静默后台读取。"
+    },
+    {
+      "name": "settings_screenshot_group",
+      "value": "截图监视"
+    },
+    {
+      "name": "settings_screenshot_watch",
+      "value": "监视新截图"
+    },
+    {
+      "name": "settings_screenshot_target",
+      "value": "目标设备"
+    },
+    {
+      "name": "settings_screenshot_rules",
+      "value": "排除规则"
+    },
+    {
+      "name": "settings_screenshot_note",
+      "value": "自动发送仅发往唯一受信任在线设备；命中排除规则的截图跳过并记一笔活动（历史可见）。"
+    },
+    {
+      "name": "settings_web_group",
+      "value": "Web 分享"
+    },
+    {
+      "name": "settings_web_toggle",
+      "value": "分享监听"
+    },
+    {
+      "name": "settings_web_pin",
+      "value": "访问口令"
+    },
+    {
+      "name": "settings_web_link_entry",
+      "value": "分享链接与二维码"
+    },
+    {
+      "name": "settings_web_off_confirm_title",
+      "value": "关闭 Web 分享？"
+    },
+    {
+      "name": "settings_web_off_confirm_body",
+      "value": "停止监听并释放 53319 端口，访客将无法继续上传与下载，再次开启后重绑。"
+    },
+    {
+      "name": "settings_target_unselected",
+      "value": "未选择"
+    },
+    {
+      "name": "settings_download_dir",
+      "value": "下载目录"
+    },
+    {
+      "name": "settings_download_dir_current",
+      "value": "沙箱 Download/AirLane"
+    },
+    {
+      "name": "settings_download_dir_reactivate",
+      "value": "待激活"
+    },
+    {
+      "name": "settings_download_dir_hint",
+      "value": "目录授权已持久化 · 重启后需激活 · 点按重新授权"
+    },
+    {
+      "name": "settings_download_dir_pick_hint",
+      "value": "当前为沙箱目录 · 点按选取授权目录"
+    },
+    {
+      "name": "settings_download_dir_busy",
+      "value": "授权处理中…"
+    },
+    {
+      "name": "settings_download_dir_activated",
+      "value": "目录授权已激活"
+    },
+    {
+      "name": "settings_download_dir_fallback",
+      "value": "授权激活失败，已回退沙箱目录兜底（文件不丢失）"
+    },
+    {
+      "name": "clipboard_badge_written",
+      "value": "已写入剪贴板"
+    },
+    {
+      "name": "clipboard_preview_label",
+      "value": "文本预览"
+    },
+    {
+      "name": "clipboard_image_paste_hint",
+      "value": "已写入剪贴板，可在其他应用粘贴"
+    },
+    {
+      "name": "notify_clipboard_title",
+      "value": "剪贴板"
+    },
+    {
+      "name": "notify_web_request_title",
+      "value": "Web 分享请求"
+    },
+    {
+      "name": "notify_web_request_format",
+      "value": "访客 %s 上传了 %d 个文件（经门卫裁决）"
+    },
+    {
+      "name": "notice_action_view",
+      "value": "查看"
+    },
+    {
+      "name": "history_reveal_open",
+      "value": "已打开"
+    },
+    {
+      "name": "history_reveal_locate",
+      "value": "已在文件管理器定位"
+    },
+    {
+      "name": "history_reveal_unavailable",
+      "value": "源文件不可用"
+    },
+    {
+      "name": "history_retry_unavailable_peer",
+      "value": "对端不在设备表或源不可得，重试不可用"
+    },
+    {
+      "name": "history_screenshot_excluded",
+      "value": "截图监视 · 命中排除规则"
     }
   ]
 }

@@ -1,10 +1,10 @@
 {
   "forms": [
     {
-      "name": "PocCard2x2",
-      "displayName": "$string:PocCard2x2_display_name",
-      "description": "$string:PocCard2x2_desc",
-      "src": "./ets/widget/pages/PocCard2x2.ets",
+      "name": "ServiceCard2x2",
+      "displayName": "$string:widget_card_display_2x2",
+      "description": "$string:widget_card_desc_2x2",
+      "src": "./ets/widget/pages/ServiceCard2x2.ets",
       "uiSyntax": "arkts",
       "window": {
         "designWidth": 720,
@@ -22,10 +22,10 @@
       ]
     },
     {
-      "name": "PocCard2x4",
-      "displayName": "$string:PocCard2x4_display_name",
-      "description": "$string:PocCard2x4_desc",
-      "src": "./ets/widget/pages/PocCard2x4.ets",
+      "name": "ServiceCard2x4",
+      "displayName": "$string:widget_card_display_2x4",
+      "description": "$string:widget_card_desc_2x4",
+      "src": "./ets/widget/pages/ServiceCard2x4.ets",
       "uiSyntax": "arkts",
       "window": {
         "designWidth": 720,

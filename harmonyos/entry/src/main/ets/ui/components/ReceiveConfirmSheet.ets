@@ -8,6 +8,7 @@
  */
 import { IncomingRequest } from '../../policy/IncomingTransferHandler';
 import { FileMetadata } from '../../core/transfer/ProtocolMessages';
+import { SheetHandle } from './SheetHandle';
 import { TokenColorMode, tokenColor, deviceTypeTint, fileTypeTint,
   RADIUS_SHEET, RADIUS_CARD, RADIUS_ICON, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
   FONT_TITLE_SECONDARY, FONT_TITLE_SECONDARY_WEIGHT, FONT_CARD_TITLE, FONT_CARD_TITLE_WEIGHT,
@@ -124,11 +125,7 @@ export struct ReceiveConfirmSheet {
         })
 
       Column({ space: SPACE_12 }) {
-        Row()
-          .width(36)
-          .height(4)
-          .borderRadius(2)
-          .backgroundColor(tokenColor('groupBackground', this.mode))
+        SheetHandle({ mode: this.mode })
 
         Column({ space: SPACE_4 }) {
           Text($r('app.string.receive_confirm_title'))

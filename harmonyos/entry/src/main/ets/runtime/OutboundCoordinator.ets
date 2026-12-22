@@ -351,7 +351,7 @@ export class OutboundCoordinator {
     this.driveToTransferring(machine);
     machine.finishCompleted();
     const entries: HistoryEntryRecord[] = historyEntriesFromOutbound(session.spec, session.spec.files,
-      'completed', '', this.clock());
+      'completed', '', this.clock(), session.fileSources);
     this.finishAndRemove(session, entries, this.resultFor(machine.sessionId(), true, ''));
   }
 
@@ -377,7 +377,7 @@ export class OutboundCoordinator {
     const machine: TransferMachine = session.machine;
     machine.finishFailed(failureCode);
     const entries: HistoryEntryRecord[] = historyEntriesFromOutbound(session.spec, session.spec.files,
-      'failed', failureCode, this.clock());
+      'failed', failureCode, this.clock(), session.fileSources);
     this.finishAndRemove(session, entries, this.resultFor(machine.sessionId(), false, failureCode));
     if (isRetryableFailure(failureCode)) {
       const entry: RetrySpecEntry = { spec: session.spec, fileSources: session.fileSources, failureCode: failureCode };
@@ -390,7 +390,7 @@ export class OutboundCoordinator {
     const machine: TransferMachine = session.machine;
     machine.finishCancelled();
     const entries: HistoryEntryRecord[] = historyEntriesFromOutbound(session.spec, session.spec.files,
-      'cancelled', reason, this.clock());
+      'cancelled', reason, this.clock(), session.fileSources);
     this.finishAndRemove(session, entries, this.resultFor(machine.sessionId(), false, 'cancelled'));
   }
 
@@ -501,10 +501,13 @@ export class OutboundCoordinator {
 
 /**
  * 出站终态→历史记录映射纯函数：每文件一条 outgoing 记录，对端身份取 spec
- * 目标指纹/别名。与接收侧 historyEntriesFromIncoming 同构分置。
+ * 目标指纹/别名；源路径=fileSources[fileId]（缺映射键 ''），fileType 透传
+ * FileMetadata——发向失败记录重试规格经设备表重建的持久化输入（D7 甲）。
+ * 与接收侧 historyEntriesFromIncoming 同构分置。
  */
 export function historyEntriesFromOutbound(spec: OutboundSpec, files: FileMetadata[],
-  terminalState: string, reason: string, finishedAtMs: number): HistoryEntryRecord[] {
+  terminalState: string, reason: string, finishedAtMs: number,
+  fileSources: Record<string, string> = {}): HistoryEntryRecord[] {
   const records: HistoryEntryRecord[] = [];
   for (const file of files) {
     const record: HistoryEntryRecord = {
@@ -515,7 +518,9 @@ export function historyEntriesFromOutbound(spec: OutboundSpec, files: FileMetada
       size: file.size,
       finishedAtMs: finishedAtMs,
       terminalState: terminalState,
-      reason: reason
+      reason: reason,
+      sourcePath: fileSources[file.id] ?? '',
+      fileType: file.fileType
     };
     records.push(record);
   }

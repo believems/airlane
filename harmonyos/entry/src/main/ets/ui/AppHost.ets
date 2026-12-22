@@ -15,9 +15,14 @@
  *
  * 拒收气泡触发链（Minor11）：reject:<fingerprint> 引擎事件（acceptsEvent 乱序丢弃）
  * →rejectBubbleEligible 每设备首现一次判定→首现气泡/复现降级 Toast。
- * 实况窗/长时任务/结果通知/常驻通知由快照事件链驱动（与 SbCapsule 同源）：
+ * 应用内通知卡路由（I8 钉面）：hubHandler 唯一订阅器前缀分发 clipboard:written:/
+ * web:visitor:——前台走 noticeQueue（InAppNoticeCard 单卡 4.6s 消隐），后台走
+ * NotifyGateway 既有公开面系统通知（零新增通知入口）；剪贴板写回完成态按落盘
+ * 路径簿记供 S07 透传（clipboardWritebackOfPath）。
+ * 实况窗/长时任务/结果通知/常驻通知/服务卡片由快照事件链驱动（与 SbCapsule 同源）：
  * 首个会话入窗起 DATA_TRANSFER/全终态止；终态离开活跃表→noticeScenario 判定
- * 后台结果通知（前台页面本体呈现）。前后台桥由 EntryAbility 供给。
+ * 后台结果通知（前台页面本体呈现）；卡片 FormCardData 组装去重→持久+同进程推送，
+ * 常驻通知在线数+最近摘要完整形态。前后台桥由 EntryAbility 供给。
  * PIN 值全程不入日志/事件/UI 状态（Constraint 3）——临时面与持久面之外无落点。
  */
 import { common } from '@kit.AbilityKit';
@@ -26,14 +31,23 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { relationalStore, preferences } from '@kit.ArkData';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { EngineRuntime, EngineParts, EngineHooks, DecisionResolver } from '../runtime/EngineRuntime';
-import { AppSnapshot, TransferView } from '../runtime/Snapshot';
+import { AppSnapshot, TransferView, SettingsSnapshot } from '../runtime/Snapshot';
 import { OutboundCoordinator, SessionPinSlot, PinPromptOutcome } from '../runtime/OutboundCoordinator';
 import { ReceiveCoordinator, rejectBubbleEligible } from '../runtime/ReceiveCoordinator';
 import { IncomingTransferHandler, IncomingRequest, AuthorizationResult,
   SavedFileSummary } from '../policy/IncomingTransferHandler';
 import { OutboundExecutor, OutboundSpec, OutboundResult } from '../core/transfer/OutboundQueue';
 import { PeerRegistry } from '../core/discovery/PeerRegistry';
-import { EventHub, EngineEvent, acceptsEvent } from '../core/session/EventHub';
+import { EventHub, EngineEvent, EventKind, acceptsEvent } from '../core/session/EventHub';
+import { bytesToHex } from '../core/identity/Fingerprint';
+import { WebShareFileView, WEB_SESSION_PREFIX } from '../runtime/WebShareLogic';
+import { WebShareServer, WebShareDeps, WebShareSettleOutcome } from '../netstack/WebShareServer';
+import { clipboardWritebackPlan, ClipboardWritebackPlan } from '../runtime/ClipboardSync';
+import { ClipboardPort } from '../netstack/ClipboardPort';
+import { ScreenshotWatcher, ScreenshotHit } from '../netstack/ScreenshotWatcher';
+import { RevealGateway } from '../netstack/RevealGateway';
+import { DownloadDirGateway } from '../netstack/DownloadDirGateway';
+import { decodeUtf8 } from '../core/Text';
 import { DeviceInfo, makeOwnDeviceInfo, deviceInfoToJson, TRANSFER_PORT } from '../core/discovery/DeviceInfo';
 import { HistoryEntryRecord } from '../core/history/HistoryPrune';
 import { INCOMING_DECISION_TIMEOUT_SECS } from '../core/session/RetrySpec';
@@ -49,10 +63,13 @@ import { BackgroundTaskGuard } from '../netstack/BackgroundTaskGuard';
 import { HistoryStore } from '../store/HistoryStore';
 import { PeerStore } from '../store/PeerStore';
 import { SettingsStore, defaultSettings } from '../store/SettingsStore';
+import { FormCardStore, FormCardData, formCardDataOf, FORM_CARD_STORE_NAME } from '../store/FormCardStore';
+import FormAbility from '../form/FormAbility';
 import { AssetPinStore, assetPinBackend } from '../store/AssetPinStore';
 import { CREATE_PEER_TABLE_SQL, CREATE_HISTORY_TABLE_SQL } from '../store/StoreSchema';
-import { AppViewModel, ReceiveConfirmOverlay, PeerPinOverlay, RejectBubbleItem } from './AppModels';
-import { NavIntent, WANT_ROUTE_KEY, ConfirmCandidate, matchConfirmCandidate } from './viewmodel/NavParams';
+import { AppViewModel, ReceiveConfirmOverlay, PeerPinOverlay, RejectBubbleItem, NoticeItem } from './AppModels';
+import { NavIntent, WANT_ROUTE_KEY, AIRLANE_SHARE_TEXT, AIRLANE_SHARE_URIS, AIRLANE_CARD_TARGET,
+  ConfirmCandidate, ComposePreset, ShareHandoff, matchConfirmCandidate, DoneClipboardInfo } from './viewmodel/NavParams';
 import { ReceiveSavedRef } from './viewmodel/ReceiveViewModel';
 import { localeString, localeStringFormat } from './theme/LocaleText';
 
@@ -60,6 +77,19 @@ const LOG_DOMAIN = 0x0000;
 const LOG_TAG = 'AirLane';
 const STORE_NAME = 'airlane.db';
 const SETTINGS_STORE_NAME = 'airlane-settings';
+// Web 分享页下载列表上限（P2：stagingRoot 现势 mtime 降序前 20）
+const WEB_DOWNLOAD_LIST_LIMIT = 20;
+// 剪贴板完成态文本预览截断长度（字符）与读取字节上限（限长读避免大文件阻塞）
+const CLIPBOARD_PREVIEW_LIMIT = 200;
+const CLIPBOARD_PREVIEW_READ_BYTES = 4096;
+// 剪贴板完成态按落盘终路径簿记上限（终态退役后仍供 S07 重读，有界防增长）
+const CLIPBOARD_DONE_LIMIT = 32;
+
+/** 剪贴板写回待决项（onCompleted 入史前同步登记 plan，写回事件按 kind FIFO 匹配落盘路径）。 */
+interface PendingClipboardWriteback {
+  kind: 'text' | 'image';
+  path: string;
+}
 
 /** 接收确认挂起项（resolve 唯一出口；timerId=60s UI 收尾兜底计时器）。 */
 interface PendingConfirm {
@@ -74,6 +104,13 @@ interface PendingPin {
   targetAlias: string;
   targetFingerprint: string;
   resolve: (outcome: PinPromptOutcome | null) => void;
+}
+
+/** Web 分享下载列表扫描中间项（name/size/mtime，mtime 降序排序用）。 */
+interface WebShareScanEntry {
+  name: string;
+  size: number;
+  mtime: number;
 }
 
 /** 活跃会话跟踪元数据（终态离开活跃表时结果通知/实况窗收尾的数据源）。 */
@@ -191,6 +228,46 @@ class ReceiveHandlerBridge implements IncomingTransferHandler {
   }
 }
 
+/**
+ * 沙箱文本预览同步读取（剪贴板完成态文本预览源；限长读避免大文件阻塞 UI）：
+ * 同步段完成——写回事件处理内即填预览，先于快照 refresh，DonePage 重读无竞态。
+ * UTF-8 解码单源 core/Text；异常回退空串（预览缺失不阻断完成态呈现）。
+ */
+function readTextPreviewSync(path: string, limitBytes: number): string {
+  try {
+    const file: fs.File = fs.openSync(path, fs.OpenMode.READ_ONLY);
+    try {
+      const stat: fs.Stat = fs.statSync(path);
+      const length: number = Math.min(stat.size, limitBytes);
+      const buffer: ArrayBuffer = new ArrayBuffer(length);
+      fs.readSync(file.fd, buffer);
+      return decodeUtf8(new Uint8Array(buffer));
+    } finally {
+      fs.closeSync(file);
+    }
+  } catch (err) {
+    return '';
+  }
+}
+
+/** 沙箱文本文件读取（剪贴板文本写回内容源；UTF-8 解码单源 core/Text）。 */
+function readTextFileFs(path: string): Promise<string> {
+  try {
+    const file: fs.File = fs.openSync(path, fs.OpenMode.READ_ONLY);
+    let buffer: ArrayBuffer;
+    try {
+      const stat: fs.Stat = fs.statSync(path);
+      buffer = new ArrayBuffer(stat.size);
+      fs.readSync(file.fd, buffer);
+    } finally {
+      fs.closeSync(file);
+    }
+    return Promise.resolve(decodeUtf8(new Uint8Array(buffer)));
+  } catch (err) {
+    return Promise.reject(err as Error);
+  }
+}
+
 /** 出站数据源读块（fs 按偏移读；短读由 streamUploadBody 守卫）。 */
 function readChunkFs(uri: string, offset: number, length: number): Promise<ArrayBuffer> {
   try {
@@ -223,6 +300,13 @@ export class AppHost {
   private registry: PeerRegistry = new PeerRegistry(null, '');
   private hub: EventHub = new EventHub(null);
   private server: HttpServerSubset = new HttpServerSubset();
+  private webShare: WebShareServer | null = null;
+  private clipboardPort: ClipboardPort | null = null;
+  private screenshotWatcher: ScreenshotWatcher | null = null;
+  private revealGateway: RevealGateway | null = null;
+  private downloadDirGateway: DownloadDirGateway | null = null;
+  private stagingRoot: string = '';
+  private sessionEstablished: ((sessionId: string, request: IncomingRequest) => void) | null = null;
   private announcer: MulticastAnnouncer;
   private outbound: TlsOutboundClient | null = null;
   private pinStore: AssetPinStore;
@@ -238,11 +322,16 @@ export class AppHost {
   private decisionSessions: Map<IncomingRequest, string> = new Map();
   private incomingRequests: Map<string, IncomingRequest> = new Map();
   private savedRefs: Map<string, ReceiveSavedRef> = new Map();
+  private pendingClipboard: PendingClipboardWriteback[] = [];
+  private clipboardDoneByPath: Map<string, DoneClipboardInfo> = new Map();
   private activeOutbound: Set<string> = new Set();
   private activeInfos: Map<string, ActiveSessionInfo> = new Map();
   private trackedSessionId: string = '';
   private prevActiveCount: number = 0;
   private prevOnlineCount: number = -1;
+  private prevRecentSummary: string = '';
+  private formCardStore: FormCardStore | null = null;
+  private lastFormCard: FormCardData | null = null;
   private pinAttempts: Map<string, number> = new Map();
   private readyHandlers: (() => void)[] = [];
   private readyValue: boolean = false;
@@ -269,13 +358,20 @@ export class AppHost {
       (line: string): void => {
         this.log(line);
       });
+    // I8 钉面：引擎事件分发唯一订阅器（零第二订阅源）——序号消费沿 acceptsEvent
+    // 既有闸（引擎级序号单源不破），前缀分发 reject:/clipboard:written:/web:visitor:。
     this.hubHandler = (event: EngineEvent): void => {
       if (!acceptsEvent(this.lastEventSequence, event)) {
         return;
       }
       this.lastEventSequence = event.sequence;
-      if (event.payload.startsWith('reject:')) {
-        this.handleRejectEvent(event.payload.substring('reject:'.length));
+      const payload: string = event.payload;
+      if (payload.startsWith('reject:')) {
+        this.handleRejectEvent(payload.substring('reject:'.length));
+      } else if (payload.startsWith('clipboard:written:')) {
+        this.handleClipboardWritten(payload.substring('clipboard:written:'.length));
+      } else if (payload.startsWith('web:visitor:')) {
+        this.handleWebVisitorUploaded(payload);
       }
     };
   }
@@ -310,9 +406,11 @@ export class AppHost {
   }
 
   /**
-   * Want 回链分发（通知/实况窗/卡片点击）：decision 参数=通知动作钮决策
-   * （sessionId 精确优先匹配挂起确认卡，指纹仅回退——同设备并发多 Ask 不串）；
-   * route 三值→导航意图 S05/S06/S02。
+   * Want 回链分发（通知/实况窗/卡片点击/系统分享回链）：decision 参数=通知
+   * 动作钮决策（sessionId 精确优先匹配挂起确认卡，指纹仅回退——同设备并发
+   * 多 Ask 不串）；route session/receive/history/home→导航意图 S05/S06/S02/S01
+   * 页签根；compose→S04 发送选择流预置（卡片速发 airlaneCardTarget 单目标/
+   * 分享载荷键与 ShareReceiveAbility 写入同源）。
    */
   handleWantRoute(parameters: Record<string, Object> | undefined): void {
     if (parameters === undefined) {
@@ -338,10 +436,50 @@ export class AppHost {
     }
     const route: string = this.stringParam(parameters, WANT_ROUTE_KEY);
     const sessionId: string = this.stringParam(parameters, 'sessionId');
-    if (route === 'session' || route === 'receive' || route === 'history') {
+    // 自检台断点注入回链（开发验证：bp 参数覆写 Index 生效断点，emulator 三态走查）
+    if (route === 'breakpoint') {
+      this.model.debugBreakpoint = this.stringParam(parameters, 'bp');
+      return;
+    }
+    if (route === 'compose') {
+      // 卡片速发（airlaneCardTarget 目标指纹）优先：单目标预置 share=null；
+      // 否则系统分享回链载荷预置（targets 空，share 文本/URI）
+      const cardTarget: string = this.stringParam(parameters, AIRLANE_CARD_TARGET);
+      let preset: ComposePreset;
+      if (cardTarget !== '') {
+        preset = { targets: [cardTarget], share: null };
+      } else {
+        const share: ShareHandoff = {
+          text: this.stringParam(parameters, AIRLANE_SHARE_TEXT),
+          uris: this.stringArrayParam(parameters, AIRLANE_SHARE_URIS)
+        };
+        preset = { targets: [], share: share };
+      }
+      const intent: NavIntent = { route: 'compose', sessionId: '', compose: preset };
+      this.model.requestNavigation(intent);
+      return;
+    }
+    if (route === 'session' || route === 'receive' || route === 'history' || route === 'home') {
       const intent: NavIntent = { route: route, sessionId: sessionId };
       this.model.requestNavigation(intent);
     }
+  }
+
+  /** want.parameters 字符串数组项提取（非数组/非串项过滤——分享 URI 列表消费）。 */
+  private stringArrayParam(parameters: Record<string, Object>, key: string): string[] {
+    const value: Object | undefined = parameters[key];
+    const uris: string[] = [];
+    if (Array.isArray(value)) {
+      const items: Object[] = value as Object[];
+      for (const item of items) {
+        if (typeof item === 'string') {
+          uris.push(item as string);
+        }
+      }
+    } else if (typeof value === 'string') {
+      uris.push(value as string);
+    }
+    return uris;
   }
 
   /** S06 路由参数供给（Index 回链消费；savedRef 同一实例持有器）。 */
@@ -389,6 +527,7 @@ export class AppHost {
     const history: HistoryStore = new HistoryStore(rdb);
     const notes: PeerStore = new PeerStore(rdb);
     const settings: SettingsStore = new SettingsStore(prefs);
+    this.formCardStore = new FormCardStore(await this.openFormCardPreferences());
     this.outbound = new TlsOutboundClient(
       this.identityVault,
       new CryptoDigestSource(),
@@ -420,6 +559,26 @@ export class AppHost {
       (sessionId: string): void => {
         this.activeOutbound.delete(sessionId);
       });
+    this.webShare = new WebShareServer(this.makeWebShareDeps());
+    this.clipboardPort = new ClipboardPort((line: string): void => {
+      this.log(line);
+    });
+    // 截图监视设置闭包读引擎现势（排除规则表变化即时生效，无需重启订阅）
+    this.screenshotWatcher = new ScreenshotWatcher(this.context,
+      (): SettingsSnapshot => {
+        const engine: EngineRuntime | null = this.engine;
+        return engine !== null ? engine.settings() : defaultSettings();
+      },
+      null,
+      (line: string): void => {
+        this.log(line);
+      });
+    this.revealGateway = new RevealGateway(this.context, (line: string): void => {
+      this.log(line);
+    });
+    this.downloadDirGateway = new DownloadDirGateway(this.context, (line: string): void => {
+      this.log(line);
+    });
     const parts: EngineParts = {
       identity: this.identityVault,
       announcerStart: (): Promise<void> => {
@@ -440,7 +599,12 @@ export class AppHost {
       notes: notes,
       settings: settings,
       pinStore: this.pinStore,
-      sessionPin: this.sessionPin
+      sessionPin: this.sessionPin,
+      clipboard: this.clipboardPort,
+      screenshot: this.screenshotWatcher,
+      webShare: this.webShare,
+      reveal: this.revealGateway,
+      downloadDir: this.downloadDirGateway
     };
     const hooks: EngineHooks = {
       incomingDecide: (request: IncomingRequest): Promise<boolean | null> => {
@@ -452,7 +616,8 @@ export class AppHost {
     };
     const engine: EngineRuntime = new EngineRuntime(parts, hooks, null);
     this.engine = engine;
-    engine.setStagingRoot(`${this.context.filesDir}/Download/AirLane`);
+    this.stagingRoot = `${this.context.filesDir}/Download/AirLane`;
+    engine.setStagingRoot(this.stagingRoot);
     engine.setRegisterProbe((address: string, port: number, own: DeviceInfo,
       expectedFingerprint: string): Promise<ExchangeOutcome> => {
       const client: TlsOutboundClient | null = this.outbound;
@@ -460,6 +625,34 @@ export class AppHost {
         return Promise.reject(new Error('outbound_unavailable'));
       }
       return client.register(address, port, own, expectedFingerprint);
+    });
+    // 剪贴板文本内容读取源注入（收向写回编排消费；沙箱落盘文件 UTF-8 读取）
+    engine.setClipboardTextReader((path: string): Promise<string> => {
+      return readTextFileFs(path);
+    });
+    // 截图 hit→自动发送链 / skip→排除入史链（引擎动作面单源编排）
+    this.screenshotWatcher.setHitListener((hit: ScreenshotHit): void => {
+      const current: EngineRuntime | null = this.engine;
+      if (current !== null) {
+        current.sendScreenshot(hit);
+      }
+    });
+    this.screenshotWatcher.setSkipListener((hit: ScreenshotHit, pattern: string): void => {
+      this.log(`截图命中排除规则 ${pattern}: ${hit.displayName}`);
+      const current: EngineRuntime | null = this.engine;
+      if (current !== null) {
+        current.recordScreenshotExcluded(hit);
+      }
+    });
+    // onUpdate 仅承载抑制记账（M4 职责钉面）：抑制窗内吞自身写回迟到回调；
+    // 外部更新零读取零动作（D1 甲——读取仅经用户可见粘贴导入交互）
+    this.clipboardPort.onUpdate((): void => {
+      const current: EngineRuntime | null = this.engine;
+      if (current !== null && current.clipboardSuppressionActive()) {
+        this.log('剪贴板 update 回调命中抑制门（自身写回，吞掉）');
+        return;
+      }
+      this.log('外部剪贴板更新（粘贴导入可读取）');
     });
     engine.onSnapshot((snapshot: AppSnapshot): void => {
       this.onSnapshot(snapshot);
@@ -472,13 +665,15 @@ export class AppHost {
     });
     this.hub.subscribe(this.hubHandler);
     await engine.start();
-    this.model.applySnapshot(engine.getSnapshot());
+    const bootSnapshot: AppSnapshot = engine.getSnapshot();
+    this.model.applySnapshot(bootSnapshot);
     this.readyValue = true;
-    this.notify.publishPersistent(this.onlineCountOf(engine.getSnapshot()));
+    this.driveFormCard(bootSnapshot);
+    this.notify.publishPersistent(this.onlineCountOf(bootSnapshot), this.recentSummaryOf());
     this.notify.ensurePermission().then((enabled: boolean): void => {
       if (enabled) {
         // 授权落定后常驻通知补发（授权前发布被系统拒的补偿）
-        this.notify.publishPersistent(this.onlineCountOf(engine.getSnapshot()));
+        this.notify.publishPersistent(this.onlineCountOf(engine.getSnapshot()), this.recentSummaryOf());
       }
     }).catch((err: Error): void => {
       this.log(`通知授权链异常: ${err.message}`);
@@ -495,6 +690,20 @@ export class AppHost {
     const engine: EngineRuntime | null = this.engine;
     if (engine !== null) {
       engine.stop();
+    }
+    const webShare: WebShareServer | null = this.webShare;
+    if (webShare !== null && webShare.isRunning()) {
+      webShare.stop().catch((err: Error): void => {
+        this.log(`Web 分享停止失败: ${err.message}`);
+      });
+    }
+    const watcher: ScreenshotWatcher | null = this.screenshotWatcher;
+    if (watcher !== null && watcher.isRunning()) {
+      watcher.stop();
+    }
+    const clipboard: ClipboardPort | null = this.clipboardPort;
+    if (clipboard !== null) {
+      clipboard.offUpdate();
     }
     this.hub.unsubscribe(this.hubHandler);
     for (const entry of this.pendingConfirms) {
@@ -525,6 +734,8 @@ export class AppHost {
     if (engine === null) {
       throw new Error('engine_unavailable');
     }
+    // 会话登记钩持有（Web establish 桥与 TLS 通道同登记点消费）
+    this.sessionEstablished = established;
     const coordinator: ReceiveCoordinator | null = engine.receiveHandler();
     if (coordinator === null) {
       throw new Error('receive_coordinator_unavailable');
@@ -535,6 +746,18 @@ export class AppHost {
         if (ref !== undefined) {
           for (const item of saved) {
             ref.items.push(item);
+          }
+        }
+        // 剪贴板写回待决登记（入史前同步算 plan——写回事件按 kind 匹配落盘路径，
+        // 供 S07 完成态透传；判定单源 clipboardWritebackPlan 与收向编排同函数）
+        const request: IncomingRequest | undefined = this.incomingRequests.get(sessionId);
+        const engine: EngineRuntime | null = this.engine;
+        if (request !== undefined && engine !== null) {
+          const plan: ClipboardWritebackPlan | null =
+            clipboardWritebackPlan(request, saved, engine.settings());
+          if (plan !== null) {
+            const pending: PendingClipboardWriteback = { kind: plan.kind, path: plan.path };
+            this.pendingClipboard.push(pending);
           }
         }
       });
@@ -559,6 +782,131 @@ export class AppHost {
         this.log(line);
       },
       bridgedResolver, bridgedEstablished, declined);
+  }
+
+  /**
+   * Web 分享依赖注入面（C2-C4 桥装配）：authorize 两步闭包——decisionSessions
+   * 自登记（C4，后台通知按钮 matchConfirmCandidate 匹配 Web 会话）+engine.webAuthorize
+   * （C2 门卫四档评估先行），与 TLS bridgedResolver 同形态同位置；establish/progress/
+   * declined 三钩接 beginSession/onProgress/recordDeclined（C3）；settle 按 kind 分流
+   * onCompleted/onFailed；onEvent 经 hub TRANSFER_CHANGED（web:visitor 文法）。
+   */
+  private makeWebShareDeps(): WebShareDeps {
+    const deps: WebShareDeps = {
+      settings: (): SettingsSnapshot => {
+        const engine: EngineRuntime | null = this.engine;
+        return engine !== null ? engine.getSnapshot().settings : defaultSettings();
+      },
+      recentFiles: (): WebShareFileView[] => {
+        return this.scanWebShareFiles();
+      },
+      authorize: (sessionId: string, request: IncomingRequest): Promise<AuthorizationResult | null> => {
+        this.decisionSessions.set(request, sessionId);
+        const engine: EngineRuntime | null = this.engine;
+        if (engine === null) {
+          return Promise.resolve(null);
+        }
+        return engine.webAuthorize(sessionId, request);
+      },
+      establish: (sessionId: string, request: IncomingRequest): void => {
+        // 引擎会话登记钩（incomingSessions 索引+coordinator.beginSession——与 TLS 通道同登记点）
+        const hook: ((sessionId: string, request: IncomingRequest) => void) | null = this.sessionEstablished;
+        if (hook !== null) {
+          hook(sessionId, request);
+          return;
+        }
+        const coordinator: ReceiveCoordinator | null = this.receiveCoordinatorOf();
+        if (coordinator !== null) {
+          coordinator.beginSession(sessionId, request);
+        }
+      },
+      progress: (sessionId: string, fileId: string, percent: number): void => {
+        const coordinator: ReceiveCoordinator | null = this.receiveCoordinatorOf();
+        if (coordinator !== null) {
+          coordinator.onProgress(sessionId, fileId, percent);
+        }
+      },
+      declined: (request: IncomingRequest, reason: string): void => {
+        const coordinator: ReceiveCoordinator | null = this.receiveCoordinatorOf();
+        if (coordinator !== null) {
+          coordinator.recordDeclined(request, reason);
+        }
+      },
+      stagingPath: (request: IncomingRequest, fileId: string): string => {
+        const coordinator: ReceiveCoordinator | null = this.receiveCoordinatorOf();
+        return coordinator !== null ? coordinator.stagingPath(request, fileId) : this.currentStagingRoot();
+      },
+      settle: (sessionId: string, outcome: WebShareSettleOutcome): void => {
+        const coordinator: ReceiveCoordinator | null = this.receiveCoordinatorOf();
+        if (coordinator === null) {
+          return;
+        }
+        if (outcome.kind === 'completed') {
+          coordinator.onCompleted(sessionId, outcome.saved);
+        } else {
+          coordinator.onFailed(sessionId, outcome.reason);
+        }
+      },
+      onEvent: (payload: string): void => {
+        this.hub.emit(EventKind.TRANSFER_CHANGED, payload);
+      },
+      sha256Hex: async (bytes: Uint8Array): Promise<string> => {
+        return bytesToHex(await new CryptoDigestSource().sha256(bytes));
+      },
+      clock: (): number => {
+        return Date.now();
+      },
+      log: (line: string): void => {
+        this.log(line);
+      }
+    };
+    return deps;
+  }
+
+  /** 接收协调器现势查询（引擎就绪前 null——Web 桥容错跳过）。 */
+  private receiveCoordinatorOf(): ReceiveCoordinator | null {
+    const engine: EngineRuntime | null = this.engine;
+    return engine !== null ? engine.receiveHandler() : null;
+  }
+
+  /** 落盘根现势（引擎就绪后读引擎——授权目录激活切换同步可见；就绪前装配供给沙箱根）。 */
+  private currentStagingRoot(): string {
+    const engine: EngineRuntime | null = this.engine;
+    return engine !== null ? engine.stagingRoot() : this.stagingRoot;
+  }
+
+  /**
+   * Web 分享页下载列表数据源（P2）：stagingRoot 现势扫描 mtime 降序前 20 文件
+   * （.part 在途残件与目录排除）；扫描异常容错空列表（页面诚实呈现）。
+   */
+  private scanWebShareFiles(): WebShareFileView[] {
+    const views: WebShareFileView[] = [];
+    try {
+      const root: string = this.currentStagingRoot();
+      const names: string[] = fs.listFileSync(root);
+      const entries: WebShareScanEntry[] = [];
+      for (const name of names) {
+        if (name.endsWith('.part')) {
+          continue;
+        }
+        const path: string = `${root}/${name}`;
+        const stat: fs.Stat = fs.statSync(path);
+        if (stat.isDirectory()) {
+          continue;
+        }
+        const entry: WebShareScanEntry = { name: name, size: stat.size, mtime: stat.mtime };
+        entries.push(entry);
+      }
+      entries.sort((a: WebShareScanEntry, b: WebShareScanEntry): number => b.mtime - a.mtime);
+      const top: WebShareScanEntry[] = entries.slice(0, WEB_DOWNLOAD_LIST_LIMIT);
+      for (const entry of top) {
+        const view: WebShareFileView = { fileId: entry.name, fileName: entry.name, size: entry.size };
+        views.push(view);
+      }
+    } catch (err) {
+      this.log(`Web 分享下载列表扫描失败: ${(err as Error).message}`);
+    }
+    return views;
   }
 
   /** 组播 register 回应（按地址取对端指纹供 E2 自比；未知指纹空值=失配断连）。 */
@@ -642,7 +990,9 @@ export class AppHost {
       this.model.enqueueToast(localeString(this.context, $r('app.string.receive_reject_toast')));
     }
     entry.resolve(accepted);
-    if (accepted) {
+    // C4：Web 确认接受只推进上传（会话数据在 Web 会话簿，接收进度页无对应数据源）
+    // ——web- 前缀判别跳 S06 导航；TLS 通道接受才发接收页导航意图
+    if (accepted && !entry.sessionId.startsWith(WEB_SESSION_PREFIX)) {
       const intent: NavIntent = { route: 'receive', sessionId: entry.sessionId };
       this.model.requestNavigation(intent);
     }
@@ -738,12 +1088,128 @@ export class AppHost {
     }
   }
 
+  /**
+   * 剪贴板写回完成事件消费（clipboard:written:text|image）：①按 kind FIFO 匹配
+   * 待决 plan 落盘路径→记完成态簿记（文本同步限长读预览，先于快照 refresh 无竞态）；
+   * ②前台→应用内通知卡（noticeQueue），后台→系统通知（NotifyGateway 既有公开面
+   * publishTransferResult 复用，零新增通知入口；notifyComplete 开关分档）。
+   * 事件 payload 零内容零键值，副题为类型摘要串（零 PIN 零内容）。
+   */
+  private handleClipboardWritten(kind: string): void {
+    if (kind !== 'text' && kind !== 'image') {
+      return;
+    }
+    let matchedPath: string = '';
+    for (const pending of this.pendingClipboard) {
+      if (pending.kind === kind) {
+        matchedPath = pending.path;
+        break;
+      }
+    }
+    if (matchedPath !== '') {
+      const index: number = this.pendingClipboard.findIndex(
+        (p: PendingClipboardWriteback): boolean => p.path === matchedPath);
+      if (index >= 0) {
+        this.pendingClipboard.splice(index, 1);
+      }
+      let previewText: string = '';
+      if (kind === 'text') {
+        const content: string = readTextPreviewSync(matchedPath, CLIPBOARD_PREVIEW_READ_BYTES);
+        previewText = content.length > CLIPBOARD_PREVIEW_LIMIT ?
+          `${content.slice(0, CLIPBOARD_PREVIEW_LIMIT)}…` : content;
+      }
+      const info: DoneClipboardInfo = { kind: kind, previewText: previewText };
+      this.clipboardDoneByPath.set(matchedPath, info);
+      this.boundClipboardDone();
+    }
+    const kindLabel: Resource = kind === 'text' ?
+      $r('app.string.clipboard_kind_text') : $r('app.string.clipboard_kind_image');
+    const body: string = `${localeString(this.context, $r('app.string.clipboard_badge_written'))} · ` +
+      localeString(this.context, kindLabel);
+    if (this.foregroundValue) {
+      const route: NavIntent = { route: 'history', sessionId: '' };
+      const item: NoticeItem = { title: $r('app.string.notify_clipboard_title'), body: body, route: route };
+      this.model.enqueueNotice(item);
+    } else {
+      const snapshot: AppSnapshot | null = this.model.snapshot;
+      const allowed: boolean = snapshot !== null ? snapshot.settings.notifyComplete : true;
+      if (allowed) {
+        const wantParams: Record<string, string> = {};
+        wantParams[WANT_ROUTE_KEY] = 'history';
+        this.notify.publishTransferResult('completed', body, wantParams);
+      }
+    }
+  }
+
+  /**
+   * Web 访客上传完成事件消费（web:visitor:<ip>:uploaded:<n>）：前台→应用内通知卡
+   * （「Web 分享请求 · 访客 <ip> 上传了 <n> 个文件（经门卫裁决）」A 稿 5.7），
+   * 后台→系统通知（publishTransferResult 既有公开面复用，notifyRequest 开关分档）。
+   * 令牌本体不入事件，副题零 PIN 零内容。
+   */
+  private handleWebVisitorUploaded(payload: string): void {
+    const segments: string[] = payload.split(':');
+    // 文法 web:visitor:<ip>:uploaded:<n>——段数不足/计数非数不呈现
+    if (segments.length < 5) {
+      return;
+    }
+    const ip: string = segments[2];
+    const count: number = Number.parseInt(segments[4], 10);
+    if (ip === '' || Number.isNaN(count)) {
+      return;
+    }
+    const body: string = localeStringFormat(this.context, $r('app.string.notify_web_request_format'), ip, count);
+    if (this.foregroundValue) {
+      const route: NavIntent = { route: 'history', sessionId: '' };
+      const item: NoticeItem = { title: $r('app.string.notify_web_request_title'), body: body, route: route };
+      this.model.enqueueNotice(item);
+    } else {
+      const snapshot: AppSnapshot | null = this.model.snapshot;
+      const allowed: boolean = snapshot !== null ? snapshot.settings.notifyRequest : true;
+      if (allowed) {
+        const wantParams: Record<string, string> = {};
+        wantParams[WANT_ROUTE_KEY] = 'history';
+        this.notify.publishTransferResult('completed', body, wantParams);
+      }
+    }
+  }
+
+  /**
+   * 剪贴板完成态按落盘终路径查询（S07 透传消费）：收向终态构造与 DonePage 快照
+   * 重读共用单源（写回异步完成晚于终态路由时，DonePage 经快照变化重读补呈）。
+   * 未写回/无记录→null（文件态绿徽章不变）。
+   */
+  clipboardWritebackOfPath(path: string): DoneClipboardInfo | null {
+    if (path === '') {
+      return null;
+    }
+    const info: DoneClipboardInfo | undefined = this.clipboardDoneByPath.get(path);
+    return info !== undefined ? info : null;
+  }
+
+  /** 完成态簿记有界（插入序最旧先摘，防长跑增长；终态退役后仍供 S07 重读）。 */
+  private boundClipboardDone(): void {
+    while (this.clipboardDoneByPath.size > CLIPBOARD_DONE_LIMIT) {
+      let oldest: string = '';
+      this.clipboardDoneByPath.forEach((_info: DoneClipboardInfo, key: string): void => {
+        if (oldest === '') {
+          oldest = key;
+        }
+      });
+      if (oldest === '') {
+        break;
+      }
+      this.clipboardDoneByPath.delete(oldest);
+    }
+  }
+
   /** 快照事件链消费：UI 投影+实况窗/长时任务/结果通知/常驻通知同源驱动。 */
   private onSnapshot(snapshot: AppSnapshot): void {
     this.model.applySnapshot(snapshot);
     this.driveLiveView(snapshot);
     this.driveBackgroundGuard(snapshot);
     this.driveResultNotices(snapshot);
+    this.driveFormCard(snapshot);
     this.drivePersistent(snapshot);
     this.resetPinAttempts(snapshot);
   }
@@ -855,13 +1321,62 @@ export class AppHost {
     }
   }
 
-  /** 常驻通知驱动：在线数变化即原地更新（固定 id 重复 publish）。 */
+  /** 常驻通知驱动：在线数或最近摘要变化即原地更新（固定 id 重复 publish）。 */
   private drivePersistent(snapshot: AppSnapshot): void {
     const onlineCount: number = this.onlineCountOf(snapshot);
-    if (onlineCount !== this.prevOnlineCount) {
+    const recentSummary: string = this.recentSummaryOf();
+    if (onlineCount !== this.prevOnlineCount || recentSummary !== this.prevRecentSummary) {
       this.prevOnlineCount = onlineCount;
-      this.notify.publishPersistent(onlineCount);
+      this.prevRecentSummary = recentSummary;
+      this.notify.publishPersistent(onlineCount, recentSummary);
     }
+  }
+
+  /**
+   * 服务卡片驱动：快照→FormCardData 组装（formCardDataOf，终态标签随应用偏好
+   * 语言）→去重（与上次序列化全等比较，不变不写不推）→FormCardStore.save 持久
+   * +同进程 FormAbility.pushToAll 推送（跨进程登记簿空表退化 30 分钟基频，
+   * onAddForm 读持久面新值，P4 定档）。
+   */
+  private driveFormCard(snapshot: AppSnapshot): void {
+    const data: FormCardData = formCardDataOf(snapshot, (state: string): string => this.terminalLabel(state));
+    const previous: FormCardData | null = this.lastFormCard;
+    if (previous !== null && JSON.stringify(previous) === JSON.stringify(data)) {
+      return;
+    }
+    this.lastFormCard = data;
+    const store: FormCardStore | null = this.formCardStore;
+    if (store !== null) {
+      store.save(data).catch((err: Error): void => {
+        this.log(`卡片数据持久化失败: ${err.message}`);
+      });
+    }
+    FormAbility.pushToAll(data).then((pushed: number): void => {
+      if (pushed > 0) {
+        this.log(`服务卡片同进程推送 ${pushed} 张`);
+      }
+    }).catch((err: Error): void => {
+      this.log(`服务卡片推送失败: ${err.message}`);
+    });
+  }
+
+  /** 终态标签（卡片摘要/常驻通知最近摘要共用，随应用偏好语言；未知态原样）。 */
+  private terminalLabel(state: string): string {
+    if (state === 'completed') {
+      return localeString(this.context, $r('app.string.badge_completed'));
+    }
+    if (state === 'failed') {
+      return localeString(this.context, $r('app.string.badge_failed'));
+    }
+    if (state === 'cancelled') {
+      return localeString(this.context, $r('app.string.badge_cancelled'));
+    }
+    return state;
+  }
+
+  /** 常驻通知最近传输摘要（最新一条，与卡片 recent1 同源）。 */
+  private recentSummaryOf(): string {
+    return this.lastFormCard !== null ? this.lastFormCard.recent1 : '';
   }
 
   /** 出站完成终态即清 PIN 重试计数（错误行呈现态复位）。 */
@@ -942,6 +1457,16 @@ export class AppHost {
       return await preferences.getPreferences(this.context, SETTINGS_STORE_NAME);
     } catch (err) {
       this.log(`设置库打开失败（内存形态兜底）: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  /** 卡片数据库打开（跨进程持久面；失败回退内存形态——卡片读零值空态）。 */
+  private async openFormCardPreferences(): Promise<preferences.Preferences | null> {
+    try {
+      return await preferences.getPreferences(this.context, FORM_CARD_STORE_NAME);
+    } catch (err) {
+      this.log(`卡片库打开失败（内存形态兜底）: ${(err as Error).message}`);
       return null;
     }
   }

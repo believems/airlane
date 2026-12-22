@@ -629,6 +629,68 @@ export default function receiveCoordinatorTest() {
       expect(rejectBubbleEligible(seen, 'fp-a')).assertTrue();
     });
 
+    it('clipboardSink_failureTolerated_terminalStillRecorded', 0, () => {
+      const state: DepsState = new DepsState();
+      const clock: FakeClock = new FakeClock();
+      let sinkCalls: number = 0;
+      const deps: ReceiveDeps = {
+        gate: (): AccessGate => state.gate,
+        stagingRoot: (): string => state.stagingRoot,
+        saveHistory: (entries: HistoryEntryRecord[]): Promise<void> => {
+          state.saved.push(entries);
+          return Promise.resolve();
+        },
+        onEngineEvent: (payload: string): void => {
+          state.events.push(payload);
+        },
+        clipboardSink: (): void => {
+          sinkCalls += 1;
+          throw new Error('fake sink failed');
+        }
+      };
+      const coordinator: ReceiveCoordinator = new ReceiveCoordinator(deps, (): number => clock.nowMs);
+      const request: IncomingRequest = makeRequest();
+      coordinator.beginSession('s-1', request);
+      // sink 异常吞：终态收尾+入史不受阻断（fire-and-forget 容错）
+      coordinator.onCompleted('s-1', savedTwo());
+      expect(sinkCalls).assertEqual(1);
+      const machine: TransferMachine = requireMachine(coordinator, 's-1');
+      expect(machine.sessionState()).assertEqual(TransferSessionState.COMPLETED);
+      expect(state.saved.length).assertEqual(1);
+      expect(state.saved[0].length).assertEqual(2);
+    });
+
+    it('clipboardSink_unknownOrTerminalSessionNoFire', 0, () => {
+      const state: DepsState = new DepsState();
+      const clock: FakeClock = new FakeClock();
+      let sinkCalls: number = 0;
+      const deps: ReceiveDeps = {
+        gate: (): AccessGate => state.gate,
+        stagingRoot: (): string => state.stagingRoot,
+        saveHistory: (entries: HistoryEntryRecord[]): Promise<void> => {
+          state.saved.push(entries);
+          return Promise.resolve();
+        },
+        onEngineEvent: (payload: string): void => {
+          state.events.push(payload);
+        },
+        clipboardSink: (): void => {
+          sinkCalls += 1;
+        }
+      };
+      const coordinator: ReceiveCoordinator = new ReceiveCoordinator(deps, (): number => clock.nowMs);
+      const request: IncomingRequest = makeRequest();
+      // 未知会话：onCompleted 静默 no-op，sink 零触发（C2 容错延伸）
+      coordinator.onCompleted('unknown', savedTwo());
+      expect(sinkCalls).assertEqual(0);
+      // 已终态会话：迟到 onCompleted no-op，sink 不二次触发
+      coordinator.beginSession('s-1', request);
+      coordinator.onCompleted('s-1', savedTwo());
+      expect(sinkCalls).assertEqual(1);
+      coordinator.onCompleted('s-1', savedTwo());
+      expect(sinkCalls).assertEqual(1);
+    });
+
     it('rejectBubbleEligible_repeatFalsePerDevice', 0, () => {
       const seen: Set<string> = new Set();
       seen.add('fp-a');

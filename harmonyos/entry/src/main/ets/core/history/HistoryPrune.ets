@@ -17,6 +17,10 @@ export interface HistoryEntryRecord {
   finishedAtMs: number;
   terminalState: string;
   reason: string;
+  /** 源路径（收向=落盘终路径；发向=数据源 URI/沙箱路径；''=不可得）——揭示与发向重试重建消费。 */
+  sourcePath?: string;
+  /** 文件类型（透传 FileMetadata.fileType，如 'text/plain'/'image/png'；''=未知）——重试规格重建消费。 */
+  fileType?: string;
 }
 
 export function pruneRecent(entries: HistoryEntryRecord[], limit: number): HistoryEntryRecord[] {

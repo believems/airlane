@@ -7,6 +7,7 @@
  */
 import { PeerView } from '../../runtime/Snapshot';
 import { DeviceCard } from './DeviceCard';
+import { SheetHandle } from './SheetHandle';
 import { TokenColorMode, tokenColor,
   RADIUS_SHEET, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
   FONT_TITLE_SECONDARY, FONT_TITLE_SECONDARY_WEIGHT, FONT_BODY, FONT_SUBTITLE,
@@ -68,11 +69,7 @@ export struct DevicePickerSheet {
         })
 
       Column({ space: SPACE_12 }) {
-        Row()
-          .width(36)
-          .height(4)
-          .borderRadius(2)
-          .backgroundColor(tokenColor('groupBackground', this.mode))
+        SheetHandle({ mode: this.mode })
 
         Column({ space: SPACE_4 }) {
           Text(this.pickerMode === 'multi' ? $r('app.string.picker_title_multi') : $r('app.string.picker_title_single'))

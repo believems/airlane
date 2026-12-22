@@ -138,10 +138,15 @@ export class NotifyGateway {
     });
   }
 
-  /** 常驻「AirLane 运行中」（在线态摘要+点按拉起；不可划除，固定 id 原地更新）。 */
-  publishPersistent(onlineCount: number): void {
+  /**
+   * 常驻「AirLane 运行中」（在线态摘要+最近传输摘要+点按拉起；不可划除，固定 id
+   * 原地更新）。recentSummary 默认参（''=无最近传输仅在线数——既有单参调用点
+   * 零改动保锚）；非空时追加最近传输摘要行（上位稿 §8.11 常驻通知完整形态）。
+   */
+  publishPersistent(onlineCount: number, recentSummary: string = ''): void {
     const title: string = localeString(this.context, $r('app.string.menu_running_title'));
-    const text: string = localeStringFormat(this.context, $r('app.string.menu_running_text'), onlineCount);
+    const onlineText: string = localeStringFormat(this.context, $r('app.string.menu_running_text'), onlineCount);
+    const text: string = recentSummary !== '' ? `${onlineText}\n${recentSummary}` : onlineText;
     this.run(async (): Promise<void> => {
       const agent: WantAgent = await this.makeAgent({}, 1);
       const normal: notificationManager.NotificationBasicContent = { title: title, text: text };

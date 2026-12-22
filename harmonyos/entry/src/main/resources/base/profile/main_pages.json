@@ -2,6 +2,6 @@
   "src": [
     "pages/Index",
     "pages/PocDiscovery",
-    "poc/share/PocShareLanding"
+    "share/ShareLandingPage"
   ]
 }

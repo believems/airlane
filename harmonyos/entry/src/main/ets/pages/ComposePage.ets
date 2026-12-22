@@ -1,23 +1,26 @@
 /**
  * S04 发送·内容选择：nav-head（返回+标题+添加设备 chip）→目标 chips 区（可移除）
- * →内容类型分段条（文件/文本两分支）→类型面板→底部 compose-bar（摘要+发送）。
- * 文件面板=勾选 file-row+DocumentViewPicker 多选；文本面板=textarea（clipboard.txt
- * 包装）。发送使能=目标非空+内容非空；发送→dispatch→S05。PIN 不预判（D8：统一
- * 401 流触发）。目标身份/快照经宿主注入；Toast 宿主挂装配层。
+ * →内容类型分段条（文件/文本/剪贴板三分支互斥）→类型面板→底部 compose-bar
+ * （摘要+发送）。文件面板=勾选 file-row+DocumentViewPicker 多选；文本面板=
+ * textarea（clipboard.txt 包装）；剪贴板面板=两「粘贴导入」大按钮（文本/图片+
+ * 授权提示副行）+导入预览卡（D1 甲用户可见交互，64MB 预检超限拒导 Toast）。
+ * 发送使能=目标非空+内容非空（剪贴板=已导入）；发送→dispatch→S05。PIN 不预判
+ * （D8：统一 401 流触发）。目标身份/快照经宿主注入；Toast 宿主挂装配层。
+ * clipboardSeed 为开发验证面预览注入参（种子仅存自检台域，产品路径恒 null）。
  */
 import { common } from '@kit.AbilityKit';
-import { picker as filePicker } from '@kit.CoreFileKit';
+import { picker as filePicker, fileUri } from '@kit.CoreFileKit';
 import { AppViewModel } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
-import { ComposeViewModel, ComposeFileItem, mimeFromFileName, composeCanSend } from '../ui/viewmodel/ComposeViewModel';
-import { BatchNavParam } from '../ui/viewmodel/NavParams';
+import { ComposeViewModel, ComposeFileItem, ComposeClipboardSeed, mimeFromFileName, composeCanSend } from '../ui/viewmodel/ComposeViewModel';
+import { BatchNavParam, ShareHandoff } from '../ui/viewmodel/NavParams';
 import { PeerView } from '../runtime/Snapshot';
 import { DevicePickerSheet } from '../ui/components/DevicePickerSheet';
 import { TokenColorMode, tokenColor, fileTypeTint,
-  RADIUS_CARD, RADIUS_ICON, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
+  RADIUS_BADGE, RADIUS_CARD, RADIUS_ICON, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
   SCREEN_MARGIN_H, SCREEN_MARGIN_TOP, SPACE_28,
   FONT_TITLE_SECONDARY, FONT_TITLE_SECONDARY_WEIGHT, FONT_CARD_TITLE, FONT_CARD_TITLE_WEIGHT,
-  FONT_BODY, FONT_SUBTITLE, MATERIAL_TAB_BAR } from '../ui/theme/Token';
+  FONT_BODY, FONT_SUBTITLE, FONT_MONOSPACE, MATERIAL_TAB_BAR } from '../ui/theme/Token';
 import { localeString, localeStringFormat } from '../ui/theme/LocaleText';
 
 @ComponentV2
@@ -26,12 +29,32 @@ export struct ComposePage {
   @Param dispatch: AppDispatch | null = null;
   @Param navStack: NavPathStack | null = null;
   @Param initialTargets: string[] = [];
+  /** 分享回链预置载荷（系统分享面板投递——文件分支预选 URIs/文本分支预填，目标待选）。 */
+  @Param initialShare: ShareHandoff | null = null;
   @Param mode: TokenColorMode = 'light';
+  /** 剪贴板导入态预览注入（开发验证面——种子仅存自检台域，产品路径恒 null）。 */
+  @Param clipboardSeed: ComposeClipboardSeed | null = null;
   @Local vm: ComposeViewModel = new ComposeViewModel();
   @Local pickerVisible: boolean = false;
 
   aboutToAppear(): void {
     this.vm.setTargets(this.initialTargets);
+    if (this.initialShare !== null) {
+      if (this.initialShare.uris.length > 0) {
+        // 文件分支：分享 URIs 经 fs.stat 取 size+文件名预选（默认勾选，发送构造 FileMetadata）
+        this.vm.addFilesFromUris(this.initialShare.uris);
+        this.vm.panel = 'file';
+      } else if (this.initialShare.text !== '') {
+        // 文本分支：分享文本预填文本面板（clipboard.txt 包装发送）
+        this.vm.text = this.initialShare.text;
+        this.vm.panel = 'text';
+      }
+    }
+    if (this.clipboardSeed !== null) {
+      this.vm.importedText = this.clipboardSeed.text;
+      this.vm.importedImage = this.clipboardSeed.image;
+      this.vm.panel = 'clipboard';
+    }
     if (this.model.snapshot === null && this.dispatch !== null) {
       this.model.applySnapshot(this.dispatch.getSnapshot());
     }
@@ -69,14 +92,30 @@ export struct ComposePage {
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   }
 
+  /** compose-bar 摘要第三形态：剪贴板 · 类型 · 大小（未导入呈现占位）。 */
+  private clipboardSummary(): string {
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    if (this.vm.importedText !== null) {
+      return localeStringFormat(context, $r('app.string.compose_summary_clipboard'),
+        this.stringOf($r('app.string.clipboard_kind_text')), this.formatSize(this.vm.importedText.byteLength));
+    }
+    if (this.vm.importedImage !== null) {
+      return localeStringFormat(context, $r('app.string.compose_summary_clipboard'),
+        this.stringOf($r('app.string.clipboard_kind_image')), this.formatSize(this.vm.importedImage.size));
+    }
+    return this.stringOf($r('app.string.compose_summary_clipboard_empty'));
+  }
+
   private summary(): string {
     const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     let base: string;
     if (this.vm.panel === 'file') {
       base = localeStringFormat(context, $r('app.string.compose_summary_files'),
         this.vm.checkedCount(), this.formatSize(this.vm.checkedBytes()));
-    } else {
+    } else if (this.vm.panel === 'text') {
       base = localeStringFormat(context, $r('app.string.compose_summary_text'), this.vm.text.length);
+    } else {
+      base = this.clipboardSummary();
     }
     if (this.vm.targets.length > 1) {
       base += ` · ${localeStringFormat(context, $r('app.string.compose_summary_batch'), this.vm.targets.length)}`;
@@ -86,7 +125,44 @@ export struct ComposePage {
 
   private canSend(): boolean {
     return this.dispatch !== null &&
-      composeCanSend(this.vm.targets.length, this.vm.panel, this.vm.checkedCount(), this.vm.text.length);
+      composeCanSend(this.vm.targets.length, this.vm.panel, this.vm.checkedCount(), this.vm.text.length,
+        this.vm.clipboardImported());
+  }
+
+  /** 导入失败原因→文案键映射（64MB 超限/空/类型不符/不可用/异常透传）。 */
+  private importRejectToast(reason: string): void {
+    if (reason === 'oversize' || reason === 'pixel_oversize') {
+      this.model.enqueueToast(this.stringOf($r('app.string.clipboard_too_large')));
+      return;
+    }
+    if (reason === 'clipboard_empty') {
+      this.model.enqueueToast(this.stringOf($r('app.string.clipboard_empty')));
+      return;
+    }
+    if (reason === 'mime_mismatch') {
+      this.model.enqueueToast(this.stringOf($r('app.string.clipboard_mime_mismatch')));
+      return;
+    }
+    if (reason === 'clipboard_unavailable') {
+      this.model.enqueueToast(this.stringOf($r('app.string.clipboard_unavailable')));
+      return;
+    }
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.model.enqueueToast(localeStringFormat(context, $r('app.string.clipboard_import_failed'), reason));
+  }
+
+  /** 粘贴导入（用户可见交互触发——D1 甲；失败态 Toast 如实呈现）。 */
+  private importClipboard(kind: 'text' | 'image'): void {
+    const dispatch: AppDispatch | null = this.dispatch;
+    if (dispatch === null) {
+      return;
+    }
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.vm.importClipboard(kind, dispatch, context.cacheDir).then((reason: string): void => {
+      if (reason !== '') {
+        this.importRejectToast(reason);
+      }
+    });
   }
 
   private pickFiles(): void {
@@ -109,7 +185,7 @@ export struct ComposePage {
       return;
     }
     const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    const param: BatchNavParam | null = this.vm.send(dispatch, this.peers(), context.filesDir);
+    const param: BatchNavParam | null = this.vm.send(dispatch, this.peers(), context.filesDir, context.cacheDir);
     if (param !== null && this.navStack !== null) {
       this.navStack.pushPath({ name: 'BatchPage', param: param });
     }
@@ -134,6 +210,95 @@ export struct ComposePage {
       return $r('sys.symbol.archivebox');
     }
     return $r('sys.symbol.doc_text');
+  }
+
+  /** 粘贴导入大按钮（文本/图片——紫域图标底座+主文案）。 */
+  @Builder
+  pasteImportButton(icon: Resource, label: Resource, kind: 'text' | 'image') {
+    Row({ space: SPACE_8 }) {
+      Column() {
+        SymbolGlyph(icon)
+          .fontSize(20)
+          .fontColor([tokenColor('purple', this.mode)])
+      }
+      .width(36)
+      .height(36)
+      .borderRadius(RADIUS_ICON)
+      .backgroundColor(tokenColor('purpleSoft', this.mode))
+      .justifyContent(FlexAlign.Center)
+      Text(label)
+        .fontSize(FONT_BODY)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(tokenColor('textPrimary', this.mode))
+    }
+    .width('100%')
+    .height(56)
+    .padding({ left: SPACE_12, right: SPACE_12 })
+    .borderRadius(RADIUS_CARD)
+    .backgroundColor(tokenColor('cardBackground', this.mode))
+    .onClick(() => {
+      this.importClipboard(kind);
+    })
+  }
+
+  /** 导入预览卡：文本截断呈现/图片缩略（沙箱路径转 file:// URI）+clipboard.txt/png 标签+大小。 */
+  @Builder
+  clipboardPreviewCard() {
+    Column({ space: SPACE_8 }) {
+      Row({ space: SPACE_8 }) {
+        Text(this.vm.importedText !== null ? $r('app.string.clipboard_preview_label_txt') :
+          $r('app.string.clipboard_preview_label_png'))
+          .fontSize(FONT_SUBTITLE)
+          .fontColor(tokenColor('purple', this.mode))
+          .fontFamily(FONT_MONOSPACE)
+          .padding({ left: SPACE_8, right: SPACE_8, top: 2, bottom: 2 })
+          .borderRadius(RADIUS_BADGE)
+          .backgroundColor(tokenColor('purpleSoft', this.mode))
+        Text(this.formatSize(this.vm.importedText !== null ? this.vm.importedText.byteLength :
+          (this.vm.importedImage !== null ? this.vm.importedImage.size : 0)))
+          .fontSize(FONT_SUBTITLE)
+          .fontColor(tokenColor('textSecondary', this.mode))
+      }
+      .width('100%')
+      if (this.vm.importedText !== null) {
+        Text(this.vm.importedText.text)
+          .fontSize(FONT_SUBTITLE + 1)
+          .fontColor(tokenColor('textPrimary', this.mode))
+          .maxLines(4)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      if (this.vm.importedImage !== null) {
+        // 沙箱路径转 file:// URI 供 Image 加载（RevealGateway 同先例）
+        Image(fileUri.getUriFromPath(this.vm.importedImage.path))
+          .objectFit(ImageFit.Contain)
+          .height(140)
+          .width('100%')
+          .borderRadius(RADIUS_ICON)
+          .backgroundColor(tokenColor('pageBackground', this.mode))
+      }
+    }
+    .width('100%')
+    .padding(SPACE_12)
+    .borderRadius(RADIUS_CARD)
+    .backgroundColor(tokenColor('cardBackground', this.mode))
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  clipboardPanel() {
+    Column({ space: SPACE_8 }) {
+      this.pasteImportButton($r('sys.symbol.doc_plaintext'), $r('app.string.clipboard_paste_import_text'), 'text')
+      this.pasteImportButton($r('sys.symbol.picture_fill'), $r('app.string.clipboard_paste_import_image'), 'image')
+      Text($r('app.string.clipboard_auth_hint'))
+        .fontSize(FONT_SUBTITLE)
+        .fontColor(tokenColor('textSecondary', this.mode))
+        .width('100%')
+      if (this.vm.clipboardImported()) {
+        this.clipboardPreviewCard()
+      }
+    }
+    .width('100%')
   }
 
   @Builder
@@ -270,6 +435,7 @@ export struct ComposePage {
             Row() {
               this.segmentButton($r('app.string.compose_tab_file'), 'file')
               this.segmentButton($r('app.string.compose_tab_text'), 'text')
+              this.segmentButton($r('app.string.compose_tab_clipboard'), 'clipboard')
             }
             .width('100%')
             .padding(SPACE_4)
@@ -308,7 +474,7 @@ export struct ComposePage {
                 })
               }
               .width('100%')
-            } else {
+            } else if (this.vm.panel === 'text') {
               Column({ space: SPACE_8 }) {
                 TextArea({ text: this.vm.text, placeholder: $r('app.string.compose_text_placeholder') })
                   .height(160)
@@ -324,6 +490,8 @@ export struct ComposePage {
                   .width('100%')
               }
               .width('100%')
+            } else {
+              this.clipboardPanel()
             }
           }
           .width('100%')

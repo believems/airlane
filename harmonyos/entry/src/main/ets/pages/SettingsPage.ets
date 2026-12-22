@@ -1,11 +1,15 @@
 /**
  * S03 设置（tab=settings）：强调型大标题头→分组卡序列——接收门卫（radio-row
  * 四档单选即点即切+Toast 回显）/安全（接收 PIN 行右值已开启·未设置→S12；信任
- * 设备管理行右值 N 台受信任·M 台已记 PIN→S09）/通知（三开关独立持久）/通用
- * （设备名行→RenameSheet 本机场景 announce 别名联动；语言行 zh_CN↔en_US 即时
- * 生效）/关于（版本/协议版本 LocalSend v2.2 兼容/开源声明 MIT+NOTICE/开发自检台
- * 常驻入口）→后台策略脚注。剪贴板/截图/Web 分享三组归阶段 4 随功能本体（D2）。
- * 开关/右值与持久化设置实时同步（渲染时全量回读快照 settings 面）。
+ * 设备管理行右值 N 台受信任·M 台已记 PIN→S09）/剪贴板同步（双开关+目标设备
+ * 行——目标语义=收向写回配对对端 P1，single 受信任单选半模态）/截图监视（开关
+ * +目标设备行+排除规则入口→S10）/Web 分享（启停开关 toggleWebShare+Toast 回显，
+ * 关走危险确认；口令开关开=令牌空时重生成，关走危险确认免口令后果明示；分享
+ * 链接与二维码入口→S11）/通知（三开关独立持久）/通用（设备名行→RenameSheet
+ * 本机场景 announce 别名联动；语言行 zh_CN↔en_US 即时生效；下载目录行——
+ * 右值=授权目录名/沙箱兜底，点击选取或重激活，副行明示重启后需激活）/关于
+ * （版本/协议版本 LocalSend v2.2 兼容/开源声明 MIT+NOTICE/开发自检台常驻入口）
+ * →后台策略脚注。开关/右值与持久化设置实时同步（渲染时全量回读快照 settings 面）。
  */
 import { common, bundleManager } from '@kit.AbilityKit';
 import { i18n } from '@kit.LocalizationKit';
@@ -14,8 +18,11 @@ import { AppViewModel } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
 import { SettingsViewModel, trustedPeerViews } from '../ui/viewmodel/SettingsViewModel';
 import { AccessGate } from '../core/security/AccessPolicy';
+import { PeerView, SettingsSnapshot, resolvedAlias } from '../runtime/Snapshot';
+import { WebShareToggleOutcome, DownloadDirPickOutcome, DownloadDirState } from '../runtime/EngineRuntime';
 import { RenameSheet } from '../ui/components/RenameSheet';
 import { ConfirmDialog } from '../ui/components/ConfirmDialog';
+import { DevicePickerSheet } from '../ui/components/DevicePickerSheet';
 import { localeString, localeStringFormat } from '../ui/theme/LocaleText';
 import { TokenColorMode, tokenColor,
   RADIUS_CARD, RADIUS_ICON, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
@@ -31,6 +38,10 @@ export struct SettingsPage {
   @Param mode: TokenColorMode = 'light';
   @Local vm: SettingsViewModel = new SettingsViewModel();
   @Local versionName: string = '';
+  /** Web 启停异步忙闸（受控开关视觉态随快照，失败不脱钩）。 */
+  @Local webBusy: boolean = false;
+  /** 下载目录选取/重激活异步忙闸。 */
+  @Local dirBusy: boolean = false;
 
   aboutToAppear(): void {
     if (this.model.snapshot === null && this.dispatch !== null) {
@@ -105,9 +116,157 @@ export struct SettingsPage {
     try {
       i18n.System.setAppPreferredLanguage(next === 'en_US' ? 'en' : 'zh-Hans');
     } catch (err) {
-      // 偏好语言设置异常不阻断设置档持久（重启后装配侧再应用）
+      // 偏好语言设置异常不阻断设置档持久（重启保留由系统偏好语言持久承载）
     }
     this.toast($r('app.string.settings_language_changed'));
+  }
+
+  /**
+   * 目标设备行右值：未选择（''）→「未选择」；在表→resolvedAlias（备注名优先）；
+   * 已选但不在表（重启后注册表空等）→指纹前 8 位如实呈现（持久值不谎报未选）。
+   */
+  private targetAliasOf(fingerprint: string): string {
+    if (fingerprint === '') {
+      return this.stringOf($r('app.string.settings_target_unselected'));
+    }
+    const snapshot = this.model.snapshot;
+    if (snapshot !== null) {
+      for (const peer of snapshot.peers) {
+        if (peer.fingerprint === fingerprint) {
+          return resolvedAlias(peer);
+        }
+      }
+    }
+    return `${fingerprint.slice(0, 8)}…`;
+  }
+
+  private webShareOn(): boolean {
+    return this.vm.settings(this.model).webShare ?? false;
+  }
+
+  private pinOn(): boolean {
+    return (this.vm.settings(this.model).webShareToken ?? '') !== '';
+  }
+
+  /** Web 分享启停（受控开关——视觉态随快照，失败不脱钩）；关走危险确认。 */
+  private toggleWeb(enabled: boolean): void {
+    const dispatch: AppDispatch | null = this.dispatch;
+    if (dispatch === null || this.webBusy) {
+      return;
+    }
+    if (!enabled) {
+      this.vm.webOffConfirmVisible = true;
+      return;
+    }
+    this.webBusy = true;
+    dispatch.toggleWebShare(true).then((outcome: WebShareToggleOutcome): void => {
+      this.webBusy = false;
+      if (outcome.ok) {
+        this.toast($r('app.string.webshare_started'));
+      } else {
+        const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+        this.model.enqueueToast(localeStringFormat(context, $r('app.string.webshare_toggle_failed'), outcome.reason));
+      }
+    });
+  }
+
+  /** Web 分享关闭落定（危险确认后停监听释放端口）。 */
+  private confirmWebOff(): void {
+    this.vm.webOffConfirmVisible = false;
+    const dispatch: AppDispatch | null = this.dispatch;
+    if (dispatch === null || this.webBusy) {
+      return;
+    }
+    this.webBusy = true;
+    dispatch.toggleWebShare(false).then((outcome: WebShareToggleOutcome): void => {
+      this.webBusy = false;
+      if (outcome.ok) {
+        this.toast($r('app.string.webshare_stopped'));
+      } else {
+        const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+        this.model.enqueueToast(localeStringFormat(context, $r('app.string.webshare_toggle_failed'), outcome.reason));
+      }
+    });
+  }
+
+  /**
+   * 口令开关：开=令牌空时重生成（8 位 WEB_TOKEN_LENGTH，旧明文链接失效）；
+   * 关=危险确认（免口令后果明示，S11 同源交互）确认后令牌清空链接变裸形态。
+   */
+  private togglePin(enabled: boolean): void {
+    const dispatch: AppDispatch | null = this.dispatch;
+    if (dispatch === null) {
+      return;
+    }
+    if (enabled) {
+      if ((this.vm.settings(this.model).webShareToken ?? '') === '') {
+        dispatch.regenerateWebShareToken();
+      }
+      this.toast($r('app.string.webshare_pin_enabled'));
+      return;
+    }
+    this.vm.pinOffConfirmVisible = true;
+  }
+
+  /** 授权目录现势（快照读取为刷新锚：config:downloaddir 事件驱动重读）。 */
+  private dirState(): DownloadDirState {
+    const anchor = this.model.snapshot;
+    const dispatch: AppDispatch | null = this.dispatch;
+    const empty: DownloadDirState = { uri: '', active: false };
+    if (anchor === null && dispatch === null) {
+      return empty;
+    }
+    return dispatch !== null ? dispatch.downloadDirState() : empty;
+  }
+
+  /** 下载目录行右值：沙箱兜底文案/授权目录名（未激活附「待激活」如实）。 */
+  private dirValueText(): string {
+    const state: DownloadDirState = this.dirState();
+    if (state.uri === '') {
+      return this.stringOf($r('app.string.settings_download_dir_current'));
+    }
+    const segments: string[] = state.uri.split('/');
+    let name: string = segments.length > 0 ? segments[segments.length - 1] : state.uri;
+    try {
+      name = decodeURIComponent(name);
+    } catch (err) {
+      // URI 段解码失败原样呈现
+    }
+    if (name === '') {
+      name = state.uri;
+    }
+    return state.active ? name :
+      `${name} · ${this.stringOf($r('app.string.settings_download_dir_reactivate'))}`;
+  }
+
+  /**
+   * 下载目录行点击：已存 URI 未激活（重启失效态）→重激活；否则→选取
+   * （DocumentViewPicker 授权激活成功 Toast/激活失败回沙箱提示 D5 甲兜底文案；
+   * 取消静默）。异步忙闸防重复触发，忙态副行回显驱动渲染重读激活态。
+   */
+  private tapDownloadDir(): void {
+    const dispatch: AppDispatch | null = this.dispatch;
+    if (dispatch === null || this.dirBusy) {
+      return;
+    }
+    const state: DownloadDirState = dispatch.downloadDirState();
+    this.dirBusy = true;
+    if (state.uri !== '' && !state.active) {
+      dispatch.refreshDownloadDirActivation().then((active: boolean): void => {
+        this.dirBusy = false;
+        this.toast(active ? $r('app.string.settings_download_dir_activated') :
+          $r('app.string.settings_download_dir_fallback'));
+      });
+      return;
+    }
+    dispatch.pickDownloadDir().then((outcome: DownloadDirPickOutcome): void => {
+      this.dirBusy = false;
+      if (outcome.ok) {
+        this.toast($r('app.string.settings_download_dir_activated'));
+      } else if (outcome.uri !== '') {
+        this.toast($r('app.string.settings_download_dir_fallback'));
+      }
+    });
   }
 
   private pushPage(name: string): void {
@@ -217,14 +376,56 @@ export struct SettingsPage {
     .padding({ top: ROW_PADDING_V, bottom: ROW_PADDING_V, left: ROW_PADDING_H, right: ROW_PADDING_H })
   }
 
+  /** 受控开关行（异步动作面：Toggle 视觉态随快照回读，点击经 onTap 编排不直改）。 */
   @Builder
-  plainRow(title: Resource, value: string) {
+  controlledToggleRow(icon: Resource, title: Resource, isOnFn: () => boolean, onTap: () => void) {
+    Row({ space: SPACE_12 }) {
+      Column() {
+        SymbolGlyph(icon)
+          .fontSize(18)
+          .fontColor([tokenColor('brand', this.mode)])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(RADIUS_ICON)
+      .backgroundColor(tokenColor('selected', this.mode))
+      .justifyContent(FlexAlign.Center)
+
+      Text(title)
+        .fontSize(FONT_BODY)
+        .fontColor(tokenColor('textPrimary', this.mode))
+        .layoutWeight(1)
+      Column() {
+        Toggle({ type: ToggleType.Switch, isOn: isOnFn() })
+          .selectedColor(tokenColor('brand', this.mode))
+          .hitTestBehavior(HitTestMode.None)
+      }
+      .onClick(() => {
+        onTap();
+      })
+    }
+    .width('100%')
+    .padding({ top: ROW_PADDING_V, bottom: ROW_PADDING_V, left: ROW_PADDING_H, right: ROW_PADDING_H })
+  }
+
+  /** 分组能力边界说明块（pane-note，A 稿 S03 各域明示）。 */
+  @Builder
+  paneNote(text: Resource) {
+    Text(text)
+      .fontSize(FONT_SUBTITLE)
+      .fontColor(tokenColor('textTertiary', this.mode))
+      .width('100%')
+      .padding({ left: ROW_PADDING_H, right: ROW_PADDING_H, top: SPACE_4, bottom: ROW_PADDING_V })
+  }
+
+  @Builder
+  plainRow(title: Resource, valueFn: () => string) {
     Row({ space: SPACE_12 }) {
       Text(title)
         .fontSize(FONT_BODY)
         .fontColor(tokenColor('textPrimary', this.mode))
         .layoutWeight(1)
-      Text(value)
+      Text(valueFn())
         .fontSize(FONT_SUBTITLE)
         .fontColor(tokenColor('textSecondary', this.mode))
     }
@@ -277,6 +478,85 @@ export struct SettingsPage {
           .borderRadius(RADIUS_CARD)
           .backgroundColor(tokenColor('cardBackground', this.mode))
 
+          this.groupTitle($r('app.string.settings_clipboard_group'))
+          Column() {
+            this.toggleRow($r('sys.symbol.doc_plaintext'), $r('app.string.settings_clipboard_text'),
+              (): boolean => this.vm.settings(this.model).clipboardTextSync ?? true,
+              (value: boolean): void => {
+                this.vm.setClipboardSync(this.model, this.dispatch, 'clipboardTextSync', value);
+                this.toast($r('app.string.settings_saved'));
+              })
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.toggleRow($r('sys.symbol.picture_fill'), $r('app.string.settings_clipboard_image'),
+              (): boolean => this.vm.settings(this.model).clipboardImageSync ?? true,
+              (value: boolean): void => {
+                this.vm.setClipboardSync(this.model, this.dispatch, 'clipboardImageSync', value);
+                this.toast($r('app.string.settings_saved'));
+              })
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.valueRow($r('sys.symbol.phone'), tokenColor('brand', this.mode),
+              $r('app.string.settings_clipboard_target'),
+              (): string => this.targetAliasOf(this.vm.settings(this.model).clipboardTarget ?? ''),
+              (): void => {
+                this.vm.pickerTarget = 'clipboard';
+              })
+            this.paneNote($r('app.string.settings_clipboard_note'))
+          }
+          .width('100%')
+          .borderRadius(RADIUS_CARD)
+          .backgroundColor(tokenColor('cardBackground', this.mode))
+
+          this.groupTitle($r('app.string.settings_screenshot_group'))
+          Column() {
+            this.toggleRow($r('sys.symbol.livephoto'), $r('app.string.settings_screenshot_watch'),
+              (): boolean => this.vm.settings(this.model).screenshotWatch ?? false,
+              (value: boolean): void => {
+                this.vm.setScreenshotWatch(this.model, this.dispatch, value);
+                this.toast($r('app.string.settings_saved'));
+              })
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.valueRow($r('sys.symbol.phone'), tokenColor('brand', this.mode),
+              $r('app.string.settings_screenshot_target'),
+              (): string => this.targetAliasOf(this.vm.settings(this.model).screenshotTarget ?? ''),
+              (): void => {
+                this.vm.pickerTarget = 'screenshot';
+              })
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.valueRow($r('sys.symbol.doc_text'), tokenColor('warning', this.mode),
+              $r('app.string.settings_screenshot_rules'), (): string => '',
+              (): void => {
+                this.pushPage('RulesPage');
+              })
+            this.paneNote($r('app.string.settings_screenshot_note'))
+          }
+          .width('100%')
+          .borderRadius(RADIUS_CARD)
+          .backgroundColor(tokenColor('cardBackground', this.mode))
+
+          this.groupTitle($r('app.string.settings_web_group'))
+          Column() {
+            this.controlledToggleRow($r('sys.symbol.share'), $r('app.string.settings_web_toggle'),
+              (): boolean => this.webShareOn(),
+              (): void => {
+                this.toggleWeb(!this.webShareOn());
+              })
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.controlledToggleRow($r('sys.symbol.lock_fill'), $r('app.string.settings_web_pin'),
+              (): boolean => this.pinOn(),
+              (): void => {
+                this.togglePin(!this.pinOn());
+              })
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.valueRow($r('sys.symbol.link'), tokenColor('brand', this.mode),
+              $r('app.string.settings_web_link_entry'), (): string => '',
+              (): void => {
+                this.pushPage('WebSharePage');
+              })
+          }
+          .width('100%')
+          .borderRadius(RADIUS_CARD)
+          .backgroundColor(tokenColor('cardBackground', this.mode))
+
           this.groupTitle($r('app.string.settings_group_notify'))
           Column() {
             this.toggleRow($r('sys.symbol.bell'), $r('app.string.settings_notify_request'),
@@ -317,6 +597,19 @@ export struct SettingsPage {
               (): void => {
                 this.switchLanguage();
               })
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.valueRow($r('sys.symbol.externaldrive'), tokenColor('brand', this.mode),
+              $r('app.string.settings_download_dir'), (): string => this.dirValueText(),
+              (): void => {
+                this.tapDownloadDir();
+              })
+            Text(this.dirBusy ? $r('app.string.settings_download_dir_busy') :
+              (this.dirState().uri !== '' ? $r('app.string.settings_download_dir_hint') :
+                $r('app.string.settings_download_dir_pick_hint')))
+              .fontSize(FONT_SUBTITLE)
+              .fontColor(tokenColor('textTertiary', this.mode))
+              .width('100%')
+              .padding({ left: ROW_PADDING_H, right: ROW_PADDING_H, top: SPACE_4, bottom: ROW_PADDING_V })
           }
           .width('100%')
           .borderRadius(RADIUS_CARD)
@@ -324,9 +617,9 @@ export struct SettingsPage {
 
           this.groupTitle($r('app.string.settings_group_about'))
           Column() {
-            this.plainRow($r('app.string.settings_version'), this.versionName)
+            this.plainRow($r('app.string.settings_version'), (): string => this.versionName)
             Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
-            this.plainRow($r('app.string.settings_protocol'), this.stringOf($r('app.string.settings_protocol_value')))
+            this.plainRow($r('app.string.settings_protocol'), (): string => this.stringOf($r('app.string.settings_protocol_value')))
             Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
             this.valueRow($r('sys.symbol.doc_text'), tokenColor('textSecondary', this.mode),
               $r('app.string.settings_opensource'), (): string => '',
@@ -412,6 +705,58 @@ export struct SettingsPage {
           },
           onCancel: (): void => {
             this.vm.licenseVisible = false;
+          }
+        })
+      }
+
+      if (this.vm.pickerTarget !== '') {
+        DevicePickerSheet({
+          pickerMode: 'single',
+          peers: this.model.snapshot !== null ? this.model.snapshot.peers : [],
+          pinnedFingerprints: this.dispatch !== null ? this.dispatch.listPinnedFingerprints() : [],
+          mode: this.mode,
+          onConfirm: (fingerprints: string[]): void => {
+            const fingerprint: string = fingerprints.length > 0 ? fingerprints[0] : '';
+            if (this.vm.pickerTarget === 'clipboard') {
+              this.vm.setClipboardTarget(this.model, this.dispatch, fingerprint);
+            } else {
+              this.vm.setScreenshotTarget(this.model, this.dispatch, fingerprint);
+            }
+            this.toast($r('app.string.settings_saved'));
+          },
+          onCancel: (): void => {
+            this.vm.pickerTarget = '';
+          }
+        })
+      }
+
+      if (this.vm.webOffConfirmVisible) {
+        ConfirmDialog({
+          title: $r('app.string.settings_web_off_confirm_title'),
+          message: $r('app.string.settings_web_off_confirm_body'),
+          danger: true,
+          mode: this.mode,
+          onConfirm: (): void => {
+            this.confirmWebOff();
+          },
+          onCancel: (): void => {
+            this.vm.webOffConfirmVisible = false;
+          }
+        })
+      }
+
+      if (this.vm.pinOffConfirmVisible) {
+        ConfirmDialog({
+          title: $r('app.string.webshare_pin_off_confirm_title'),
+          message: $r('app.string.webshare_pin_off_confirm_body'),
+          danger: true,
+          mode: this.mode,
+          onConfirm: (): void => {
+            this.vm.confirmPinOff(this.model, this.dispatch);
+            this.toast($r('app.string.webshare_pin_disabled'));
+          },
+          onCancel: (): void => {
+            this.vm.pinOffConfirmVisible = false;
           }
         })
       }
