@@ -858,7 +858,7 @@
     },
     {
       "name": "settings_opensource_message",
-      "value": "AirLane 以 MIT 许可发布；LocalSend 协议参考归属见 NOTICE。"
+      "value": "AirLane 以 Apache-2.0 许可发布；LocalSend 协议参考等第三方归属见 THIRD_PARTY_NOTICES。"
     },
     {
       "name": "settings_saved",

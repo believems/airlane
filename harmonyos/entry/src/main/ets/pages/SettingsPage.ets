@@ -9,7 +9,7 @@
  * radio 即点即切+持久回读+切换回显）/通用（设备名行→RenameSheet
  * 本机场景 announce 别名联动；语言行 zh_CN↔en_US 即时生效；下载目录行——
  * 右值=授权目录名/沙箱兜底，点击选取或重激活，副行明示重启后需激活）/关于
- * （版本/协议版本 LocalSend v2.2 兼容/开源声明 MIT+NOTICE/开发自检台常驻入口）
+ * （版本/协议版本 LocalSend v2.2 兼容/开源声明 Apache-2.0+THIRD_PARTY_NOTICES/开发自检台常驻入口）
  * →后台策略脚注。开关/右值与持久化设置实时同步（渲染时全量回读快照 settings 面）。
  */
 import { common, bundleManager } from '@kit.AbilityKit';
