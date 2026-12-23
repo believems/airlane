@@ -192,8 +192,9 @@ private onVersionRowTap(): void {
 
 - import 面：SettingsPage :19 既有
   `import { SettingsViewModel, trustedPeerViews } from '../ui/viewmodel/SettingsViewModel'`
-  扩展引入 nextVersionTapCount / VERSION_TAP_WINDOW_MS /
-  VERSION_TAP_TRIGGER。
+  扩展引入 nextVersionTapCount / VERSION_TAP_TRIGGER；
+  VERSION_TAP_WINDOW_MS 页面零消费不 import（计划 P1 定档，
+  避 unused import；常量钉值经 host 断言单源）。
 - 时间源 `Date.now()`（页面交互级精度足够，不引入单调钟）。
 - 首次点击 lastVersionTapAtMs=0 → elapsed 巨大 → 纯函数走超窗分支
   返 1，契约自洽，无需首点特判。
