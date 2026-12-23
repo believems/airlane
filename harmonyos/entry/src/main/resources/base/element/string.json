@@ -149,12 +149,8 @@
       "value": "About"
     },
     {
-      "name": "settings_dev_console",
-      "value": "Developer test bench"
-    },
-    {
-      "name": "settings_dev_console_desc",
-      "value": "Protocol and transfer verification surface"
+      "name": "settings_dev_console_countdown",
+      "value": "Tap %d more times to open the developer test bench"
     },
     {
       "name": "device_online",

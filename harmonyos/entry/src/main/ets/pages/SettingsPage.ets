@@ -9,7 +9,7 @@
  * radio 即点即切+持久回读+切换回显）/通用（设备名行→RenameSheet
  * 本机场景 announce 别名联动；语言行 zh_CN↔en_US 即时生效；下载目录行——
  * 右值=授权目录名/沙箱兜底，点击选取或重激活，副行明示重启后需激活）/关于
- * （版本/协议版本 LocalSend v2.2 兼容/开源声明 Apache-2.0+THIRD_PARTY_NOTICES/开发自检台常驻入口）
+ * （版本/协议版本 LocalSend v2.2 兼容/开源声明 Apache-2.0+THIRD_PARTY_NOTICES——版本行连点 5 次进开发自检台彩蛋入口）
  * →后台策略脚注。开关/右值与持久化设置实时同步（渲染时全量回读快照 settings 面）。
  */
 import { common, bundleManager } from '@kit.AbilityKit';
@@ -17,7 +17,7 @@ import { i18n } from '@kit.LocalizationKit';
 import { router } from '@kit.ArkUI';
 import { AppViewModel, AppearanceSetting } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
-import { SettingsViewModel, trustedPeerViews } from '../ui/viewmodel/SettingsViewModel';
+import { SettingsViewModel, trustedPeerViews, nextVersionTapCount, VERSION_TAP_TRIGGER } from '../ui/viewmodel/SettingsViewModel';
 import { AccessGate } from '../core/security/AccessPolicy';
 import { PeerView, SettingsSnapshot, resolvedAlias } from '../runtime/Snapshot';
 import { WebShareToggleOutcome, DownloadDirPickOutcome, DownloadDirState } from '../runtime/EngineRuntime';
@@ -42,6 +42,10 @@ export struct SettingsPage {
   }
   @Local vm: SettingsViewModel = new SettingsViewModel();
   @Local versionName: string = '';
+  /** 版本行连点计数（值域 {0..4}，页面内存态零持久化）。 */
+  @Local versionTapCount: number = 0;
+  /** 上次版本行点击时刻（0=无）。 */
+  @Local lastVersionTapAtMs: number = 0;
   /** Web 启停异步忙闸（受控开关视觉态随快照，失败不脱钩）。 */
   @Local webBusy: boolean = false;
   /** 下载目录选取/重激活异步忙闸。 */
@@ -67,6 +71,26 @@ export struct SettingsPage {
 
   private toast(res: Resource): void {
     this.model.enqueueToast(this.stringOf(res));
+  }
+
+  /** 版本行点击：计数演进，第 3/4 次倒数 Toast，第 5 次清零进开发自检台（超窗自然重置）。 */
+  private onVersionRowTap(): void {
+    const now: number = Date.now();
+    const next: number = nextVersionTapCount(this.versionTapCount, now - this.lastVersionTapAtMs);
+    if (next === VERSION_TAP_TRIGGER) {
+      this.versionTapCount = 0;
+      this.lastVersionTapAtMs = 0;
+      router.pushUrl({ url: 'pages/PocDiscovery' });
+      return;
+    }
+    this.versionTapCount = next;
+    this.lastVersionTapAtMs = now;
+    if (next >= 3) {
+      const context: common.UIAbilityContext =
+        this.getUIContext().getHostContext() as common.UIAbilityContext;
+      this.model.enqueueToast(localeStringFormat(context,
+        $r('app.string.settings_dev_console_countdown'), VERSION_TAP_TRIGGER - next));
+    }
   }
 
   private gateNameRes(gate: AccessGate): Resource {
@@ -447,7 +471,7 @@ export struct SettingsPage {
   }
 
   @Builder
-  plainRow(title: Resource, valueFn: () => string) {
+  plainRow(title: Resource, valueFn: () => string, onTap?: () => void) {
     Row({ space: SPACE_12 }) {
       Text(title)
         .fontSize(FONT_BODY)
@@ -459,6 +483,11 @@ export struct SettingsPage {
     }
     .width('100%')
     .padding({ top: ROW_PADDING_V, bottom: ROW_PADDING_V, left: ROW_PADDING_H, right: ROW_PADDING_H })
+    .onClick((): void => {
+      if (onTap !== undefined) {
+        onTap();
+      }
+    })
   }
 
   build() {
@@ -657,7 +686,10 @@ export struct SettingsPage {
 
           this.groupTitle($r('app.string.settings_group_about'))
           Column() {
-            this.plainRow($r('app.string.settings_version'), (): string => this.versionName)
+            this.plainRow($r('app.string.settings_version'), (): string => this.versionName,
+              (): void => {
+                this.onVersionRowTap();
+              })
             Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
             this.plainRow($r('app.string.settings_protocol'), (): string => this.stringOf($r('app.string.settings_protocol_value')))
             Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
@@ -666,39 +698,6 @@ export struct SettingsPage {
               (): void => {
                 this.vm.licenseVisible = true;
               })
-            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
-            Row({ space: SPACE_12 }) {
-              Column() {
-                SymbolGlyph($r('sys.symbol.wrench_and_screwdriver'))
-                  .fontSize(18)
-                  .fontColor([tokenColor('brand', this.mode)])
-              }
-              .width(34)
-              .height(34)
-              .borderRadius(RADIUS_ICON)
-              .backgroundColor(tokenColor('selected', this.mode))
-              .justifyContent(FlexAlign.Center)
-
-              Column({ space: 2 }) {
-                Text($r('app.string.settings_dev_console'))
-                  .fontSize(FONT_BODY)
-                  .fontColor(tokenColor('textPrimary', this.mode))
-                Text($r('app.string.settings_dev_console_desc'))
-                  .fontSize(FONT_SUBTITLE)
-                  .fontColor(tokenColor('textSecondary', this.mode))
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-
-              SymbolGlyph($r('sys.symbol.chevron_right'))
-                .fontSize(14)
-                .fontColor([tokenColor('textTertiary', this.mode)])
-            }
-            .width('100%')
-            .padding({ top: ROW_PADDING_V, bottom: ROW_PADDING_V, left: ROW_PADDING_H, right: ROW_PADDING_H })
-            .onClick(() => {
-              router.pushUrl({ url: 'pages/PocDiscovery' });
-            })
           }
           .width('100%')
           .borderRadius(RADIUS_CARD)

@@ -149,12 +149,8 @@
       "value": "关于"
     },
     {
-      "name": "settings_dev_console",
-      "value": "开发自检台"
-    },
-    {
-      "name": "settings_dev_console_desc",
-      "value": "协议与传输链路开发验证面"
+      "name": "settings_dev_console_countdown",
+      "value": "再点 %d 次进入开发自检台"
     },
     {
       "name": "device_online",

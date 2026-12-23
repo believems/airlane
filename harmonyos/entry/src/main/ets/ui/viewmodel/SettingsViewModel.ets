@@ -42,6 +42,23 @@ export function trustedPeerViews(peers: PeerView[]): PeerView[] {
   return trusted;
 }
 
+/** 版本行连点窗口（相邻间隔 ≤ 此值计同轮，ms）。 */
+export const VERSION_TAP_WINDOW_MS: number = 1000;
+/** 版本行连点触发次数（第 5 次进入开发自检台）。 */
+export const VERSION_TAP_TRIGGER: number = 5;
+
+/**
+ * 版本行连点计数演进：首点/清零态/超窗/防御输入一律返 1（本轮第 1 次）；
+ * 窗口内递增；prevCount=4 且窗口内返 5（触发形态，调用方清零并进台）。
+ * 调用方契约：versionTapCount 持久值域 {0..4}（5 触发即清零，永不存 5）。
+ */
+export function nextVersionTapCount(prevCount: number, elapsedMs: number): number {
+  if (prevCount <= 0 || prevCount >= VERSION_TAP_TRIGGER || elapsedMs > VERSION_TAP_WINDOW_MS) {
+    return 1;
+  }
+  return prevCount + 1;
+}
+
 @ObservedV2
 export class SettingsViewModel {
   @Trace renameVisible: boolean = false;

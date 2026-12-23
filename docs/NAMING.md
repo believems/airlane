@@ -542,7 +542,7 @@ refresh→快照投影）。阶段 2 core/netstack/policy 接口全部消费不�
 | `Index` | 主容器 | 底部三页签 Tabs（barPosition=Bottom）+Navigation 二级栈宿主（页签切换清栈回根） |
 | `HomePage` | S01 | 设备首页（tab=home，默认页签） |
 | `HistoryPage` | S02 | 历史（tab=history） |
-| `SettingsPage` | S03 | 设置（tab=settings；关于组含开发自检台行——开发验证面常驻入口） |
+| `SettingsPage` | S03 | 设置（tab=settings；版本行连点 5 次进开发自检台彩蛋入口） |
 | `ComposePage` | S04 | 发送·内容选择 |
 | `BatchPage` | S05 | 批次传输 |
 | `ReceiveProgressPage` | S06 | 接收进度 |
@@ -828,6 +828,28 @@ TCPSocketServer/picker/want=netstack 设备壳，屏与组件=pages/ui。PoC 转
 | `overlayButton` | Token 色彩 token | 浮层白透次级钮底（双档同值 #33FFFFFF，对比语义） |
 | `shadowColor` | Token 色彩 token | 组件投影（双档同值 #1A000000；dark 加深候选 #33000000 真机校准项） |
 | i18n 5 键 | string.json | `settings_group_appearance`（外观/Appearance）/`appearance_system`（跟随系统/Follow System）/`appearance_light`（浅色/Light）/`appearance_dark`（深色/Dark）/`appearance_changed`（外观已切换/Appearance changed）——三目录键名集合一致，文案语义对齐 macOS AirLaneAppearance displayName |
+
+## 鸿蒙域彩蛋入口命名（版本行连点进自检台）
+
+开发自检台入口为版本行连点彩蛋（关于组无常驻入口行），全部为技术标识
+（英文直白），无航空隐喻词。三层分层：计数演进纯函数与常量落
+ui/viewmodel/SettingsViewModel（host 断言钉死窗口/边界/防御语义）；连点态为
+SettingsPage 页面内存态（@Local 零持久化，Constraint 16 口径，超窗自然重置
+为主重置机制）；plainRow 可选参 onTap 承载行点击（valueRow 闭包参数同形态，
+协议行不传参零行为）。
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `nextVersionTapCount` | ui/viewmodel 纯函数 | 版本行连点计数演进（首点/清零态/超窗/防御输入返 1，窗口内递增，prevCount=4 窗口内返 5 触发形态；调用方契约值域 {0..4}，5 触发即清零永不存 5） |
+| `VERSION_TAP_WINDOW_MS` | ui/viewmodel 常量 | 版本行连点窗口 1000ms（相邻间隔 ≤ 此值计同轮，闭区间含等号） |
+| `VERSION_TAP_TRIGGER` | ui/viewmodel 常量 | 版本行连点触发次数 5（第 5 次进开发自检台） |
+| `versionTapCount` / `lastVersionTapAtMs` | SettingsPage @Local 字段 | 连点计数（值域 {0..4}，页面内存态零持久化）/ 上次点击时刻（0=无；陈旧超窗即本轮作废） |
+| `onVersionRowTap` | SettingsPage 私有方法 | 版本行点击处理（Date.now 时间源计数演进+第 3/4 次倒数 Toast+第 5 次清零 router.pushUrl 进台） |
+| `plainRow` 可选参 `onTap` | SettingsPage @Builder 签名扩展 | 行点击回调（可选，不传＝无点击响应；版本行消费，协议行零改动；显式 undefined 判定零可选链） |
+| `settings_dev_console_countdown` | i18n 键（zh/en/base 三目录） | 倒数 Toast 文案：zh_CN「再点 %d 次进入开发自检台」/en_US 与 base「Tap %d more times to open the developer test bench」（%d 参数化占位，localeStringFormat 传 number；关于组域键连续） |
+
+死键清除注记：`settings_dev_console` / `settings_dev_console_desc` 两键随关于组
+常驻入口行移除清除（三目录键集 374），非命名项不入上表。
 
 ## 使用规则
 
