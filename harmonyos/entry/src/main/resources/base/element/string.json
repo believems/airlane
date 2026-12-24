@@ -58,7 +58,11 @@
     },
     {
       "name": "poc_read_media_reason",
-      "value": "Watch screenshots in the media library for AirLane transfer PoC"
+      "value": "监视新增截图以跨设备同步"
+    },
+    {
+      "name": "poc_file_persist_reason",
+      "value": "持久保存接收目录授权以便续传"
     },
     {
       "name": "share_extension_label",

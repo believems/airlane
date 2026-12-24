@@ -58,7 +58,11 @@
     },
     {
       "name": "poc_read_media_reason",
-      "value": "Watch screenshots in the media library for AirLane transfer PoC"
+      "value": "Watch new screenshots for cross-device sync"
+    },
+    {
+      "name": "poc_file_persist_reason",
+      "value": "Persist folder grant for resume"
     },
     {
       "name": "share_extension_label",
