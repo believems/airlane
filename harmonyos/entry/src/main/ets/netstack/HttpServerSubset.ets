@@ -31,6 +31,7 @@ import { INCOMING_DECISION_TIMEOUT_SECS, decisionTimedOut, retryFailureReason } 
 import { decodeUtf8 } from '../core/Text';
 import { CryptoDigestSource, fingerprintOfEncodingBlob } from './CertDigest';
 import { DeviceStagingEnv } from './DeviceStagingEnv';
+import { isSafeUploadFileName } from '../runtime/WebShareLogic';
 import { buildHttpResponse, V2_API_PREFIX, UploadRoute, uploadRequestRoute,
   cancelRequestRoute, RouteSecurityInputs, routePrepareUploadSecurity, PreparedResponse,
   buildPrepareUploadResponse, buildRegisterResponse, uploadTokenValid, awaitFingerprintFailClosed,
@@ -525,6 +526,13 @@ export class HttpServerSubset {
       return true;
     }
     const meta: FileMetadata = fileMeta;
+    // fileName 门卫（与 Web 上传共用 isSafeUploadFileName 单源）：staging joinPath
+    // 直拼文件名，空串/独立 '.'/'..'/分隔符即穿越落盘根或 rename 失败→400 断连
+    if (!isSafeUploadFileName(meta.fileName)) {
+      state.processed = true;
+      this.respondAsync(conn, 400, TEXT_CONTENT_TYPE, '');
+      return true;
+    }
     const dir: string = handler.stagingPath(inbound.request, uploadRoute.fileId);
     const expectedSize: number = state.contentLength < 0 ? 0 : state.contentLength;
     const stream: InboundUploadStream = new InboundUploadStream(new DeviceStagingEnv(), dir, meta.fileName,

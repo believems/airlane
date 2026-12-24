@@ -5,7 +5,8 @@ import { WEB_SHARE_PORT, WEB_PIN_MAX_ATTEMPTS, WEB_PIN_LOCKOUT_MS, WEB_TOKEN_LEN
   webRouteOf, WebShareFileView, WebSharePageInput, escapeWebText, clampWebPinInput,
   renderWebSharePageHtml, WEB_PAGE_SESSION_TTL_MS, WEB_PAGE_SESSION_MAX, WebPageSessionEntry,
   pruneWebPageSessions, WebAuthorizedTokenTake, takeWebAuthorizedToken,
-  isSafeWebUploadFileName } from '../main/ets/runtime/WebShareLogic';
+  pruneWebPinAttempts, pruneWebAuthorizedTokens, WEB_PIN_ATTEMPT_MAX, WEB_AUTHORIZED_TOKEN_MAX,
+  isSafeUploadFileName } from '../main/ets/runtime/WebShareLogic';
 
 /** 页面会话测试条目（约束面之上附 tag——证泛型携带富条目，淘汰只读 createdMs）。 */
 interface TestPageSession extends WebPageSessionEntry {
@@ -375,17 +376,88 @@ export default function webShareLogicTest() {
       expect(decision.statusCode).assertEqual(0);
     });
 
-    it('isSafeWebUploadFileName_matrix', 0, () => {
-      // 反例钉死：空串/正斜杠/反斜杠/'..' 子串（路径遍历攻击面）
-      const rejected: string[] = ['', 'a/b', 'a\\b', '..', '../x', 'a..b', '/abs', 'C:\\x', '..\\x', 'a/../b'];
+    it('isSafeUploadFileName_matrix', 0, () => {
+      // 反例钉死：空串/独立 '.'/'..'/路径分隔符（穿越落盘根或 rename 失败攻击面）
+      const rejected: string[] = ['', '/', '\\', '..', '.', '../x', 'a/b', 'a\\b', '/abs', 'C:\\x', '..\\x', 'a/../b'];
       for (const name of rejected) {
-        expect(isSafeWebUploadFileName(name)).assertFalse();
+        expect(isSafeUploadFileName(name)).assertFalse();
       }
-      // 正常名放行（单点/扩展名/空格/中文）
-      const accepted: string[] = ['photo.jpg', 'a.b', '.', 'report-2026.pdf', '文件.txt', 'a b.txt'];
+      // 正常名放行（扩展名/空格/中文/'..' 作子串无分隔符无穿越能力）
+      const accepted: string[] = ['photo.jpg', 'a.b', 'file..txt', 'a..b', 'report-2026.pdf', '文件.txt', 'a b.txt'];
       for (const name of accepted) {
-        expect(isSafeWebUploadFileName(name)).assertTrue();
+        expect(isSafeUploadFileName(name)).assertTrue();
       }
+    });
+
+    it('isSafeUploadFileName_tlsGateParity', 0, () => {
+      // TLS 53317 upload 门卫与 Web 53319 共用 isSafeUploadFileName 单源——
+      // 恶意名×6 拒（构造 InboundUploadStream 前 400 断连），合法名含 file..txt 放行
+      const malicious: string[] = ['', '/', '\\', '..', '.', '../x'];
+      for (const name of malicious) {
+        expect(isSafeUploadFileName(name)).assertFalse();
+      }
+      const legal: string[] = ['file..txt', 'photo.jpg', '报告.pdf', 'a b.txt'];
+      for (const name of legal) {
+        expect(isSafeUploadFileName(name)).assertTrue();
+      }
+    });
+
+    it('pruneWebPinAttempts_expiredLockAndAccumulationPreserved', 0, () => {
+      expect(WEB_PIN_ATTEMPT_MAX).assertEqual(128);
+      const attempts: Map<string, WebPinAttemptState> = new Map();
+      // 锁定窗内（lockedUntilMs>now）恒保留——429 锁不失效
+      attempts.set('locked', { count: 3, lockedUntilMs: 9000 });
+      // 累积中未锁定（count>0, lockedUntilMs=0）正常负载保留——错 3 锁定门不被重置
+      attempts.set('accumulating', { count: 2, lockedUntilMs: 0 });
+      // 锁定窗已过（lockedUntilMs>0 且 <=now）淘汰——锁已解除簿记价值耗尽
+      attempts.set('expiredLock', { count: 3, lockedUntilMs: 5000 });
+      attempts.set('boundaryLock', { count: 3, lockedUntilMs: 8000 });
+      const evicted: number = pruneWebPinAttempts(attempts, 8000, WEB_PIN_ATTEMPT_MAX);
+      expect(evicted).assertEqual(2);
+      expect(attempts.size).assertEqual(2);
+      expect(attempts.get('expiredLock')).assertUndefined();
+      expect(attempts.get('boundaryLock')).assertUndefined();
+      expect(attemptStateOf(attempts, 'locked').lockedUntilMs).assertEqual(9000);
+      expect(attemptStateOf(attempts, 'accumulating').count).assertEqual(2);
+      // 未超容未过期→零淘汰簿不动
+      const noop: number = pruneWebPinAttempts(attempts, 8000, WEB_PIN_ATTEMPT_MAX);
+      expect(noop).assertEqual(0);
+      expect(attempts.size).assertEqual(2);
+    });
+
+    it('pruneWebPinAttempts_capacityFifoPreservesLocked', 0, () => {
+      // 容量超限按插入序 FIFO 淘汰未锁定最旧；锁定窗内条目恒保留（即便最旧）
+      const attempts: Map<string, WebPinAttemptState> = new Map();
+      attempts.set('lockedOldest', { count: 3, lockedUntilMs: 99999 });
+      for (let i = 0; i < WEB_PIN_ATTEMPT_MAX; i++) {
+        attempts.set('ip' + i, { count: 1, lockedUntilMs: 0 });
+      }
+      // 共 129 条（1 锁定 + 128 未锁定）→淘汰未锁定最旧 1 条至 128，锁定恒保留
+      const evicted: number = pruneWebPinAttempts(attempts, 1000, WEB_PIN_ATTEMPT_MAX);
+      expect(evicted).assertEqual(1);
+      expect(attempts.size).assertEqual(WEB_PIN_ATTEMPT_MAX);
+      expect(attempts.get('ip0')).assertUndefined();
+      expect(attemptStateOf(attempts, 'lockedOldest').lockedUntilMs).assertEqual(99999);
+      expect(attempts.get('ip127') !== undefined).assertTrue();
+    });
+
+    it('pruneWebAuthorizedTokens_capacityFifoKeepsActive', 0, () => {
+      expect(WEB_AUTHORIZED_TOKEN_MAX).assertEqual(128);
+      const authorized: Map<string, string> = new Map();
+      for (let i = 0; i < WEB_AUTHORIZED_TOKEN_MAX + 1; i++) {
+        authorized.set('ip' + i, 'token' + i);
+      }
+      // 当前活跃地址取最旧 ip0——恒保留不误撤（活跃会话授权不被挤掉）
+      const evicted: number = pruneWebAuthorizedTokens(authorized, WEB_AUTHORIZED_TOKEN_MAX, 'ip0');
+      expect(evicted).assertEqual(1);
+      expect(authorized.size).assertEqual(WEB_AUTHORIZED_TOKEN_MAX);
+      expect(authorized.get('ip0')).assertEqual('token0');
+      expect(authorized.get('ip1')).assertUndefined();
+      expect(authorized.get('ip128')).assertEqual('token128');
+      // 未超容→零淘汰；keepAddress 不在簿亦零副作用
+      const noop: number = pruneWebAuthorizedTokens(authorized, WEB_AUTHORIZED_TOKEN_MAX, 'absent');
+      expect(noop).assertEqual(0);
+      expect(authorized.size).assertEqual(WEB_AUTHORIZED_TOKEN_MAX);
     });
   });
 }

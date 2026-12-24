@@ -28,7 +28,8 @@ import { WebShareFileView, WebSharePageInput, WebRoute, WebUploadRoute, WebToken
   webRouteOf, webPinAttempt, WebPinAttemptState, WebPinDecision, renderWebSharePageHtml, webPeerFingerprint,
   clampWebPinInput, WEB_SESSION_PREFIX, WEB_SHARE_PORT, takeWebAuthorizedToken, WebAuthorizedTokenTake,
   WebPageSessionEntry, pruneWebPageSessions, WEB_PAGE_SESSION_TTL_MS, WEB_PAGE_SESSION_MAX,
-  isSafeWebUploadFileName } from '../runtime/WebShareLogic';
+  pruneWebPinAttempts, pruneWebAuthorizedTokens, WEB_PIN_ATTEMPT_MAX, WEB_AUTHORIZED_TOKEN_MAX,
+  isSafeUploadFileName } from '../runtime/WebShareLogic';
 import { IncomingRequest, AuthorizationResult, AuthorizationDecision,
   SavedFileSummary } from '../policy/IncomingTransferHandler';
 import { DeviceInfo } from '../core/discovery/DeviceInfo';
@@ -475,6 +476,9 @@ export class WebShareServer implements WebShareControlFace {
     parts: HttpRequestParts): Promise<void> {
     const ip: string = await state.remoteAddress;
     const now: number = this.deps.clock();
+    // 入口有界治理：尝试簿删过期锁+容量 FIFO，授权簿容量 FIFO（当前地址恒保留）
+    pruneWebPinAttempts(this.pinAttempts, now, WEB_PIN_ATTEMPT_MAX);
+    pruneWebAuthorizedTokens(this.authorizedTokens, WEB_AUTHORIZED_TOKEN_MAX, ip);
     const method: string = parts.method;
     const path: string = parts.path;
     this.log(`conn#${conn.clientId} ${method} ${path}（body ${encodeUtf8(parts.body).length}B）`);
@@ -604,7 +608,7 @@ export class WebShareServer implements WebShareControlFace {
     }
     const fileName: string = fileNameRaw as string;
     const size: number = sizeRaw as number;
-    if (fileName === '' || !isSafeWebUploadFileName(fileName) || !Number.isFinite(size) || size < 0 ||
+    if (fileName === '' || !isSafeUploadFileName(fileName) || !Number.isFinite(size) || size < 0 ||
       size > HTTP_BODY_LIMIT_BYTES) {
       await this.respond(conn, 400, TEXT_CONTENT_TYPE, '');
       return;

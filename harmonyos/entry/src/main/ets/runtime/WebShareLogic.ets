@@ -2,7 +2,8 @@
  * Web 分享访问控制与页面纯逻辑（B 稿 §8.3，host 单测直测）：8 位无歧义令牌、
  * 错口令与错令牌同计数错 3 锁定 60 秒、逐地址已授权令牌值比对取用（令牌轮换
  * 旧授权即失效）、Web 对端合成指纹、五路由判定、分享页渲染全内插值转义、
- * 页面会话簿 TTL+容量有界淘汰、上传文件名路径分隔符拒收。零设备 API 直依——
+ * 页面会话簿/口令尝试簿/已授权令牌簿有界淘汰、上传文件名安全拒收（Web 与 TLS
+ * 共用单源）。零设备 API 直依——
  * 随机源与摘要函数注入，服务器侧（netstack/WebShareServer）消费本面装配响应。
  * Web 53319 明文 HTTP 为协议规范形态（浏览器拒绝自签证书），访问控制=口令/
  * 令牌门+接收门卫四档链路。
@@ -24,6 +25,10 @@ export const WEB_SESSION_PREFIX = 'web-';
 export const WEB_PAGE_SESSION_TTL_MS = 1800000;
 /** 页面会话容量上限：超出按渲染时刻升序 FIFO 淘汰最旧（最新批保留）。 */
 export const WEB_PAGE_SESSION_MAX = 64;
+/** 口令尝试簿容量上限：超出按插入序 FIFO 淘汰未锁定最旧（锁定窗内条目恒保留）。 */
+export const WEB_PIN_ATTEMPT_MAX = 128;
+/** 已授权令牌簿容量上限：超出按插入序 FIFO 淘汰最旧（当前活跃地址恒保留）。 */
+export const WEB_AUTHORIZED_TOKEN_MAX = 128;
 
 /**
  * 令牌生成：8 位逐字符从字母表均匀取样。随机源注入——生产侧 CSPRNG 等价
@@ -285,6 +290,72 @@ export function pruneWebPageSessions<V extends WebPageSessionEntry>(sessions: Ma
 }
 
 /**
+ * 口令尝试簿有界治理（原地变更，返回淘汰数）：先删锁定窗已过条目
+ * （lockedUntilMs>0 且 <=nowMs——锁已解除，簿记价值耗尽）；再若 size>maxCount
+ * 按插入序 FIFO 淘汰未锁定最旧至 maxCount。锁定窗内（lockedUntilMs>nowMs）
+ * 条目恒保留——429 锁不失效；未锁定条目正常负载下保留（错口令累积计数不被
+ * 重置，错 3 锁定门不受影响），仅容量超限淘汰最旧。serveRequest 入口每次调用，
+ * 长跑服务尝试簿不无界增长。
+ */
+export function pruneWebPinAttempts(attempts: Map<string, WebPinAttemptState>,
+  nowMs: number, maxCount: number): number {
+  let evicted: number = 0;
+  const expired: string[] = [];
+  attempts.forEach((state: WebPinAttemptState, address: string): void => {
+    if (state.lockedUntilMs > 0 && state.lockedUntilMs <= nowMs) {
+      expired.push(address);
+    }
+  });
+  for (const address of expired) {
+    attempts.delete(address);
+    evicted += 1;
+  }
+  if (attempts.size <= maxCount) {
+    return evicted;
+  }
+  const evictable: string[] = [];
+  attempts.forEach((state: WebPinAttemptState, address: string): void => {
+    if (state.lockedUntilMs <= nowMs) {
+      evictable.push(address);
+    }
+  });
+  for (const address of evictable) {
+    if (attempts.size <= maxCount) {
+      break;
+    }
+    attempts.delete(address);
+    evicted += 1;
+  }
+  return evicted;
+}
+
+/**
+ * 已授权令牌簿容量有界治理（原地变更，返回淘汰数）：size>maxCount 时按插入序
+ * FIFO 淘汰最旧至 maxCount，keepAddress（当前请求地址）恒保留——活跃会话授权
+ * 不被挤掉（误撤即强制重输口令）。令牌值比对/stale-401 判定不经此面（安全门
+ * 行为零变更）。serveRequest 入口每次调用，长跑服务授权簿不无界增长。
+ */
+export function pruneWebAuthorizedTokens(authorized: Map<string, string>,
+  maxCount: number, keepAddress: string): number {
+  if (authorized.size <= maxCount) {
+    return 0;
+  }
+  let evicted: number = 0;
+  const addresses: string[] = Array.from(authorized.keys());
+  for (const address of addresses) {
+    if (authorized.size <= maxCount) {
+      break;
+    }
+    if (address === keepAddress) {
+      continue;
+    }
+    authorized.delete(address);
+    evicted += 1;
+  }
+  return evicted;
+}
+
+/**
  * JS 字面量与 HTML 双上下文转义：<→\x3C、>→\x3E、&→\x26、"→\x22、'→\x27。
  * \x3C 形态封死 </script> 提前闭合（HTML 解析层无标签可成，JS 字面量层值不变），
  * 五字符全覆盖——所有页内插值点统一经此收口（母本 1.1 批教训对齐）。
@@ -316,11 +387,14 @@ export function clampWebPinInput(raw: string): string {
 }
 
 /**
- * Web 上传文件名安全判定：拒空串与路径分隔符（'/' '\\'）及 '..' 子串——
- * staging joinPath 直拼文件名，含分隔符或父目录引用即穿越落盘根（路径遍历）。
+ * 上传文件名安全判定（Web 53319 与 TLS 53317 上传共用单源）：拒空串、独立
+ * '.'/'..' 与路径分隔符（'/' '\\'）——staging joinPath 直拼文件名，含分隔符或
+ * 独立父目录引用即穿越落盘根（路径遍历）；独立 '.' 落盘 rename 指向目录自身
+ * 失败亦拒。'..' 作子串（如 file..txt）在无分隔符时无穿越能力，放行。
  */
-export function isSafeWebUploadFileName(name: string): boolean {
-  return name !== '' && name.indexOf('/') < 0 && name.indexOf('\\') < 0 && name.indexOf('..') < 0;
+export function isSafeUploadFileName(name: string): boolean {
+  return name !== '' && name !== '.' && name !== '..' &&
+    name.indexOf('/') < 0 && name.indexOf('\\') < 0;
 }
 
 /** 分享页渲染输入（files 下载列表/pinRequired 口令开关/sessionId 页面会话/peerAlias 对端别名）。 */
