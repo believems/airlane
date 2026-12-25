@@ -79,6 +79,38 @@ public enum ScreenshotSyncNameFilter {
     }
 }
 
+/// 自动同步目标级退避闸：无人值守链路（剪贴板文本/图片、截图文件）对
+/// 同一目标连续失败达阈值后暂停自动同步尝试，成功或用户手动发送（显式
+/// `reset`）即解除。取消按失败计——用户取消自动同步卡片即「停止向该目
+/// 标自动发送」的信号，连续取消达阈值同样触发暂停。纯值语义（与
+/// RecentDeliveryGate 同族），状态由调用方持有；键为目标设备组键（与
+/// 选中集合、收藏集同键口径）。
+public struct AutoSyncBackoffGate: Sendable {
+    private let consecutiveFailureLimit: Int
+    private var consecutiveFailures: [String: Int] = [:]
+
+    public init(consecutiveFailureLimit: Int = 3) {
+        self.consecutiveFailureLimit = max(1, consecutiveFailureLimit)
+    }
+
+    public func isSuppressed(_ key: String) -> Bool {
+        (consecutiveFailures[key] ?? 0) >= consecutiveFailureLimit
+    }
+
+    public mutating func recordFailure(_ key: String) {
+        consecutiveFailures[key, default: 0] += 1
+    }
+
+    public mutating func recordSuccess(_ key: String) {
+        consecutiveFailures[key] = 0
+    }
+
+    /// 手动触发解除暂停：用户手动发送到该目标后自动同步恢复尝试。
+    public mutating func reset(_ key: String) {
+        consecutiveFailures.removeValue(forKey: key)
+    }
+}
+
 public struct RecentDeliveryGate: Sendable {
     private var deliveredAt: [String: Date] = [:]
     private let duplicateWindow: TimeInterval

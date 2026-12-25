@@ -30,8 +30,57 @@ struct AirLaneAutomationSupportSelfTests {
 
         try testScreenshotSyncNameFilterGlobMatrix()
 
+        try testAutoSyncBackoffGate()
+
         try testPasteboardImageWriteRoundTrip()
         print("AirLaneAutomationSupportSelfTests passed")
+    }
+
+    /// 自动同步目标级退避闸（无人值守链路连续失败暂停）：阈值前放行、
+    /// 达阈值暂停、键间独立、成功与手动触发两种解除路径、阈值 1 的
+    /// 立即暂停形态。
+    private static func testAutoSyncBackoffGate() throws {
+        // 默认阈值 3：两次失败仍放行，第三次失败即暂停。
+        var gate = AutoSyncBackoffGate()
+        try expect(!gate.isSuppressed("device-a"), "Fresh target should be attempted")
+        gate.recordFailure("device-a")
+        gate.recordFailure("device-a")
+        try expect(!gate.isSuppressed("device-a"), "Two consecutive failures should stay below the default limit")
+        gate.recordFailure("device-a")
+        try expect(gate.isSuppressed("device-a"), "Third consecutive failure should suppress auto sync for the target")
+
+        // 键间独立：暂停目标不影响其他目标。
+        try expect(!gate.isSuppressed("device-b"), "Suppression should be scoped per target key")
+
+        // 成功复位：任一成功清零连续失败计数。
+        gate.recordSuccess("device-a")
+        try expect(!gate.isSuppressed("device-a"), "A success should lift the suppression")
+
+        // 失败计数可再积累：复位后重新计满才暂停。
+        gate.recordFailure("device-a")
+        try expect(!gate.isSuppressed("device-a"), "Failure counting should restart after a success")
+
+        // 手动触发解除：达到暂停后显式 reset 恢复自动同步尝试。
+        gate.recordFailure("device-a")
+        gate.recordFailure("device-a")
+        try expect(gate.isSuppressed("device-a"), "Counter should accumulate again after reset")
+        gate.reset("device-a")
+        try expect(!gate.isSuppressed("device-a"), "Manual send should lift the suppression")
+
+        // 取消按失败计与失败同语义（无专门 API——同一计数通道）。
+        gate.reset("device-a")
+        gate.recordFailure("device-a")
+        gate.recordFailure("device-a")
+        gate.recordFailure("device-a")
+        try expect(gate.isSuppressed("device-a"), "Cancellations recorded as failures should reach the limit too")
+
+        // 阈值 1：首次失败即暂停（紧收敛形态）。
+        var strictGate = AutoSyncBackoffGate(consecutiveFailureLimit: 1)
+        try expect(!strictGate.isSuppressed("device-a"), "Strict gate should allow the first attempt")
+        strictGate.recordFailure("device-a")
+        try expect(strictGate.isSuppressed("device-a"), "Strict gate should suppress after a single failure")
+        strictGate.recordSuccess("device-a")
+        try expect(!strictGate.isSuppressed("device-a"), "Strict gate should lift after a success")
     }
 
     /// 截图同步排除规则的 glob 模式样例表（设计稿 §2.4 钉死集）：

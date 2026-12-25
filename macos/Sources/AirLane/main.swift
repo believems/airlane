@@ -3,6 +3,7 @@
 
 import Cocoa
 import AirLaneDragHandoff
+import AirLaneAutomationSupport
 import AirLaneConsoleSupport
 import AirLaneDiscoverySupport
 import AirLaneRuntimeCore
@@ -43,6 +44,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     /// 内存态（不进快照不进配置）；同键会话内只提醒一次，该设备任一
     /// 发送成功后清除可再提醒。
     private var peerPinNoticeDebounce = PeerPinNoticeDebounce()
+    /// 无人值守自动同步的目标级退避闸（键=设备组键）：同一目标连续失
+    /// 败达阈值后暂停自动同步（剪贴板文本/图片、截图文件），成功或用
+    /// 户手动发送（sendToSelectedGroups 非无人值守路径）即解除。内存态，
+    /// 不进快照不进配置。目标离线或拒绝时掐断「剪贴板一变即重发」的
+    /// 失败循环，菜单不再被不断再生的排队卡片占据。
+    private var autoSyncBackoffGate = AutoSyncBackoffGate()
     /// 对端 PIN 记忆列表（设置窗 Trusted Devices 页 Remembered PINs 分
     /// 区数据源缓存）：异步读 store 后缓存，快照同步消费；值永不入快
     /// 照——只带指纹与别名与状态。
@@ -125,7 +132,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         localProtocol: preferredLocalProtocol,
         transferCoordinator: transferCoordinator,
         artifactStore: transferArtifactStore,
-        queue: outboundTransferQueue
+        queue: outboundTransferQueue,
+        targetPresenceChecker: { [weak self] device in
+            guard let self else { return true }
+            return await MainActor.run {
+                self.isTargetDevicePresent(device)
+            }
+        }
     )
     /// 多选批次编排器（sendToSelectedGroups 消费）：与 FileSender
     /// 共享出站队列，失败码归类复用 FileSender.failureCode。
@@ -531,6 +544,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             let configured = manualDevice(for: peer)
             return configured.id == device.id || (configured.ip == device.ip && configured.port == device.port)
         }
+    }
+
+    /// 出站队列出队前的目标在场复查（FileSender 出队注入闭包的落点）：
+    /// 指纹仍在发现注册表，或目标本身是已配置手动对端，即视为在场——
+    /// 排队等待期间目标离线过期被注册表清理时，出队即快速失败。只判
+    /// 在场不判 75s 在线窗：lastSeen 陈旧但仍在册的目标（手动对端、
+    /// 未再广播的对端）照常尝试连接，不误杀。
+    func isTargetDevicePresent(_ device: Device) -> Bool {
+        isConfiguredManualDevice(device)
+            || devices.values.contains { DiscoveryIdentity.fingerprintsMatch($0.id, device.id) }
     }
     
     func isAndroidModuleDevice(_ device: Device) -> Bool {
@@ -3627,21 +3650,52 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     /// 401 静默失败不弹模态，由调用侧以单次去抖通知提示）；未传则按目
     /// 标数派生——单目标 .prompt（401 弹窗重试一次）、多目标
     /// .failFast（不逐台弹、401→pin_rejected 该台失败继续，对齐
-    /// Windows 广播先例）。
+    /// Windows 广播先例）。`isUnattendedSync` 区分无人值守自动同步与
+    /// 用户手动发送：自动路径经退避闸过滤已暂停目标，批次结果按目标
+    /// 记账成败（连续失败达阈值即暂停该目标）；手动路径把所选目标从
+    /// 退避闸解除（用户手动触发即恢复自动同步），成败不入账——手动
+    /// 发送不产生自动暂停。
     private func sendToSelectedGroups(
         payload: OutboundSendPayload,
         source: TransferSource,
         pinPolicy overridePolicy: PinPromptPolicy? = nil,
-        batchScope: UUID? = nil
+        batchScope: UUID? = nil,
+        isUnattendedSync: Bool = false
     ) async -> SendBatchResult {
-        let targets = targetGroupsForCurrentSelection()
+        var targets = targetGroupsForCurrentSelection()
+        if isUnattendedSync {
+            let suppressedKeys = Set(targets.filter { autoSyncBackoffGate.isSuppressed($0.key) }.map(\.key))
+            if !suppressedKeys.isEmpty {
+                let suppressedNames = targets
+                    .filter { suppressedKeys.contains($0.key) }
+                    .map { displayTitle(for: $0) }
+                    .joined(separator: ", ")
+                logTransfer("⏸️ 自动同步跳过暂停中的目标：\(suppressedNames)")
+            }
+            targets = targets.filter { !suppressedKeys.contains($0.key) }
+            guard !targets.isEmpty else {
+                return SendBatchResult(
+                    summary: SendBatchSummary(
+                        kind: .allSucceeded,
+                        succeededCount: 0,
+                        totalCount: 0,
+                        failedTargets: []
+                    ),
+                    launchedSessionIDs: []
+                )
+            }
+        } else {
+            for target in targets {
+                autoSyncBackoffGate.reset(target.key)
+            }
+        }
         let pinPolicy: PinPromptPolicy = overridePolicy
             ?? (targets.count <= 1 ? .prompt : .failFast)
         let groupsByKey = Dictionary(uniqueKeysWithValues: targets.map { ($0.key, $0) })
         let batchTargets = targets.map { group in
             SendBatchTarget(key: group.key, displayName: displayTitle(for: group))
         }
-        return await multiTargetSendCoordinator.sendToTargets(batchTargets) { target in
+        let result = await multiTargetSendCoordinator.sendToTargets(batchTargets) { target in
             guard let group = groupsByKey[target.key] else {
                 throw NSError(
                     domain: "AirLane",
@@ -3674,6 +3728,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 )
             }
         }
+        if isUnattendedSync {
+            // 逐目标记账：失败目标（含用户取消——取消按失败计）推进连
+            // 续失败计数，其余目标复位；失败明细以 key 归属，与批目标
+            // 键同口径。
+            for target in batchTargets {
+                if result.summary.failedTargets.contains(where: { $0.key == target.key }) {
+                    autoSyncBackoffGate.recordFailure(target.key)
+                } else {
+                    autoSyncBackoffGate.recordSuccess(target.key)
+                }
+            }
+        }
+        return result
     }
 
     /// 部分成功汇总文案（插值键）：`\(succeeded)/\(count) devices succeeded`
@@ -3850,7 +3917,25 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         batchScope: UUID? = nil
     ) async throws -> UUID {
         var lastError: Error?
-        for candidate in group.candidates {
+        // 候选在线门槛：组被选中只要求任一候选在线（HTTP 复合键组可含
+        // 大量滞留注册表的旧指纹条目），回退循环只尝试当前在线候选——
+        // 离线候选不逐个空跑连接，失败后不再逐候选新建排队会话（卡片
+        // 再生与死端口串行空跑的根源）。
+        let onlineCandidates = group.candidates.filter { isDeviceOnline($0) }
+        guard !onlineCandidates.isEmpty else {
+            recordConsoleActivity(
+                title: "Clipboard send failed",
+                detail: displayTitle(for: group),
+                symbolName: "exclamationmark.triangle.fill",
+                tone: .warning
+            )
+            throw NSError(
+                domain: "AirLane",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "No online candidates available"]
+            )
+        }
+        for candidate in onlineCandidates {
             do {
                 // 空文本守卫返回 nil：调用侧均已预检非空，防御路径下按
                 // 成功收尾（与旧行为一致），以合成 UUID 占位会话句柄。
@@ -3874,22 +3959,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             }
         }
 
-        if let error = lastError {
-            recordConsoleActivity(
-                title: "Clipboard send failed",
-                detail: displayTitle(for: group),
-                symbolName: "exclamationmark.triangle.fill",
-                tone: .warning
-            )
-            throw error
-        }
+        // 在线候选逐个尝试均已失败（循环内每候选要么返回要么记入
+        // lastError），外抛最后一个错误收口整组失败。
         recordConsoleActivity(
             title: "Clipboard send failed",
-            detail: "No candidates available",
+            detail: displayTitle(for: group),
             symbolName: "exclamationmark.triangle.fill",
             tone: .warning
         )
-        throw NSError(domain: "AirLane", code: -1, userInfo: [NSLocalizedDescriptionKey: "No candidates available"])
+        throw lastError ?? NSError(
+            domain: "AirLane",
+            code: -1,
+            userInfo: [NSLocalizedDescriptionKey: "No candidates available"]
+        )
     }
 
     @discardableResult
@@ -3900,7 +3982,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         batchScope: UUID? = nil
     ) async throws -> UUID {
         var lastError: Error?
-        for candidate in group.candidates {
+        // 候选在线门槛：与文本路径同口径——离线候选不逐个空跑连接。
+        let onlineCandidates = group.candidates.filter { isDeviceOnline($0) }
+        guard !onlineCandidates.isEmpty else {
+            recordConsoleActivity(
+                title: "Image send failed",
+                detail: displayTitle(for: group),
+                symbolName: "exclamationmark.triangle.fill",
+                tone: .warning
+            )
+            throw NSError(
+                domain: "AirLane",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "No online candidates available"]
+            )
+        }
+        for candidate in onlineCandidates {
             do {
                 let sessionID = try await clipboardSender.sendImage(
                     imageData,
@@ -3922,22 +4019,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             }
         }
 
-        if let error = lastError {
-            recordConsoleActivity(
-                title: "Image send failed",
-                detail: displayTitle(for: group),
-                symbolName: "exclamationmark.triangle.fill",
-                tone: .warning
-            )
-            throw error
-        }
+        // 在线候选逐个尝试均已失败（循环内每候选要么返回要么记入
+        // lastError），外抛最后一个错误收口整组失败。
         recordConsoleActivity(
             title: "Image send failed",
-            detail: "No candidates available",
+            detail: displayTitle(for: group),
             symbolName: "exclamationmark.triangle.fill",
             tone: .warning
         )
-        throw NSError(domain: "AirLane", code: -1, userInfo: [NSLocalizedDescriptionKey: "No candidates available"])
+        throw lastError ?? NSError(
+            domain: "AirLane",
+            code: -1,
+            userInfo: [NSLocalizedDescriptionKey: "No candidates available"]
+        )
     }
 
     @discardableResult
@@ -3949,7 +4043,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         batchScope: UUID? = nil
     ) async throws -> UUID {
         var lastError: Error?
-        for candidate in group.candidates {
+        // 候选在线门槛：与文本/图片路径同口径——离线候选不逐个空跑
+        // 连接，失败后不再逐候选新建排队会话。
+        let onlineCandidates = group.candidates.filter { isDeviceOnline($0) }
+        guard !onlineCandidates.isEmpty else {
+            recordConsoleActivity(
+                title: "File send failed",
+                detail: displayTitle(for: group),
+                symbolName: "exclamationmark.triangle.fill",
+                tone: .warning
+            )
+            throw NSError(
+                domain: "AirLane",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "No online candidates available"]
+            )
+        }
+        for candidate in onlineCandidates {
             do {
                 logTransfer("App: Initiating send to \(candidate.alias) [\(candidate.ip)]")
                 let sessionID = try await fileSender.sendFiles(
@@ -3973,24 +4083,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             }
         }
 
-        if let error = lastError {
-            recordConsoleActivity(
-                title: "File send failed",
-                detail: displayTitle(for: group),
-                symbolName: "exclamationmark.triangle.fill",
-                tone: .warning
-            )
-            throw error
-        }
+        // 在线候选逐个尝试均已失败（循环内每候选要么返回要么记入
+        // lastError），外抛最后一个错误收口整组失败。
         recordConsoleActivity(
             title: "File send failed",
-            detail: "No candidates available",
+            detail: displayTitle(for: group),
             symbolName: "exclamationmark.triangle.fill",
             tone: .warning
         )
-        throw NSError(domain: "AirLane", code: -1, userInfo: [NSLocalizedDescriptionKey: "No candidates available"])
+        throw lastError ?? NSError(
+            domain: "AirLane",
+            code: -1,
+            userInfo: [NSLocalizedDescriptionKey: "No candidates available"]
+        )
     }
-    
+
     func didPerformDrop(urls: [URL]) {
         FileLogger.log("📦 [Drop] didPerformDrop invoked with \(urls.count) file(s)")
         guard markCurrentDragSessionResolved(trigger: "didPerformDrop") else { return }
@@ -4156,6 +4263,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 return
             }
 
+            // 退避闸全暂停预检：所选目标全部处于连续失败暂停中时跳过本
+            // 轮自动同步（单条诊断日志，不进发送管道、不产空批次汇总）；
+            // 部分暂停由 sendToSelectedGroups 的无人值守分支过滤。
+            if targets.allSatisfy({ self.autoSyncBackoffGate.isSuppressed($0.key) }) {
+                logTransfer("⏸️ 自动剪贴板同步暂停：目标连续失败（\(targets.map { self.displayTitle(for: $0) }.joined(separator: ", "))），手动发送一次即恢复")
+                return
+            }
+
             print("📋 检测到剪贴板变化 (\(newText.count) 字符)，准备自动发送给 \(targets.count) 个设备组")
 
             Task { @MainActor [weak self] in
@@ -4167,7 +4282,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 let result = await self.sendToSelectedGroups(
                     payload: .text(newText),
                     source: .clipboard,
-                    pinPolicy: .silent
+                    pinPolicy: .silent,
+                    isUnattendedSync: true
                 )
                 self.postPeerPinRequiredNoticesIfNeeded(for: result, groups: targets)
                 let failedNames = result.summary.failedTargets.map(\.displayName).joined(separator: ", ")
@@ -4203,6 +4319,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             let targets = self.targetGroupsForCurrentSelection()
 
             guard !targets.isEmpty else { return }
+
+            // 退避闸全暂停预检：与文本自动同步同口径。
+            if targets.allSatisfy({ self.autoSyncBackoffGate.isSuppressed($0.key) }) {
+                logTransfer("⏸️ 自动剪贴板图片同步暂停：目标连续失败（\(targets.map { self.displayTitle(for: $0) }.joined(separator: ", "))），手动发送一次即恢复")
+                return
+            }
             print("🖼 检测到剪贴板图片 (\(imageData.count) bytes)，准备发送给 \(targets.count) 个设备组...")
 
             Task { @MainActor [weak self] in
@@ -4213,7 +4335,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 let result = await self.sendToSelectedGroups(
                     payload: .image(imageData),
                     source: .clipboardImage,
-                    pinPolicy: .silent
+                    pinPolicy: .silent,
+                    isUnattendedSync: true
                 )
                 self.postPeerPinRequiredNoticesIfNeeded(for: result, groups: targets)
                 let failedNames = result.summary.failedTargets.map(\.displayName).joined(separator: ", ")
@@ -4272,6 +4395,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             )
             return
         }
+        // 退避闸：无人值守链路与剪贴板同步共用同一目标级暂停——连续失
+        // 败达阈值即跳过（截图每次新文件都会触发，无暂停即持续空跑）；
+        // 手动发送到该目标后解除。
+        guard !autoSyncBackoffGate.isSuppressed(group.key) else {
+            logTransfer("⏸️ 截图自动同步暂停：目标连续失败（\(displayTitle(for: group))），手动发送一次即恢复")
+            recordConsoleActivity(
+                title: "Screenshot not sent",
+                detail: "Auto sync paused after repeated failures",
+                symbolName: "camera.viewfinder",
+                tone: .neutral
+            )
+            return
+        }
 
         Task {
             do {
@@ -4283,6 +4419,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                     source: .screenshot,
                     pinPolicy: .silent
                 )
+                autoSyncBackoffGate.recordSuccess(group.key)
                 recordConsoleActivity(
                     title: "Screenshot sent",
                     detail: url.lastPathComponent,
@@ -4290,6 +4427,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                     tone: .good
                 )
             } catch {
+                // 取消按失败计（与剪贴板自动链路同口径）：连续失败达阈值
+                // 即暂停该目标的截图自动同步。
+                autoSyncBackoffGate.recordFailure(group.key)
                 if FileSender.isPinRejection(error), let candidate = group.candidates.first {
                     notifyPeerPinRequiredOnce(alias: candidate.alias, fingerprint: candidate.id)
                 }
@@ -4597,7 +4737,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             localProtocol: targetProtocol,
             transferCoordinator: transferCoordinator,
             artifactStore: transferArtifactStore,
-            queue: outboundTransferQueue
+            queue: outboundTransferQueue,
+            targetPresenceChecker: { [weak self] device in
+                guard let self else { return true }
+                return await MainActor.run {
+                    self.isTargetDevicePresent(device)
+                }
+            }
         )
         self.clipboardSender = ClipboardSender(fileSender: fileSender)
         await establishOutboundIdentity()
@@ -6637,6 +6783,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             )
             return
         }
+        // 手动重试即手动触发：解除该目标组键的自动同步退避暂停（与手
+        // 动发送入口同一语义）。
+        autoSyncBackoffGate.reset(deviceGroupKey(for: device))
         Task {
             do {
                 _ = try await fileSender.retry(record, to: device)

@@ -94,6 +94,7 @@ actor FileSender {
         case pinRejected
         case unexpectedStatus(Int, String)
         case malformedResponse(String)
+        case targetOffline
 
         var errorDescription: String? {
             switch self {
@@ -110,6 +111,8 @@ actor FileSender {
                 return body.isEmpty ? "The receiver returned HTTP \(status)" : "HTTP \(status): \(body)"
             case let .malformedResponse(message):
                 return message
+            case .targetOffline:
+                return "The target device is offline"
             }
         }
     }
@@ -155,13 +158,22 @@ actor FileSender {
     /// 页 Remembered PINs 分区），无需等设置窗失焦再聚焦。
     private var onPeerPinRemembered: (@Sendable (String) -> Void)?
 
+    /// 出队目标在场复查（装配层注入）：执行单元出队启动时核对目标是否
+    /// 仍在发现注册表——排队等待期间目标离线过期被清理时，出队即快速
+    /// 失败（`.targetOffline`），不做注定落空的连接尝试。nil＝不复查
+    /// （直连构造的既有路径与自检零改动）。判据只看注册表在场不看
+    /// lastSeen 在线窗：陈旧但仍在册的目标（手动对端、未再广播的对端）
+    /// 照常尝试连接，不误杀。
+    private let targetPresenceChecker: (@Sendable (Device) async -> Bool)?
+
     init(
         fingerprint: String,
         alias: String? = nil,
         localProtocol: ProtocolType = .https,
         transferCoordinator: TransferCoordinator = TransferCoordinator(),
         artifactStore: TransferArtifactStore? = nil,
-        queue: OutboundTransferQueue = OutboundTransferQueue()
+        queue: OutboundTransferQueue = OutboundTransferQueue(),
+        targetPresenceChecker: (@Sendable (Device) async -> Bool)? = nil
     ) {
         self.myFingerprint = fingerprint
         self.alias = alias ?? Host.current().localizedName ?? "AirLane"
@@ -169,6 +181,7 @@ actor FileSender {
         self.transferCoordinator = transferCoordinator
         self.artifactStore = artifactStore
         self.queue = queue
+        self.targetPresenceChecker = targetPresenceChecker
         self.appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
     }
 
@@ -480,6 +493,10 @@ actor FileSender {
             await self?.performInFlightCancellation(transferID)
         }
         do {
+            // 出队目标在场复查：排队等待期间目标从注册表消失（离线过期
+            // 清理）时快速失败，`.queued` 直落 `.failed` 终态，不做注定
+            // 落空的连接尝试——避免出站席位被必败单元占用拖慢队列推进。
+            try await verifyTargetPresence(transferID: transferID, device: device)
             let sessionID = try await performTransferBody(
                 transferID: transferID,
                 context: context,
@@ -489,6 +506,23 @@ actor FileSender {
         } catch {
             resumeResult(transferID, with: .failure(error))
         }
+    }
+
+    /// 出队在场复查：注入了复查闭包且判定目标已不在注册表时，把仍处
+    /// `.queued` 的记录直落失败终态（`.queued → .failed` 为合法迁移）
+    /// 并抛 `.targetOffline`——错误经调用方既有失败路径恢复，记录侧
+    /// 在此就地收口（performTransferBody 的失败收口在此之前不运行）。
+    private func verifyTargetPresence(transferID: UUID, device: Device) async throws {
+        guard let targetPresenceChecker else { return }
+        let isPresent = await targetPresenceChecker(device)
+        guard !isPresent else { return }
+        _ = try? await transferCoordinator.finishFailed(
+            id: transferID,
+            code: Self.failureCode(from: SenderError.targetOffline),
+            message: SenderError.targetOffline.localizedDescription,
+            retryable: true
+        )
+        throw SenderError.targetOffline
     }
 
     private func performTransferBody(
@@ -991,6 +1025,9 @@ actor FileSender {
     }
 
     private static func isRetryable(_ error: Error) -> Bool {
+        // 出队在场复查的快速失败与连接超时同属「目标暂不可达」：设备回
+        // 网后重试有意义，失败记录保持可重试形态。
+        if case SenderError.targetOffline = error { return true }
         let nsError = error as NSError
         guard nsError.domain == NSURLErrorDomain else {
             return false
