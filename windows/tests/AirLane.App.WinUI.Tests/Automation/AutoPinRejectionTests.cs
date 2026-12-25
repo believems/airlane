@@ -154,6 +154,59 @@ public sealed class AutoPinRejectionTests
     private static string? NoPin(string fingerprint) => null;
 
     /// <summary>
+    /// 发送结局观测（退避闸记账数据源，对齐 macOS dad7559）：401 拒收按未
+    /// 完成收口（false），204 短路按完成收口（true）。
+    /// </summary>
+    [TestMethod]
+    public async Task ClipboardSendOutcomeReflectsThePeerDecision()
+    {
+        await using var fixture = await AutoPinPeerFixture.CreateAsync();
+        var fingerprint = $"TEST-{Guid.NewGuid():N}";
+
+        Assert.IsFalse(await fixture.SendClipboardAsync(fingerprint, NoPin),
+            "对端 401（PinRequired）按未完成收口——退避闸按失败记账。");
+
+        fixture.Peer.RespondToPin = static _ => 204;
+        Assert.IsTrue(await fixture.SendClipboardAsync(fingerprint, NoPin),
+            "对端 204 按完成收口——退避闸按成功记账。");
+    }
+
+    /// <summary>
+    /// 截图链目标级退避（对齐 macOS）：连续失败达阈值的目标暂停自动发送，
+    /// 不再触达对端；手动发送（退避闸 Reset）后恢复触达。
+    /// </summary>
+    [TestMethod]
+    public async Task SuppressedScreenshotTargetIsNotContactedUntilManualReset()
+    {
+        await using var fixture = await AutoPinPeerFixture.CreateAsync();
+        var fingerprint = $"TEST-{Guid.NewGuid():N}";
+        await fixture.RegisterPeerDeviceAsync(fingerprint);
+        AppSettingsStore.Save(AppSettings.Default with
+        {
+            ScreenshotSyncEnabled = true,
+            ScreenshotSyncTargetFingerprint = fingerprint,
+        });
+
+        // 线通证明：带保存 PIN 的首次发送到达对端（prepare-upload 的 pin 查询
+        // 参数被记录）；对端 401 → InvalidPin → 保存值作废＋退避闸记失败一次。
+        TrustedDeviceStore.SetPin(fingerprint, "1111");
+        await fixture.SendScreenshotAsync(fingerprint, TrustedDeviceStore.GetPin);
+        Assert.AreEqual("1111", fixture.Peer.LastPin, "未暂停时截图发送触达对端。");
+
+        // 补足连续失败至阈值：自动发送跳过，对端不再被触达。
+        AutoSyncBackoffGate.RecordFailure(fingerprint);
+        AutoSyncBackoffGate.RecordFailure(fingerprint);
+        Assert.IsTrue(AutoSyncBackoffGate.IsSuppressed(fingerprint));
+        await fixture.SendScreenshotAsync(fingerprint, TrustedDeviceStore.GetPin);
+        Assert.AreEqual("1111", fixture.Peer.LastPin, "暂停中的目标不再触达对端（LastPin 未被覆写）。");
+
+        // 手动发送（退避闸解除）后恢复触达。
+        AutoSyncBackoffGate.Reset(fingerprint);
+        await fixture.SendScreenshotAsync(fingerprint, NoPin);
+        Assert.IsNull(fixture.Peer.LastPin, "手动解除后恢复自动发送：本轮无 pin 携带触达对端。");
+    }
+
+    /// <summary>
     /// 自动链路驱动宿主：真 node（临时目录、随机口、纯 HTTP）对共享假对端
     /// <see cref="PinHttpPeer"/>；剪贴板链直发（设备手工构造，不经发现/注册）、
     /// 截图链经 register 注册命中目标解析。出站队列经共享实例（K 全局约束），
@@ -200,10 +253,10 @@ public sealed class AutoPinRejectionTests
             return fixture;
         }
 
-        /// <summary>剪贴板链驱动：直接调静默发送编排（与 WatchAsync 生产路径同一方法）。</summary>
-        public async Task SendClipboardAsync(string fingerprint, Func<string, string?> getDevicePin)
+        /// <summary>剪贴板链驱动：直接调静默发送编排（与 WatchAsync 生产路径同一方法），返回会话是否完成。</summary>
+        public async Task<bool> SendClipboardAsync(string fingerprint, Func<string, string?> getDevicePin)
         {
-            await AutoClipboardSync.SendItemsToDeviceAsync(
+            var completed = await AutoClipboardSync.SendItemsToDeviceAsync(
                 _node,
                 Device(fingerprint, PeerEndpoint()),
                 (SendItem[])[new SendTextItem("auto sync payload")],
@@ -212,6 +265,7 @@ public sealed class AutoPinRejectionTests
                 getDevicePin,
                 () => English);
             await WaitOutgoingQueueIdleAsync();
+            return completed;
         }
 
         /// <summary>截图链驱动：目标解析命中注册设备（单目标唯一指纹）。</summary>

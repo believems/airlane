@@ -1,3 +1,4 @@
+using AirLane.Services.Automation;
 using LocalSendDotNet;
 using Microsoft.UI.Reactor.Localization;
 using static AirLane.Services.Transfers.TransferPresentation;
@@ -78,6 +79,9 @@ static class TraySendCoordinator
 
             if (result is OutgoingTransferResult.Completed)
             {
+                // 手动发送成功即恢复该目标的自动同步（退避闸解除，对齐 macOS
+                // 手动发送解除语义）。
+                AutoSyncBackoffGate.Reset(request.Device.Fingerprint);
                 // 分类依据：托盘拖发完成通知属传输结果分类（完成）。
                 if (NotificationGate.CanShow(settings, NotificationCategory.Transfers))
                     OutgoingTransferService.NotifyCompleted(t, request.Device.Alias, request.Items.Count,

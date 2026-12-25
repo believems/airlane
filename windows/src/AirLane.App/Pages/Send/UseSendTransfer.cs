@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using AirLane.Models;
+using AirLane.Services.Automation;
 using AirLane.Services.Devices;
 using AirLane.Services.Platform;
 using AirLane.Services.Transfers;
@@ -420,6 +421,9 @@ static class SendTransferHooks
             {
                 case OutgoingTransferResult.Completed:
                 {
+                    // 手动发送成功即恢复该目标的自动同步（退避闸解除，对齐
+                    // macOS 手动发送解除语义；手动路径本身不经闸不受限）。
+                    AutoSyncBackoffGate.Reset(device.Fingerprint);
                     // 成功终态即 PIN 关系已修复：顺手清掉该指纹的「保存值被
                     // 拒」标记（跨批残留卫生件，防字典累积）。
                     rejectedSavedPin.TryRemove(device.Fingerprint, out _);

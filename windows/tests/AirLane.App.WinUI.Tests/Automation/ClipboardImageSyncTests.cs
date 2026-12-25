@@ -181,10 +181,10 @@ public sealed class ClipboardImageSyncTests
     public async Task ImageSyncSendsClipboardPngWithImagePngMimeTypePerTarget()
     {
         var sent = new List<(LocalSendDevice Device, IReadOnlyList<SendItem> Items)>();
-        Task Sender(LocalSendDevice device, IReadOnlyList<SendItem> items, bool verify, CancellationToken token)
+        Task<bool> Sender(LocalSendDevice device, IReadOnlyList<SendItem> items, bool verify, CancellationToken token)
         {
             sent.Add((device, items));
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
 
         var settings = ImageSyncSettings(settings => settings with
@@ -214,7 +214,7 @@ public sealed class ClipboardImageSyncTests
         var oversized = new byte[Services.Transfers.TransferPresentation.ClipboardImageByteLimit + 1];
 
         await AutoClipboardSync.SendImageAsync(
-            (_, _, _, _) => { sent++; return Task.CompletedTask; },
+            (_, _, _, _) => { sent++; return Task.FromResult(true); },
             (LocalSendDevice[])[Device("Desktop A", "AA11")],
             ImageSyncSettings(settings => settings),
             oversized,
@@ -234,7 +234,7 @@ public sealed class ClipboardImageSyncTests
         var oversized = new byte[Services.Transfers.TransferPresentation.ClipboardImageByteLimit + 1];
 
         await AutoClipboardSync.SendImageAsync(
-            (_, _, _, _) => { sent++; return Task.CompletedTask; },
+            (_, _, _, _) => { sent++; return Task.FromResult(true); },
             (LocalSendDevice[])[Device("Desktop A", "AA11")],
             ImageSyncSettings(settings => settings with { NotificationsClipboardSyncEnabled = false }),
             oversized,
@@ -252,7 +252,7 @@ public sealed class ClipboardImageSyncTests
         var notified = 0;
 
         await AutoClipboardSync.SendImageAsync(
-            (_, _, _, _) => { sent++; return Task.CompletedTask; },
+            (_, _, _, _) => { sent++; return Task.FromResult(true); },
             (LocalSendDevice[])[Device("Desktop A", "AA11")],
             ImageSyncSettings(settings => settings with { ClipboardImageSyncEnabled = false }),
             PngPayload,
@@ -261,6 +261,31 @@ public sealed class ClipboardImageSyncTests
 
         Assert.AreEqual(0, sent, "The image branch is gated by ClipboardImageSyncEnabled.");
         Assert.AreEqual(0, notified, "A disabled toggle is silent, not a size failure.");
+    }
+
+    [TestMethod]
+    public async Task ImageSyncSkipsSuppressedTargetsWhileServingTheRest()
+    {
+        // 图片分支与文本分支同口径（对齐 macOS dad7559）：连续失败达阈值的
+        // 目标本轮跳过，其余目标照常；键为测试内唯一指纹（闸为进程级静态）。
+        var suppressed = $"BK-{Guid.NewGuid():N}";
+        var healthy = $"BK-{Guid.NewGuid():N}";
+        for (var i = 0; i < 3; i++)
+            AutoSyncBackoffGate.RecordFailure(suppressed);
+
+        var sent = new List<string>();
+        await AutoClipboardSync.SendImageAsync(
+            (device, _, _, _) => { sent.Add(device.Fingerprint); return Task.FromResult(true); },
+            (LocalSendDevice[])[Device("Suppressed", suppressed), Device("Healthy", healthy)],
+            ImageSyncSettings(settings => settings),
+            PngPayload,
+            notifyImageTooLarge: () => { },
+            CancellationToken.None);
+
+        CollectionAssert.AreEqual(
+            new[] { healthy },
+            sent.ToArray(),
+            "图片分支暂停中的目标本轮跳过（不发），其余目标照常。");
     }
 
     [TestMethod]

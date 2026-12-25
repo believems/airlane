@@ -11,7 +11,8 @@ namespace AirLane.Services.Automation;
 /// 信任列表中，否则拒发并记诊断日志（单设备选择器没有 broadcast 选项，语义上
 /// 等价 macOS 的 broadcast 拒发防御）。命中对端 PIN 保护时凭设备级 PIN 直通，
 /// 保存值被拒即作废该设备记忆（I1），未配置或被拒由 PeerPinNotice 节流提示
-/// （D7，成功后清键可再提醒）。
+/// （D7，成功后清键可再提醒）。无人值守链路受 <see cref="AutoSyncBackoffGate"/>
+/// 目标级退避约束：连续失败达阈值暂停尝试，手动发送成功解除。
 /// </summary>
 sealed class AutoScreenshotSync
 {
@@ -97,6 +98,8 @@ sealed class AutoScreenshotSync
 
     internal async Task SendScreenshotAsync(LocalSendNode node, string path, CancellationToken cancellationToken)
     {
+        // 取消路径的记账凭据（try 外可见）：目标就绪后落定，取消按失败计。
+        string? targetFingerprint = null;
         try
         {
             var settings = AppSettingsStore.Load();
@@ -119,6 +122,18 @@ sealed class AutoScreenshotSync
                         "screenshot-sync",
                         "New screenshot not sent: the target device is not in the trusted device list.");
                     return;
+            }
+
+            // 目标级退避（对齐 macOS）：连续失败达阈值的目标暂停自动发送，
+            // 手动发送一次即恢复。
+            targetFingerprint = target.Device!.Fingerprint;
+            if (AutoSyncBackoffGate.IsSuppressed(target.Device!.Fingerprint))
+            {
+                AppDiagnostics.Write(
+                    LogLevel.Information,
+                    "screenshot-sync",
+                    $"Screenshot auto sync to {target.Device!.Alias} is suppressed after consecutive failures; skipped until a manual send restores it.");
+                return;
             }
 
             var item = new SendFileItem(path);
@@ -148,6 +163,7 @@ sealed class AutoScreenshotSync
                     TrustedDeviceStore.SetPin(target.Device!.Fingerprint, null);
                 if (NotificationGate.CanShow(settings, NotificationCategory.ClipboardSync))
                     PeerPinNotice.NotifyOnce(_getIntl, target.Device!.Fingerprint, target.Device!.Alias, savedPinRejected: devicePin is not null);
+                AutoSyncBackoffGate.RecordFailure(target.Device!.Fingerprint);
                 return;
             }
 
@@ -155,6 +171,11 @@ sealed class AutoScreenshotSync
             {
                 // 成功即重置该设备去抖键（I3）：下次被拒可再提醒。
                 PeerPinNotice.Reset(target.Device!.Fingerprint);
+                AutoSyncBackoffGate.RecordSuccess(target.Device!.Fingerprint);
+            }
+            else
+            {
+                AutoSyncBackoffGate.RecordFailure(target.Device!.Fingerprint);
             }
 
             AppDiagnostics.Write(
@@ -167,6 +188,13 @@ sealed class AutoScreenshotSync
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             AppDiagnostics.Report("Could not send a screenshot", exception);
+        }
+        catch (OperationCanceledException)
+        {
+            // 取消按失败计（对齐 macOS 退避口径）：会话随 node 停止或取消
+            // 中断时推进连续失败计数，不向监视循环外抛。
+            if (targetFingerprint is not null)
+                AutoSyncBackoffGate.RecordFailure(targetFingerprint);
         }
     }
 }

@@ -10,13 +10,15 @@ namespace AirLane.Services.Automation;
 /// <summary>
 /// 剪贴板持续同步协调器（对齐 macOS 剪贴板同步语义）：用户复制的文本/图片
 /// 按设置里的目标设备列表逐台静默发送（无信任限定，空目标静默）；图片走
-/// 64MB 预检（超限不发并通知）与 PNG 负载（clipboard.png）。接收侧内容
-/// 接受后经 <see cref="AutoClipboardSyncGateway"/> 写回本机剪贴板并抑制本次变化。
-/// 发送器与通知器以委托注入（测试 fake，生产走 node 与应用通知）。
+/// 64MB 预检（超限不发并通知）与 PNG 负载（clipboard.png）。无人值守链路
+/// 受 <see cref="AutoSyncBackoffGate"/> 目标级退避约束（连续失败达阈值暂停，
+/// 手动发送成功解除）。接收侧内容接受后经 <see cref="AutoClipboardSyncGateway"/>
+/// 写回本机剪贴板并抑制本次变化。发送器与通知器以委托注入（测试 fake，
+/// 生产走 node 与应用通知）。
 /// </summary>
 sealed class AutoClipboardSync(
     Func<IntlAccessor>? getIntl = null,
-    Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task>? sendToDevice = null,
+    Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task<bool>>? sendToDevice = null,
     Action? notifyImageTooLarge = null,
     Func<string, string?>? getDevicePin = null)
 {
@@ -30,8 +32,19 @@ sealed class AutoClipboardSync(
     {
         var sender = sendToDevice ?? ((device, items, verifyChecksums, token) =>
             SendItemsToDeviceAsync(node, device, items, verifyChecksums, token, _getDevicePin, _getIntl));
-        _watcher.OnNewText = text => SendTextToTargetsAsync(sender, node, text, cancellationToken);
-        _watcher.OnNewImage = image => SendImageToTargetsAsync(sender, node, image, cancellationToken);
+        // 无人值守发送链脱离轮询循环派发（对齐 macOS 回调内分离 Task 先例）：
+        // 轮询节奏不被目标会话时长拖住（队列积压时逐台 await 会令剪贴板变化
+        // 错过轮询窗），成败记账在链内逐目标完成。
+        _watcher.OnNewText = text =>
+        {
+            _ = SendTextToTargetsAsync(sender, node, text, cancellationToken);
+            return Task.CompletedTask;
+        };
+        _watcher.OnNewImage = image =>
+        {
+            _ = SendImageToTargetsAsync(sender, node, image, cancellationToken);
+            return Task.CompletedTask;
+        };
         AutoClipboardSyncGateway.Bind(_watcher);
         try
         {
@@ -73,7 +86,7 @@ sealed class AutoClipboardSync(
         AutoClipboardSyncGateway.WriteBackImageAsync(png);
 
     private async Task SendTextToTargetsAsync(
-        Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task> sender,
+        Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task<bool>> sender,
         LocalSendNode node,
         string text,
         CancellationToken cancellationToken)
@@ -102,10 +115,12 @@ sealed class AutoClipboardSync(
     /// 文本自动同步决策与逐台发送（测试直接驱动，与 SendImageAsync 同形态）：
     /// 开关关闭静默不发；无目标静默（与 macOS 一致，仅诊断日志）；负载形态
     /// clipboard.txt / text/plain（双端自动同步统一约定）；逐台独立尝试，
-    /// 单台失败不阻断其余目标（对齐 macOS 逐组 Task 语义）。
+    /// 单台失败不阻断其余目标（对齐 macOS 逐组 Task 语义）。逐台发送前经
+    /// 退避闸检查：连续失败达阈值的目标跳过（诊断日志），全部暂停时整轮
+    /// 静默；发送结局逐目标记账（成功归零、失败/取消推进计数）。
     /// </summary>
     internal static async Task SendTextAsync(
-        Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task> sender,
+        Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task<bool>> sender,
         IReadOnlyList<LocalSendDevice> targets,
         AppSettings settings,
         string text,
@@ -123,19 +138,67 @@ sealed class AutoClipboardSync(
             return;
         }
 
+        // 全暂停预检（对齐 macOS）：所有目标都处于连续失败暂停中时整轮静默，
+        // 不进发送管道；任一目标手动发送成功即恢复。
+        if (targets.All(static device => AutoSyncBackoffGate.IsSuppressed(device.Fingerprint)))
+        {
+            AppDiagnostics.Write(
+                LogLevel.Information,
+                "clipboard-sync",
+                "Clipboard text auto sync is paused: every target is suppressed after consecutive failures; send once manually to restore.");
+            return;
+        }
+
         foreach (var device in targets)
         {
             if (cancellationToken.IsCancellationRequested)
                 return;
 
+            // 目标级退避（对齐 macOS isSuppressed 过滤）：连续失败达阈值的
+            // 目标本轮跳过，其余目标照常。
+            if (AutoSyncBackoffGate.IsSuppressed(device.Fingerprint))
+            {
+                AppDiagnostics.Write(
+                    LogLevel.Information,
+                    "clipboard-sync",
+                    $"Clipboard text auto sync to {device.Alias} is suppressed after consecutive failures; skipped until a manual send restores it.");
+                continue;
+            }
+
             var items = (SendItem[])[new SendTextItem(text, "clipboard.txt")];
-            await sender(device, items, settings.VerifyChecksumsOnSend, cancellationToken)
+            var completed = await SendToTargetAsync(sender, device, items, settings.VerifyChecksumsOnSend, cancellationToken)
                 .ConfigureAwait(false);
+            if (completed)
+                AutoSyncBackoffGate.RecordSuccess(device.Fingerprint);
+            else
+                AutoSyncBackoffGate.RecordFailure(device.Fingerprint);
+        }
+    }
+
+    /// <summary>
+    /// 单目标发送结局观测（文本/图片分支共用）：委托正常返回即以其结论为
+    /// 准；取消（OperationCanceledException）按未完成收口——对齐 macOS
+    /// 「取消按失败计」，用户取消自动同步卡片即停止向该目标自动发送的信号。
+    /// </summary>
+    private static async Task<bool> SendToTargetAsync(
+        Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task<bool>> sender,
+        LocalSendDevice device,
+        IReadOnlyList<SendItem> items,
+        bool verifyChecksums,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await sender(device, items, verifyChecksums, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
     }
 
     private async Task SendImageToTargetsAsync(
-        Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task> sender,
+        Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task<bool>> sender,
         LocalSendNode node,
         byte[] image,
         CancellationToken cancellationToken)
@@ -164,10 +227,11 @@ sealed class AutoClipboardSync(
 
     /// <summary>
     /// 图片自动同步决策与逐台发送（测试直接驱动）：开关关闭静默不发；超限
-    /// 不发并触发通知；目标逐台独立尝试，单台失败不阻断。
+    /// 不发并触发通知；目标逐台独立尝试，单台失败不阻断。退避闸与文本分支
+    /// 同口径：全暂停整轮静默、暂停目标逐台跳过、结局逐目标记账。
     /// </summary>
     internal static async Task SendImageAsync(
-        Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task> sender,
+        Func<LocalSendDevice, IReadOnlyList<SendItem>, bool, CancellationToken, Task<bool>> sender,
         IReadOnlyList<LocalSendDevice> targets,
         AppSettings settings,
         byte[] image,
@@ -195,14 +259,37 @@ sealed class AutoClipboardSync(
             return;
         }
 
+        // 全暂停预检：与文本分支同口径。
+        if (targets.All(static device => AutoSyncBackoffGate.IsSuppressed(device.Fingerprint)))
+        {
+            AppDiagnostics.Write(
+                LogLevel.Information,
+                "clipboard-sync",
+                "Clipboard image auto sync is paused: every target is suppressed after consecutive failures; send once manually to restore.");
+            return;
+        }
+
         foreach (var device in targets)
         {
             if (cancellationToken.IsCancellationRequested)
                 return;
 
+            if (AutoSyncBackoffGate.IsSuppressed(device.Fingerprint))
+            {
+                AppDiagnostics.Write(
+                    LogLevel.Information,
+                    "clipboard-sync",
+                    $"Clipboard image auto sync to {device.Alias} is suppressed after consecutive failures; skipped until a manual send restores it.");
+                continue;
+            }
+
             var items = (SendItem[])[BuildClipboardImageItem(image)];
-            await sender(device, items, settings.VerifyChecksumsOnSend, cancellationToken)
+            var completed = await SendToTargetAsync(sender, device, items, settings.VerifyChecksumsOnSend, cancellationToken)
                 .ConfigureAwait(false);
+            if (completed)
+                AutoSyncBackoffGate.RecordSuccess(device.Fingerprint);
+            else
+                AutoSyncBackoffGate.RecordFailure(device.Fingerprint);
         }
     }
 
@@ -238,7 +325,13 @@ sealed class AutoClipboardSync(
         }
     }
 
-    internal static async Task SendItemsToDeviceAsync(
+    /// <summary>
+    /// 单目标静默发送编排；返回会话是否完成（Completed=true，其余终态与
+    /// 取消=false）。会合点：work 终局经 TaskCompletionSource 回传给 await
+    /// 方——无人值守退避闸逐目标记账的数据源；任何终局路径（work 收尾、
+    /// 排队期取消移除）都恰好落定一次（TrySetResult 幂等）。
+    /// </summary>
+    internal static async Task<bool> SendItemsToDeviceAsync(
         LocalSendNode node,
         LocalSendDevice device,
         IReadOnlyList<SendItem> items,
@@ -251,11 +344,13 @@ sealed class AutoClipboardSync(
         var transferId = Guid.NewGuid();
         var summary = items is [var item] ? item.FileName : items.Count.ToString();
         OutgoingQueueTicket? sessionTicket = null;
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var ticket = OutgoingTransferQueue.Shared.Submit(async session =>
         {
             sessionTicket = session;
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var completed = false;
             // 设备级 PIN 自动携带（D7）：后台动作无输入机会，命中对端 PIN 保护时
             // 凭保存值直通；未配置或被拒由 PeerPinNotice 节流提示。
             var devicePin = getDevicePin?.Invoke(device.Fingerprint);
@@ -285,6 +380,7 @@ sealed class AutoClipboardSync(
                 var result = CoreTransferOutcomeMapper.Map(outcome);
                 if (result is OutgoingTransferResult.Completed)
                 {
+                    completed = true;
                     // 成功即重置该设备去抖键（I3）：下次被拒可再提醒。
                     PeerPinNotice.Reset(device.Fingerprint);
                     AppDiagnostics.Write(
@@ -319,15 +415,21 @@ sealed class AutoClipboardSync(
             {
                 AppDiagnostics.Report("Could not send clipboard content", exception);
             }
+            catch (OperationCanceledException)
+            {
+                // 取消/中断按未完成收口（退避闸口径：取消按失败计）。
+            }
             finally
             {
+                completion.TrySetResult(completed);
                 cancellation.Dispose();
                 OutgoingTransferListStore.Remove(transferId);
             }
         });
 
         // 行发布在 Submit 之后：取消闭包持有已签发的 ticket；queued 分档
-        // 取消时行由本地终态移除（work 未运行，终态清理不会发生）。
+        // 取消时行由本地终态移除（work 未运行，终态清理不会发生），会合点
+        // 就地收口，await 方不悬挂。
         OutgoingTransferListStore.Upsert(new OutgoingTransferRow(
             transferId,
             device.Alias,
@@ -340,8 +442,13 @@ sealed class AutoClipboardSync(
             {
                 var outcome = OutgoingTransferQueue.Shared.Cancel(sessionTicket ?? ticket);
                 if (outcome == OutgoingCancelOutcome.RemovedFromQueue)
+                {
                     OutgoingTransferListStore.Remove(transferId);
+                    completion.TrySetResult(false);
+                }
             }));
+
+        return await completion.Task.ConfigureAwait(false);
     }
 }
 

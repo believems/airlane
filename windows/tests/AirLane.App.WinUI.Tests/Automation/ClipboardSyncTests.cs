@@ -175,10 +175,10 @@ public sealed class ClipboardSyncTests
     public async Task TextSyncSendsClipboardTxtPerTarget()
     {
         var sent = new List<(LocalSendDevice Device, IReadOnlyList<SendItem> Items)>();
-        Task Sender(LocalSendDevice device, IReadOnlyList<SendItem> items, bool verify, CancellationToken token)
+        Task<bool> Sender(LocalSendDevice device, IReadOnlyList<SendItem> items, bool verify, CancellationToken token)
         {
             sent.Add((device, items));
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
 
         var targets = (LocalSendDevice[])[Device("Desktop A", "AA11"), Device("Laptop B", "BB22")];
@@ -202,7 +202,7 @@ public sealed class ClipboardSyncTests
         var sent = 0;
 
         await AutoClipboardSync.SendTextAsync(
-            (_, _, _, _) => { sent++; return Task.CompletedTask; },
+            (_, _, _, _) => { sent++; return Task.FromResult(true); },
             (LocalSendDevice[])[Device("Desktop A", "AA11")],
             SettingsWith(s => s with { ClipboardSyncEnabled = false }),
             "hello",
@@ -217,13 +217,133 @@ public sealed class ClipboardSyncTests
         var sent = 0;
 
         await AutoClipboardSync.SendTextAsync(
-            (_, _, _, _) => { sent++; return Task.CompletedTask; },
+            (_, _, _, _) => { sent++; return Task.FromResult(true); },
             [],
             SettingsWith(s => s),
             "hello",
             CancellationToken.None);
 
         Assert.AreEqual(0, sent, "No online target: nothing is sent (macOS silent semantics).");
+    }
+
+    // ——— 目标级退避闸（对齐 macOS dad7559：同目标连续失败 3 次暂停自动同步） ———
+    // 键为测试内唯一指纹：闸是进程级静态，唯一键保证测试间零污染。
+
+    private static LocalSendDevice BackoffDevice(string fingerprint) => Device("Backoff target", fingerprint);
+
+    [TestMethod]
+    public async Task TextSyncSkipsSuppressedTargetsWhileServingTheRest()
+    {
+        var suppressed = $"BK-{Guid.NewGuid():N}";
+        var healthy = $"BK-{Guid.NewGuid():N}";
+        for (var i = 0; i < 3; i++)
+            AutoSyncBackoffGate.RecordFailure(suppressed);
+
+        var sent = new List<string>();
+        await AutoClipboardSync.SendTextAsync(
+            (device, _, _, _) => { sent.Add(device.Fingerprint); return Task.FromResult(true); },
+            (LocalSendDevice[])[BackoffDevice(suppressed), BackoffDevice(healthy)],
+            SettingsWith(s => s),
+            "hello",
+            CancellationToken.None);
+
+        CollectionAssert.AreEqual(
+            new[] { healthy },
+            sent.ToArray(),
+            "暂停中的目标本轮跳过（不发），其余目标照常。");
+    }
+
+    [TestMethod]
+    public async Task TextSyncSuppressesATargetAfterThreeConsecutiveFailures()
+    {
+        var fingerprint = $"BK-{Guid.NewGuid():N}";
+        var targets = (LocalSendDevice[])[BackoffDevice(fingerprint)];
+        var attempts = 0;
+
+        Task<bool> FailingSender(LocalSendDevice device, IReadOnlyList<SendItem> items, bool verify, CancellationToken token)
+        {
+            attempts++;
+            return Task.FromResult(false);
+        }
+
+        for (var round = 0; round < 3; round++)
+            await AutoClipboardSync.SendTextAsync(FailingSender, targets, SettingsWith(s => s), "hello", CancellationToken.None);
+
+        Assert.AreEqual(3, attempts, "阈值前每轮剪贴板变化都照常尝试该目标。");
+
+        await AutoClipboardSync.SendTextAsync(FailingSender, targets, SettingsWith(s => s), "hello", CancellationToken.None);
+
+        Assert.AreEqual(3, attempts, "连续失败达阈值 3 次后该目标暂停，不再被尝试。");
+    }
+
+    [TestMethod]
+    public async Task TextSyncCountsACancelledSendAsAFailure()
+    {
+        var fingerprint = $"BK-{Guid.NewGuid():N}";
+        var targets = (LocalSendDevice[])[BackoffDevice(fingerprint)];
+        var attempts = 0;
+
+        Task<bool> CancellingSender(LocalSendDevice device, IReadOnlyList<SendItem> items, bool verify, CancellationToken token)
+        {
+            attempts++;
+            throw new OperationCanceledException();
+        }
+
+        for (var round = 0; round < 3; round++)
+            await AutoClipboardSync.SendTextAsync(CancellingSender, targets, SettingsWith(s => s), "hello", CancellationToken.None);
+
+        Assert.AreEqual(3, attempts, "取消按失败计：连续取消未达阈值前照常尝试。");
+
+        await AutoClipboardSync.SendTextAsync(CancellingSender, targets, SettingsWith(s => s), "hello", CancellationToken.None);
+
+        Assert.AreEqual(3, attempts, "连续取消达阈值 3 次后暂停（用户取消卡片即停止向该目标自动发送的信号）。");
+    }
+
+    [TestMethod]
+    public async Task TextSyncSuccessRestoresTheFailureCounter()
+    {
+        var fingerprint = $"BK-{Guid.NewGuid():N}";
+        var targets = (LocalSendDevice[])[BackoffDevice(fingerprint)];
+        var succeed = false;
+
+        Task<bool> Sender(LocalSendDevice device, IReadOnlyList<SendItem> items, bool verify, CancellationToken token)
+            => Task.FromResult(succeed);
+
+        await AutoClipboardSync.SendTextAsync(Sender, targets, SettingsWith(s => s), "hello", CancellationToken.None);
+        await AutoClipboardSync.SendTextAsync(Sender, targets, SettingsWith(s => s), "hello", CancellationToken.None);
+        succeed = true;
+        await AutoClipboardSync.SendTextAsync(Sender, targets, SettingsWith(s => s), "hello", CancellationToken.None);
+        succeed = false;
+        await AutoClipboardSync.SendTextAsync(Sender, targets, SettingsWith(s => s), "hello", CancellationToken.None);
+        await AutoClipboardSync.SendTextAsync(Sender, targets, SettingsWith(s => s), "hello", CancellationToken.None);
+
+        Assert.IsFalse(AutoSyncBackoffGate.IsSuppressed(fingerprint),
+            "成功打断连续失败链：归零后重新累计两次仍未达阈值。");
+
+        await AutoClipboardSync.SendTextAsync(Sender, targets, SettingsWith(s => s), "hello", CancellationToken.None);
+
+        Assert.IsTrue(AutoSyncBackoffGate.IsSuppressed(fingerprint),
+            "重新累计达阈值 3 次暂停。");
+    }
+
+    [TestMethod]
+    public async Task TextSyncStaysSilentWhenEveryTargetIsSuppressed()
+    {
+        var first = $"BK-{Guid.NewGuid():N}";
+        var second = $"BK-{Guid.NewGuid():N}";
+        foreach (var fingerprint in (string[])[first, second])
+            for (var i = 0; i < 3; i++)
+                AutoSyncBackoffGate.RecordFailure(fingerprint);
+
+        var sent = 0;
+        await AutoClipboardSync.SendTextAsync(
+            (_, _, _, _) => { sent++; return Task.FromResult(true); },
+            (LocalSendDevice[])[BackoffDevice(first), BackoffDevice(second)],
+            SettingsWith(s => s),
+            "hello",
+            CancellationToken.None);
+
+        Assert.AreEqual(0, sent, "全部目标暂停时整轮静默（全暂停预检），手动发送一次即恢复。");
     }
 
     [TestMethod]
