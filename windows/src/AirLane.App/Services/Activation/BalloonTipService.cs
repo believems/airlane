@@ -6,11 +6,14 @@ namespace AirLane.Services.Activation;
 /// 托盘气泡（balloon tip）回退通知：AppNotificationManager 不可用（如未打包
 /// Win10）时，用 Shell_NotifyIconW 的 NIF_INFO 气球提示替代应用通知。图标随
 /// 气球临时加入通知区，气球结束（超时/点击/隐藏）后移除，不与 Reactor 的
-/// 常驻托盘图标争用。窗口与图标都必须留在有消息泵的 UI 线程上。
+/// 常驻托盘图标争用。结束回调可能被 shell 吞掉（安静时段、专注助手等），
+/// 气球未发出时更是永不到来——看门狗定时器兜底移除，图标残留有界。
+/// 窗口与图标都必须留在有消息泵的 UI 线程上。
 /// </summary>
 static class BalloonTipService
 {
     private const uint WM_APP = 0x8000;
+    private const uint WM_TIMER = 0x0113;
     private const uint NIM_ADD = 0;
     private const uint NIM_MODIFY = 1;
     private const uint NIM_DELETE = 2;
@@ -23,13 +26,21 @@ static class BalloonTipService
     private const uint NIN_BALLOONHIDE = 0x0403;
     private const uint NIN_BALLOONTIMEOUT = 0x0404;
     private const uint NIN_BALLOONUSERCLICK = 0x0405;
-    private const uint TrayIconId = 1;
+    internal const uint TrayIconId = 1;
+    // 看门狗定时器：气球展示约 5s，15s 上限保证结束回调被吞时图标残留有界。
+    // 单一 ID 复用——每次 show 经 SetTimer 同 ID 重置到期。
+    internal const nuint WatchdogTimerId = 1;
+    private const uint WatchdogTimeoutMs = 15_000;
 
     private static readonly object Gate = new();
     private static nint _window;
     private static nint _icon;
     private static bool _iconAdded;
     private static bool _classRegistered;
+    // show 代际：每次 ShowCore 递增；看门狗武装时捕获当前代际，到期仅当
+    // 代际一致才移除——旧武装的到期不得误删新一次 show 的图标。
+    private static int _showGeneration;
+    private static int _watchdogGeneration;
     // NIM_ADD 连续失败计数：达阈值即销毁重载图标，兜底缓存句柄失效（图标文件被替换等）。
     private static int _iconAddFailures;
     // RegisterClass 引用的函数指针必须保活，否则 wndproc 会被 GC 回收。
@@ -61,24 +72,70 @@ static class BalloonTipService
         return true;
     }
 
-    private static void ShowCore(string title, string message)
+    /// <summary>
+    /// 测试观察缝：跳过 NIM_MODIFY（气球不发出），复现「图标在、气球无、
+    /// 结束回调永不到来」的残留现场；生产恒不置位。
+    /// </summary>
+    internal static bool SuppressBalloonForTests;
+
+    /// <summary>测试观察缝：临时图标是否仍在通知区（生产不调用）。</summary>
+    internal static bool IconAddedForTests => _iconAdded;
+
+    /// <summary>测试观察缝：气泡窗口句柄（未创建时为零；生产不调用）。</summary>
+    internal static nint WindowForTests => _window;
+
+    /// <summary>
+    /// 发出气泡并武装看门狗。须在有消息泵的 UI 线程上调用（TryShow 经
+    /// UIDispatcher 排定；测试在 UI 线程直驱）。
+    /// </summary>
+    internal static void ShowCore(string title, string message)
     {
+        _showGeneration++;
         if (!EnsureWindowAndIcon())
             return;
 
-        var data = NotifyIconDataFor(_window, TrayIconId);
-        data.uFlags = NIF_INFO;
-        data.szInfo = Truncate(message, 255);
-        data.szInfoTitle = Truncate(title, 63);
-        data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
-        if (!Shell_NotifyIconW(NIM_MODIFY, ref data))
+        if (!SuppressBalloonForTests)
         {
-            // 图标可能被 explorer 重启清掉：重新加入再试一次。
-            _iconAdded = false;
-            if (EnsureWindowAndIcon())
-                Shell_NotifyIconW(NIM_MODIFY, ref data);
+            var data = NotifyIconDataFor(_window, TrayIconId);
+            data.uFlags = NIF_INFO;
+            data.szInfo = Truncate(message, 255);
+            data.szInfoTitle = Truncate(title, 63);
+            data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+            if (!Shell_NotifyIconW(NIM_MODIFY, ref data))
+            {
+                // 图标可能被 explorer 重启清掉：重新加入再试一次。
+                _iconAdded = false;
+                if (EnsureWindowAndIcon())
+                    Shell_NotifyIconW(NIM_MODIFY, ref data);
+            }
         }
+
+        // 无论 NIM_MODIFY 成败都武装：气球未发出时结束回调永不到来，
+        // 发出时回调也可能被 shell 吞掉——看门狗是唯一的有界兜底。
+        ArmWatchdog();
     }
+
+    /// <summary>
+    /// 武装/重置看门狗：捕获当前 show 代际，在气泡窗口上起定时器
+    /// （WM_TIMER 进 OnWndProc，与图标操作同线程）。
+    /// </summary>
+    private static void ArmWatchdog()
+    {
+        _watchdogGeneration = _showGeneration;
+        if (SetTimer(_window, WatchdogTimerId, WatchdogTimeoutMs, nint.Zero) == 0)
+            AppDiagnostics.Write(
+                Microsoft.Extensions.Logging.LogLevel.Warning,
+                "notification",
+                "Could not arm the balloon tip watchdog; the temporary tray icon may linger if the balloon-end callback is swallowed.");
+    }
+
+    /// <summary>
+    /// 看门狗到期的移除判定（纯函数）：仅当武装代际与当前 show 代际一致
+    /// 才移除——不一致说明新一次 show 已重置定时器，本条到期属于旧
+    /// 武装，不得误删新气球的图标。
+    /// </summary>
+    internal static bool WatchdogShouldRemove(int armedGeneration, int currentGeneration) =>
+        armedGeneration == currentGeneration;
 
     private static bool EnsureWindowAndIcon()
     {
@@ -174,7 +231,34 @@ static class BalloonTipService
                 var data = NotifyIconDataFor(_window, TrayIconId);
                 Shell_NotifyIconW(NIM_DELETE, ref data);
                 _iconAdded = false;
+                // 气球已结束：停表，看门狗不再为本次 show 到期。
+                KillTimer(_window, WatchdogTimerId);
             }
+        }
+        else if (message == WM_TIMER && (nuint)wparam == WatchdogTimerId)
+        {
+            if (WatchdogShouldRemove(_watchdogGeneration, _showGeneration))
+            {
+                // KillTimer 不移除已入队列的 WM_TIMER：结束回调与到期同泵程
+                // 到达时本条是游离到期——回调已先删图标，移除链为无害 no-op，
+                // 不落看门狗锚。
+                var iconPresent = _iconAdded;
+                // 移除链无条件执行：_iconAdded=false 不代表图标必然不在注册
+                // （NIM_MODIFY 失败重试路径 NIM_ADD 再败的边缘），兜底覆盖不缩。
+                var data = NotifyIconDataFor(_window, TrayIconId);
+                Shell_NotifyIconW(NIM_DELETE, ref data);
+                _iconAdded = false;
+                KillTimer(_window, WatchdogTimerId);
+                // 锚仅在到期时图标确仍在才落：此日志是装机复验判据，
+                // 游离到期不得假阳性。
+                if (iconPresent)
+                    AppDiagnostics.Write(
+                        Microsoft.Extensions.Logging.LogLevel.Information,
+                        "notification",
+                        "Balloon-end callback missing; watchdog removed the temporary tray icon.");
+            }
+            // 代际不符：新一次 show 已重置定时器，本条到期属于旧武装
+            // ——不动新气球的图标。
         }
 
         return DefWindowProcW(window, message, wparam, lparam);
@@ -267,6 +351,12 @@ static class BalloonTipService
 
     [DllImport("user32.dll")]
     private static extern nint DefWindowProcW(nint hWnd, uint uMsg, nint wParam, nint lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern nuint SetTimer(nint hWnd, nuint nIDEvent, uint uElapse, nint lpTimerFunc);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool KillTimer(nint hWnd, nuint nIDEvent);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern nint LoadImageW(
