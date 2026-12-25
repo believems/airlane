@@ -7,6 +7,7 @@
 import { cert } from '@kit.DeviceCertificateKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { DigestSource, fingerprintOfDer } from '../core/identity/Fingerprint';
+import { encodeUtf8 } from '../core/Text';
 
 export class CryptoDigestSource implements DigestSource {
   async sha256(data: Uint8Array): Promise<Uint8Array> {
@@ -26,4 +27,16 @@ export async function fingerprintOfEncodingBlob(blob: cert.EncodingBlob, digest:
   const x509: cert.X509Cert = await cert.createX509Cert(blob);
   const der: cert.EncodingBlob = await x509.getEncoded();
   return await fingerprintOfDer(der.data, digest);
+}
+
+/**
+ * PEM 证书设备指纹单源：encodeUtf8→EncodingBlob(FORMAT_PEM)→既有
+ * fingerprintOfEncodingBlob 一行编排（装配层免 kit import）。
+ */
+export async function fingerprintOfPem(certPem: string): Promise<string> {
+  const blob: cert.EncodingBlob = {
+    data: encodeUtf8(certPem),
+    encodingFormat: cert.EncodingFormat.FORMAT_PEM
+  };
+  return await fingerprintOfEncodingBlob(blob, new CryptoDigestSource());
 }

@@ -11,6 +11,11 @@
           "strictMode": {
             "caseSensitiveCheck": true,
             "useNormalizedOHMUrl": true
+          },
+          "arkOptions": {
+            "tscConfig": {
+              "tsImportSoCheck": true
+            }
           }
         },
         "targetSdkVersion": "26.0.1"

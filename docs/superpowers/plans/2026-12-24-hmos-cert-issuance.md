@@ -109,8 +109,9 @@ feature/hmos-cert-issuance（施工席自 main@b4358cb 拉出）
    零 `.so` import（host 测试运行时无 native 模块装载——泄漏即 host 测试崩，
    设计上从 import 图隔离）；`grep -rn "libairlanecert" entry/src/test/` 零命中
    （任务 8 销项）。
-10. **零新 ohpm 依赖**：oh-package.json5 零改动；OpenSSL vendored 为 native
-    三方（THIRD_PARTY_NOTICES 义务面），非 ohpm 依赖。
+10. **零新增网络三方 ohpm 依赖**：entry/oh-package.json5 本地 file: 接线 1 处 + lock
+    伴随文件属 d.ts 声明必要面（BOSS 裁定甲授权）；根 oh-package.json5 零改动；
+    OpenSSL vendored 为 native 三方（THIRD_PARTY_NOTICES 义务面），非 ohpm 依赖。
 11. **证书参数单源**：D-D+P9 参数表（决策点节）=证书构造唯一单源——C++ 常量
     直钉，不经 ArkTS 传参（参数域归证书层，编排域归 ArkTS）；实现偏离参数表
     即停下上报。
@@ -152,6 +153,17 @@ harmonyos/entry/src/test/
 ├── IdentityIssuance.test.ets                 New：断言组（校验纯函数+编排件
 │                                              TDD 双段）
 └── List.test.ets                             Modify：注册链一行追加（49 文件）
+harmonyos/.gitignore                          Modify：`/oh_modules`→`**/oh_modules`
+                                              （entry/oh_modules 本地依赖目录需
+                                              ignore）
+harmonyos/build-profile.json5                 Modify：app 级新增
+                                              `tsImportSoCheck: true`（.so import
+                                              类型声明校验开关）
+harmonyos/entry/oh-package.json5              Modify：新增 `"libairlanecert.so":
+                                              "file:./src/main/cpp/types/libairlanecert"`
+                                              本地依赖（d.ts 声明接线）
+harmonyos/entry/oh-package-lock.json5         New：ohpm 伴随锁文件（本地依赖自动
+                                              生成）
 THIRD_PARTY_NOTICES.md                        Modify：OpenSSL 3.5 节（Apache-2.0
                                               义务+归档索引）
 docs/NAMING.md                                Modify：鸿蒙域证书签发命名节
@@ -159,7 +171,7 @@ docs/NAMING.md                                Modify：鸿蒙域证书签发命�
 
 （硬锚零改动：IdentityVault.ets、HttpServerSubset.ets、TlsOutboundClient.ets、
 poc/ 全目录、pages/PocDiscovery.ets、module.json5、main_pages.json5、三目录
-string.json、oh-package.json5、AppHost.ets 其余装配链。）
+string.json、根 oh-package.json5、AppHost.ets 其余装配链。）
 
 ## 任务分解（9 任务按依赖序；每任务一个 commit，任务 1 除外）
 
@@ -262,8 +274,8 @@ Interfaces:
     记录）。
 - Consumes: 任务 1 全部产物（clang/sysroot/perl/libcrypto.a/模板 cmake 版本）；
   DevEco Native C++ 模板（napi_init 结构先例——nm_flags/nm_register_func/
-  constructor 注册形态照模板）；`harmonyos/build-profile.json5`（app products
-  零改动——externalNativeOptions 归 module 级）。
+  constructor 注册形态照模板）；`harmonyos/build-profile.json5`（app products 除
+  tsImportSoCheck 校验开关外零改动——externalNativeOptions 归 module 级）。
 
 步骤:
 1. [ ] vendored 归仓（include+lib 双 abi+LICENSE 自源码包原样+README）。
@@ -669,7 +681,7 @@ Files:
 | P3 | 裁剪面 | 仅 libcrypto（X509/RSA/EVP/PEM/BIO 全在 libcrypto；libssl TLS 协议栈零需求——TLS 承载归系统 TLSSocket）；Configure 基线 `no-shared no-tests no-apps no-docs no-comp no-zlib` | 签发单点能力面最小化；任务 1 试跑定稿记录实际参数集（超基线裁剪需上报） |
 | P4 | napi 模块名 | `airlanecert`（libairlanecert.so） | 品牌前缀+能力词直白（命名纪律技术语义直白）；与 ohos 模块名 entry 解耦——napi 模块名独立单源 |
 | P5 | CMake 最低版本 | DevEco Studio 26 Native 模板 `cmake_minimum_required` 实测值（任务 1 记录定稿；预计 3.16+） | 跟随工具链模板——自造版本号无依据 |
-| P6 | DevEco native 接线 | entry/build-profile.json5 module `buildOption.externalNativeOptions`（path+abiFilters） | hvigor 原生构建标准通道（app 级 build-profile 零改动） |
+| P6 | DevEco native 接线 | entry/build-profile.json5 module `buildOption.externalNativeOptions`（path+abiFilters） | hvigor 原生构建标准通道（app 级 build-profile 除 tsImportSoCheck 校验开关外零改动） |
 | P7 | `.so` 架构 | arm64-v8a（真机）+x86_64（模拟器）双 abi | 任务书建议；HarmonyOS 7 模拟器 x86_64+真机 arm64 覆盖 |
 | P8 | vendored 形态 | 预编译静态库+头文件入仓（`third_party/openssl/{include,lib/<abi>,LICENSE,README}`——README 记来源 pin+sha256+Configure 命令行可复现）；预估双 abi libcrypto.a+头文件 15-25MB（T1 实跑后记实际字节数入 README）；审计口径：sha256 锚上游官方发布对照核验，README 记录来源 pin+Configure 命令可复现 | 构建机免 perl/网络依赖、hvigor 构建确定性；二进制入仓为 vendored 三方标准形态（来源可复现归档保 provenance） |
 | P9 | 证书参数工程细化 | serial=128bit 随机正整数（三端母本随机 serial 惯例）；notBefore=now-1d（Windows 母本 DeviceIdentity.cs:60 形态，防设备时钟偏差）；keyUsage 标 critical（macOS 母本 CertificateManager.swift:129 形态）；私钥输出 PKCS#8（夹具同形态，TLSSecureOptions 兼容实证——rawfile/poc-identity-key.pem BEGIN PRIVATE KEY）；BasicConstraints CA:false 非关键（Windows 母本 :57 形态）；SubjectKeyIdentifier 不设（macOS 母本同无，win 有但非必须，从简）；有效期 3650d 对齐 macOS 母本（win AddYears(20) 为 .NET 默认，不继承） | D-D 之下的工程细节逐项对齐三端母本先例 |
@@ -703,13 +715,24 @@ Files:
 1. **asset 实际行为**：首启动签发入 asset/重启恒定加载/查询错误显式上抛不
    静默重建语义（IdentityVault.ets:63-80 既有链路的真机验收——含
    ACCESSIBILITY DEVICE_FIRST_UNLOCKED 形态）。
+   **状态**：模拟器已实证存储/重组/指纹恒定——首启 query NotFound→add 成功
+   零 out-of-range（四标签分片承载），重启 query res count:1 重组零重签，
+   证书 PEM 与指纹逐字节恒定；查询错误显式上抛语义 host 断言钉死。
+   真机复验仍挂起。
 2. **签发唯一性**：两台真机指纹互异；同机清 asset 后重签指纹变化；指纹=
    证书 DER SHA-256 可离线 openssl 复算（`openssl x509 -fingerprint -sha256`
    对照——证书提取经互传握手对端或调试 Profile 导出，路径回执如实）。
+   **状态**：模拟器已实证清 asset（卸包重装）后重签指纹互异（两次独立签发
+   指纹不同且均非夹具值），指纹离线 openssl 复算已实证（s_client 提取
+   server cert DER SHA-256=vault 指纹口径）；两台真机互异仍挂起。
 3. **TLS 握手新证书**：鸿蒙↔Mac 端 AirLane、鸿蒙↔官方 LocalSend 手机版双向
    mTLS 握手（入端 HttpServerSubset.ets:250-259 双向认证+出端
    TlsOutboundClient.ets:356-364 出示+E2 指纹自比）——生产证书替换夹具后
    全链路（对端接受=EKU/keyUsage/参数行为实证，P12 验收分工落点）。
+   **状态**：模拟器已实证签发产物承载 TLS 服务（listen/bind 53317 双向认证
+   形态）+证书内容级参数核验（CN/有效期 -1d/+3650d/serial 128bit 正整数/
+   keyUsage critical 双值/EKU 双值/CA:FALSE/SAN 不设，逐项吻合参数表）；
+   握手对端接受归真机（P12 分工）。
 4. **materializeKeyFile 链路**（D-E）：asset 取出明文 key 落沙箱临时文件+用后
    即删（IdentityVault.ets:86-110 保留面——http clientCert 通道启用时消费）。
 5. **指纹漂移重建呈报**：asset 损坏→加载失败显式上抛→AppHost error 态如实
@@ -721,6 +744,9 @@ Files:
 「NDK FFI 证书签发（真机互传验收前置）」随本批落地转入本节 1-5 项验收面
 （互传硬闸等其余承袭项维持原挂起）；深色批挂起 8 项零交集零影响。本批挂起
 项 1-5 收口依赖真机互传验收批（统一验证模式回执；第 6 项已随 P11 甲消除）。
+模拟器组播平台缺陷（addMembership 224.0.0.167 code=2301022，Constraint 14）
+归阶段 4 承袭挂起面，与身份签发面隔离——模拟器冒烟三项（fp 唯一/恒定/
+夹具互异）不受其阻塞，TLS TCP listen/bind 正常。
 
 ## 全批验收（完成判据）
 

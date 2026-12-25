@@ -45,6 +45,8 @@ import webShareViewModelTest from './WebShareViewModel.test';
 import formCardStoreTest from './FormCardStore.test';
 import tokenTest from './Token.test';
 import appearanceTest from './Appearance.test';
+import identityIssuanceTest from './IdentityIssuance.test';
+import identityVaultTest from './IdentityVault.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -94,4 +96,6 @@ export default function testsuite() {
   formCardStoreTest();
   tokenTest();
   appearanceTest();
+  identityIssuanceTest();
+  identityVaultTest();
 }

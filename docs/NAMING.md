@@ -851,6 +851,35 @@ SettingsPage 页面内存态（@Local 零持久化，Constraint 16 口径，超�
 死键清除注记：`settings_dev_console` / `settings_dev_console_desc` 两键随关于组
 常驻入口行移除清除（三目录键集 374），非命名项不入上表。
 
+## 鸿蒙域证书签发命名（NDK OpenSSL 身份签发）
+
+证书身份签发全批命名一次入宪，全部为技术标识（英文直白），无航空隐喻词
+（cert/issuer/signer/identity 均直白技术语义；airlanecert 为品牌前缀+能力词
+直白组合）。四层分层：C++ 签发单点（OpenSSL X509 构造，证书参数常量直钉）→
+core/identity 契约+形态校验纯函数（host 可验）→netstack 编排件+FFI 壳
+（`.so` import 全仓唯一落点，host 测试 import 图隔离）→ui 装配注入
+（IdentityVault 存储层四标签分片适配 asset 单标签 1024B 硬限）。私钥 PEM
+全程零日志零 UI（仅 asset 与 materializeKeyFile 链路消费）；签发失败显式
+上抛零夹具回退。
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `airlanecert` | napi 模块名（cpp） | `libairlanecert.so` 模块标识（品牌前缀+能力词直白；与 ohos 模块名 entry 解耦，napi 模块名独立单源） |
+| `issueIdentity` | napi 导出函数 | `issueIdentity(alias: string): Promise<{certPem, keyPem}>`——async_work worker 线程 OpenSSL 签发，ArkTS 线程 resolve PEM 对/reject Error（错误串零 PEM 内容） |
+| `CertSigner` | core/identity 接口 | 签发供给契约（napi 调用形态抽象；host 单测注入假签发器，设备真实现=CertSignerFFI；alias=证书 CN 值） |
+| `IssuedPemPair` | core/identity 接口 | 签发产物对（certPem+keyPem PEM 原文；私钥 PKCS#8 形态，TLSSecureOptions 兼容） |
+| `validateIssuedPemPair` | core/identity 纯函数 | 签发产物形态校验（证书/私钥头尾成对在位+双串非空非纯空白；FFI 输出损坏显式抛错，防静默入 asset 持久化为坏身份） |
+| `ProductionCertIssuer` | netstack 类 | 生产签发编排件（implements CertIssuer；signer/aliasProvider/fingerprintOf 三注入，对齐 TlsOutboundClient 构造注入先例；CN=aliasProvider() 设备别名，vault 槽位名参数不用于 CN；指纹恒经注入 fingerprintOf 以证书实际 DER 复算；三路失败原样上抛零夹具回退） |
+| `CertSignerFFI` | netstack 类 | FFI 壳（implements CertSigner；全仓唯一 `libairlanecert.so` import 落点；异常映射 `Error('证书签发失败（NDK）: …')` 透传上抛；设备壳不入 host 测试 import 图） |
+| `splitPemChunks` | netstack 纯函数（IdentityVault 导出） | PEM 按 asset 单标签 1024B 上限顺序切分（PEM 为 ASCII 字节数=字符数，按字符切片即字节语义；空串返回空数组；host 可验 round-trip 恒等） |
+| `joinPemChunks` | netstack 纯函数（IdentityVault 导出） | PEM 分片顺序拼接（空分片贡献零字符；splitPemChunks 对称逆，host 可验） |
+| `joinKeyPem` | netstack 纯函数（IdentityVault 导出） | 私钥 PEM 重组完整性闸（头分片=asset SECRET 槽必须非空，缺席显式抛错不静默重建；尾分片空串按缺席——短 PEM 防御路径；错误消息零 PEM 内容） |
+| `types/libairlanecert/` | napi 类型声明目录 | Index.d.ts（issueIdentity 导出面声明，与 napi_init.cpp 注册面一致）+oh-package.json5（name=libairlanecert.so types 映射，entry 依赖 file: 接线）——hvigor 模块声明校验面 |
+| `fingerprintOfPem` | netstack 异步函数（CertDigest 导出） | PEM→encodeUtf8→EncodingBlob(FORMAT_PEM)→既有 fingerprintOfEncodingBlob 一行编排（设备指纹单源便捷导出，装配层免 kit import） |
+| `cert_issuer.cpp/.h` | cpp 源件 | OpenSSL X509 构造单点（RSA-2048/SHA-256/EKU serverAuth+clientAuth/keyUsage critical/3650 天参数表直钉；私钥缓冲 OPENSSL_cleanse 清零） |
+| `napi_init.cpp` | cpp 源件 | napi 模块注册+issueIdentity async_work 线程编排（work context 生命周期 Complete 内 delete） |
+| `third_party/openssl/` | vendored 归档目录 | OpenSSL 3.5.10 预编译 libcrypto.a 双 abi+头文件+LICENSE+README（来源 pin/sha256/Configure 命令可复现；Apache-2.0 义务面见 THIRD_PARTY_NOTICES） |
+
 ## 使用规则
 
 1. **品牌层**（README 标题、App 名称、文档封面）：用「AirLane」

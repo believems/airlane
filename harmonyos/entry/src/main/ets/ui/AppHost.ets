@@ -1,7 +1,8 @@
 /**
  * 产品总装（ui 装配层）：EngineRuntime 设备件真实工厂组装 + EngineHooks UI 实现 +
  * 通知/实况窗/长时任务/胶囊事件链接线。装配链内序：identity 就绪
- * （IdentityVault+PocCertIssuer，加载失败容错——网络件启动失败由引擎归 error 态）
+ * （IdentityVault+ProductionCertIssuer——NDK OpenSSL 签发；加载失败容错——
+ * 网络件启动失败由引擎归 error 态）
  * →三库+AssetPinStore（asset 后端）+sessionPin 实例→TlsOutboundClient（loadPin
  * 临时覆盖优先→持久记忆（N2）/readFileChunk 按活跃会话查询数据源/onUploadProgress
  * 桥接出站协调器）→announcer/server（会话生命周期双钩+决策 sessionId 登记+
@@ -58,11 +59,12 @@ import { DeviceInfo, makeOwnDeviceInfo, deviceInfoToJson, TRANSFER_PORT } from '
 import { HistoryEntryRecord } from '../core/history/HistoryPrune';
 import { INCOMING_DECISION_TIMEOUT_SECS } from '../core/session/RetrySpec';
 import { IdentityVault } from '../netstack/IdentityVault';
-import { PocCertIssuer } from '../poc/identity/PocCertIssuer';
+import { ProductionCertIssuer } from '../netstack/ProductionCertIssuer';
+import { CertSignerFFI } from '../netstack/CertSignerFFI';
 import { MulticastAnnouncer } from '../netstack/MulticastAnnouncer';
 import { HttpServerSubset } from '../netstack/HttpServerSubset';
 import { TlsOutboundClient, ExchangeOutcome } from '../netstack/TlsOutboundClient';
-import { CryptoDigestSource } from '../netstack/CertDigest';
+import { CryptoDigestSource, fingerprintOfPem } from '../netstack/CertDigest';
 import { NotifyGateway, noticeScenario } from '../netstack/NotifyGateway';
 import { LiveViewTracker } from '../netstack/LiveViewTracker';
 import { BackgroundTaskGuard } from '../netstack/BackgroundTaskGuard';
@@ -347,7 +349,10 @@ export class AppHost {
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
-    this.identityVault = new IdentityVault(new PocCertIssuer(context));
+    this.identityVault = new IdentityVault(new ProductionCertIssuer(
+      new CertSignerFFI(),
+      (): string => this.currentAlias(),      // P10：CN=首签发时设备别名
+      fingerprintOfPem));                     // CertDigest 设备指纹单源
     this.pinStore = new AssetPinStore(assetPinBackend());
     this.notify = new NotifyGateway(context, (line: string): void => {
       this.log(line);

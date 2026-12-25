@@ -5,5 +5,7 @@
   "main": "",
   "author": "",
   "license": "",
-  "dependencies": {}
+  "dependencies": {
+    "libairlanecert.so": "file:./src/main/cpp/types/libairlanecert"
+  }
 }

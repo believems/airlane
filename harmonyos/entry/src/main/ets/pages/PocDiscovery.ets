@@ -12,9 +12,10 @@ import { PeerRecord, PeerRegistry } from '../core/discovery/PeerRegistry';
 import { MulticastAnnouncer } from '../netstack/MulticastAnnouncer';
 import { PocIdentity } from '../poc/identity/PocIdentity';
 import { TlsOutboundClient, ExchangeOutcome } from '../netstack/TlsOutboundClient';
-import { CryptoDigestSource } from '../netstack/CertDigest';
+import { CryptoDigestSource, fingerprintOfPem } from '../netstack/CertDigest';
 import { IdentityVault } from '../netstack/IdentityVault';
-import { PocCertIssuer } from '../poc/identity/PocCertIssuer';
+import { ProductionCertIssuer } from '../netstack/ProductionCertIssuer';
+import { CertSignerFFI } from '../netstack/CertSignerFFI';
 import { PocHttpCompareResult, pocRegisterViaHttpModule } from '../poc/tls/PocHttpCompare';
 import { HttpServerSubset } from '../netstack/HttpServerSubset';
 import { IncomingTransferHandler, IncomingRequest, AuthorizationResult, AuthorizationDecision,
@@ -767,10 +768,12 @@ struct PocDiscovery {
     } catch (err) {
       PocLog.append('page', `身份加载失败: ${(err as Error).message}`);
     }
-    // 身份保险库生产形态联调（D1 甲：CertIssuer 注入+预置证书签发入 asset；
-    // asset 持久化运行挂真机，加载失败显式打点不静默）
+    // 身份保险库诊断（与生产同 issuer——P11 甲：共 airlane-identity asset 槽位，
+    // 运行时签发入 asset，夹具身份零回填；asset 持久化运行挂真机，
+    // 加载失败显式打点不静默）
     try {
-      const vault: IdentityVault = new IdentityVault(new PocCertIssuer(context));
+      const vault: IdentityVault = new IdentityVault(new ProductionCertIssuer(
+        new CertSignerFFI(), (): string => POC_ALIAS, fingerprintOfPem));
       await vault.load(context);
       this.identityVault = vault;
       PocLog.append('identity', `身份保险库就绪 fp=${vault.fingerprintHex.slice(0, 16)}…`);

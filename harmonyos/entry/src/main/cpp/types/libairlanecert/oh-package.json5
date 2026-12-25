@@ -1,0 +1,6 @@
+{
+  "name": "libairlanecert.so",
+  "types": "./Index.d.ts",
+  "version": "1.0.0",
+  "description": "AirLane 证书签发 napi 模块类型声明"
+}
