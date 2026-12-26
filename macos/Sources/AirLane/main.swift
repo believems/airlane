@@ -6735,7 +6735,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         return runtimeTransfersByID[uuid] ?? runtimeHistory.first(where: { $0.id == uuid })
     }
 
-    private func cancelTransfer(id: String) {
+    /// 取消传输：菜单行内 ✕ 与设置窗传输页共用入口（StatusMenuController
+    /// 扩展文件注入回调所需，internal 与 openSettingsWindow 等跨文件动作
+    /// 同级）。
+    func cancelTransfer(id: String) {
         guard let record = runtimeRecord(id: id), !record.status.isTerminal else { return }
         Task {
             if record.direction == .outgoing {

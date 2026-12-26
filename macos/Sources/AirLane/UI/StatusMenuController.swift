@@ -197,10 +197,17 @@ extension AppDelegate {
             return item
 
         case .transferProgressCard(let cards, let overflowCount):
-            // 传输进行中卡：整卡挂一个菜单项（卡不可点、不高亮），菜单打开
-            // 期间的进度原位更新走 refreshOpenMenuRowStates。
+            // 传输进行中卡：整卡挂一个菜单项（卡不可点、不高亮，行尾 ✕
+            // 取消按钮除外），菜单打开期间的进度原位更新走
+            // refreshOpenMenuRowStates。取消回调接 AppDelegate.cancelTransfer
+            // （排队→本地移除、传输中→远端 cancel），与设置窗传输页同一
+            // 动作路径。
             let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            item.view = TransferProgressMenuView(cards: cards, overflowCount: overflowCount)
+            let cardView = TransferProgressMenuView(cards: cards, overflowCount: overflowCount)
+            cardView.onCancel = { [weak self] id in
+                self?.cancelTransfer(id: id.uuidString)
+            }
+            item.view = cardView
             item.isEnabled = false
             return item
 
