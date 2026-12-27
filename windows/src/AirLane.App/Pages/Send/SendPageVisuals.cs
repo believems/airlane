@@ -71,6 +71,7 @@ static class SendPageVisuals
         Action onDetails,
         Action onFavorite,
         Action onVerify,
+        Action? onRemove,
         IntlAccessor t,
         bool? selectionState = null,
         Action<bool>? onToggleSelection = null)
@@ -97,6 +98,22 @@ static class SendPageVisuals
             Icon = new FontIconData(AppIcons.Verify),
             Execute = onVerify,
         };
+        // 移除项可选（未注入回调不渲染）；破坏性动作与常规操作分隔。
+        var removeCommand = new Command
+        {
+            Label = t.Message(new("App", "RemoveDeviceAction")),
+            Icon = new FontIconData(AppIcons.Delete),
+            Execute = onRemove,
+        };
+        MenuFlyoutItemBase[] menuItems = onRemove is null
+            ? [MenuItem(favoriteCommand), MenuItem(verifyCommand)]
+            :
+            [
+                MenuItem(favoriteCommand),
+                MenuItem(verifyCommand),
+                MenuSeparator(),
+                MenuItem(removeCommand)
+            ];
 
         return Component<DeviceIdentityCard, DeviceIdentityCardProps>(new(
                 displayName,
@@ -116,9 +133,7 @@ static class SendPageVisuals
                 SelectionState: selectionState,
                 OnToggleSelection: onToggleSelection,
                 SelectionLabel: t.Message(new("App", "SendToDevice"), ("device", displayName))))
-            .WithContextFlyout(MenuItems(
-                MenuItem(favoriteCommand),
-                MenuItem(verifyCommand)));
+            .WithContextFlyout(MenuItems(menuItems));
     }
 
     public static FavoriteDevice CreateFavorite(LocalSendDevice device)

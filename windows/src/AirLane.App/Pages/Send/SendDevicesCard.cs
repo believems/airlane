@@ -39,6 +39,8 @@ sealed record SendDevicesCardProps(
     int SelectedTargetCount = 0,
     /// <summary>是否有待发内容（未选中/无内容时按钮空态）。</summary>
     bool HasSendableContent = false,
+    /// <summary>移除设备入口（未注入时设备卡菜单无移除项）。</summary>
+    Action<LocalSendDevice>? RemoveDevice = null,
     Element? SearchingAnimation = null);
 
 sealed class SendDevicesCard : Component<SendDevicesCardProps>
@@ -74,6 +76,9 @@ sealed class SendDevicesCard : Component<SendDevicesCardProps>
                             onDetails: () => Props.OpenDetails(device),
                             onFavorite: () => Props.ChangeFavorite(device, favorite),
                             onVerify: () => Props.VerifyDevice(device),
+                            onRemove: Props.RemoveDevice is null
+                                ? null
+                                : () => Props.RemoveDevice(device),
                             t,
                             selectionState: multiSelectEnabled ? isTargetSelected(device) : null,
                             onToggleSelection: _ => toggleTargetSelection(device))

@@ -412,7 +412,8 @@ sealed class LocalizedAppShell : Component<LocalizedAppShellProps>
                     AppRoute.DeviceDetails when detailsDevice is not null =>
                         Component<DeviceDetailsPage, DeviceDetailsPageProps>(new(
                                 runtime,
-                                detailsDevice))
+                                detailsDevice,
+                                nodeSession.Node))
                             .WithKey(detailsDevice.Fingerprint),
                     AppRoute.DeviceDetails => TextBlock(t.Message(new("App", "PageNotFound"))),
                 }))) with

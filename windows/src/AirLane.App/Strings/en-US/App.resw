@@ -242,6 +242,9 @@
   <data name="Share" xml:space="preserve"><value>Share</value></data>
   <data name="TrustDevicePrompt" xml:space="preserve"><value>Trust this device</value></data>
   <data name="TrustAction" xml:space="preserve"><value>Trust this device</value></data>
+  <data name="RemoveDeviceAction" xml:space="preserve"><value>Remove device</value></data>
+  <data name="RemoveDeviceConfirmTitle" xml:space="preserve"><value>Remove device</value></data>
+  <data name="RemoveDeviceConfirmBody" xml:space="preserve"><value>Remove "{device}"? It will disappear from the list and reappear when discovered again.</value></data>
   <data name="RemoveTrustAction" xml:space="preserve"><value>Remove trust</value></data>
   <data name="RemoveTrustConfirmTitle" xml:space="preserve"><value>Remove device trust</value></data>
   <data name="RemoveTrustConfirmBody" xml:space="preserve"><value>After removing trust for "{device}", it will no longer be trusted automatically. Its remembered PIN will be kept and can be managed in Settings under "Devices with remembered PIN".</value></data>

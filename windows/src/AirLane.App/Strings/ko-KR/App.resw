@@ -238,6 +238,9 @@
   <data name="Share" xml:space="preserve"><value>공유</value></data>
   <data name="TrustDevicePrompt" xml:space="preserve"><value>이 기기 신뢰</value></data>
   <data name="TrustAction" xml:space="preserve"><value>이 기기 신뢰</value></data>
+  <data name="RemoveDeviceAction" xml:space="preserve"><value>기기 제거</value></data>
+  <data name="RemoveDeviceConfirmTitle" xml:space="preserve"><value>기기 제거</value></data>
+  <data name="RemoveDeviceConfirmBody" xml:space="preserve"><value>"{device}"을(를) 제거할까요? 제거하면 목록에서 사라지고 다시 검색되면 나타납니다.</value></data>
   <data name="RemoveTrustAction" xml:space="preserve"><value>신뢰 제거</value></data>
   <data name="RemoveTrustConfirmTitle" xml:space="preserve"><value>기기 신뢰 제거</value></data>
   <data name="RemoveTrustConfirmBody" xml:space="preserve"><value>"{device}" 신뢰를 제거하면 이 기기는 더 이상 자동으로 신뢰되지 않습니다. 저장된 PIN은 유지되며 설정의 "PIN이 저장된 기기"에서 관리할 수 있습니다.</value></data>

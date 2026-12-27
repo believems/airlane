@@ -189,6 +189,26 @@ public sealed class SendDevicesCardTests
     }
 
     [UITestMethod]
+    public async Task RemoveDeviceMenuEntryFollowsInjectedCallback()
+    {
+        await using var card = new CardFixture();
+        await card.ReadyAsync();
+        var device = card.Props.Runtime.Devices[0];
+        var peer = card.Button("Send to Alpha");
+        // 未注入移除回调：设备卡菜单只含收藏与验证，无移除入口。
+        CollectionAssert.AreEquivalent(
+            new[] { "Favorite", "Verify" },
+            await OpenMenuTextsAsync(peer),
+            "未注入移除回调时菜单不得出现移除项。");
+
+        var removed = new List<LocalSendDevice>();
+        card.Replace(card.Props with { RemoveDevice = removed.Add });
+        await UntilAsync(() => MenuOf(peer).Items.OfType<MenuFlyoutItem>().Any(item => item.Text == "Remove device"));
+        await InvokeMenuAsync(peer, "Remove device");
+        Assert.AreSame(device, removed.Single(), "移除回调携带当前设备快照。");
+    }
+
+    [UITestMethod]
     public async Task EmptyWarningFaultAndRecoveryReplaceOnlyTheDeviceBody()
     {
         await using var card = new CardFixture();
@@ -357,13 +377,37 @@ public sealed class SendDevicesCardTests
         provider.Toggle();
     }
 
-    private static async Task InvokeMenuAsync(Button peer, string name)
+    private static XamlMenuFlyout MenuOf(Button peer)
     {
         FrameworkElement? owner = peer;
         while (owner is not null && owner.ContextFlyout is not XamlMenuFlyout)
             owner = VisualTreeHelper.GetParent(owner) as FrameworkElement;
         Assert.IsNotNull(owner);
-        var flyout = (XamlMenuFlyout)owner.ContextFlyout;
+        return (XamlMenuFlyout)owner.ContextFlyout;
+    }
+
+    private static async Task<List<string>> OpenMenuTextsAsync(Button peer)
+    {
+        var flyout = MenuOf(peer);
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<object> onOpened = (_, _) => opened.TrySetResult();
+        flyout.Opened += onOpened;
+        try
+        {
+            flyout.ShowAt(peer);
+            await opened.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            return flyout.Items.OfType<MenuFlyoutItem>().Select(item => item.Text).ToList();
+        }
+        finally
+        {
+            flyout.Hide();
+            flyout.Opened -= onOpened;
+        }
+    }
+
+    private static async Task InvokeMenuAsync(Button peer, string name)
+    {
+        var flyout = MenuOf(peer);
         var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         EventHandler<object> onOpened = (_, _) => opened.TrySetResult();

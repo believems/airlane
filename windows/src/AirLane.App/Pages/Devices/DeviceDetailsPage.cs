@@ -16,6 +16,8 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
     {
         var t = UseIntl();
         var (_, refreshCachedPage) = UseReducer(0);
+        var navigation = UseNavigation<AppRoute>();
+        var highContrast = UseHighContrast();
         // NavigationHost caches this page by AppRoute.DeviceDetails. A cache hit restores
         // its previous element tree without calling the route factory, so request one
         // reconciliation before the transition to pick up the newly selected device props.
@@ -55,6 +57,7 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
         var (favoriteDraft, setFavoriteDraft) = UseState<FavoriteDevice?>(null);
         var (showRemoveFavorite, setShowRemoveFavorite) = UseState(false);
         var (showRemoveTrust, setShowRemoveTrust) = UseState(false);
+        var (showRemoveDevice, setShowRemoveDevice) = UseState(false);
         var (aliasDialogOpen, setAliasDialogOpen) = UseState(false);
         var activity = Props.Runtime.DeviceActivity.GetValueOrDefault(currentDevice.Fingerprint)
                        ?? [];
@@ -107,7 +110,13 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
                         ActionButton(
                             AppIcons.Verify,
                             t.Message(new("App", "VerifyAction")),
-                            () => setShowVerification(true)))
+                            () => setShowVerification(true)),
+                        ActionButton(
+                            AppIcons.Delete,
+                            t.Message(new("App", "RemoveDeviceAction")),
+                            () => setShowRemoveDevice(true),
+                            danger: true,
+                            highContrast: highContrast))
                     .HAlign(HorizontalAlignment.Center),
                 InfoCard(t, currentDevice),
                 ActivityCard(t, activity),
@@ -141,7 +150,12 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
                         displayName,
                         showRemoveTrust,
                         () => TrustedDeviceStore.Remove(currentDevice.Fingerprint),
-                        () => setShowRemoveTrust(false)))) with
+                        () => setShowRemoveTrust(false))),
+                Component<RemoveDeviceConfirmDialog, RemoveDeviceConfirmDialogProps>(new(
+                    displayName,
+                    showRemoveDevice,
+                    RemoveCurrentDevice,
+                    () => setShowRemoveDevice(false)))) with
         {
             RowGap = 20,
         };
@@ -165,13 +179,26 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
                 endpoint?.Port ?? LocalSendOptions.DefaultPort,
                 device.DeviceType));
         }
+
+        // 移除链单源：注册表条目与收藏/信任/别名一并清除，避免残留映射让
+        // 同指纹设备下次发现时继承旧收藏名或自动信任；详情页随之回设备列表。
+        void RemoveCurrentDevice()
+        {
+            Props.Node?.RemoveDevice(currentDevice.Fingerprint);
+            FavoriteDeviceStore.Remove(currentDevice.Fingerprint);
+            TrustedDeviceStore.Remove(currentDevice.Fingerprint);
+            DeviceAliasStore.Remove(currentDevice.Fingerprint);
+            navigation.Navigate(AppRoute.Send);
+        }
     }
 
     private static Element ActionButton(
         string glyph,
         string label,
         Action onClick,
-        bool accent = false)
+        bool accent = false,
+        bool danger = false,
+        bool highContrast = false)
     {
         var button = Button(
                 VStack(6,
@@ -182,6 +209,8 @@ sealed class DeviceDetailsPage : Component<DeviceDetailsPageProps>
             .MinHeight(68)
             .AutomationName(label);
 
+        if (danger)
+            return button.CriticalButton(highContrast);
         return accent ? button.AccentButton() : button;
     }
 

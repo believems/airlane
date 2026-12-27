@@ -242,6 +242,9 @@
   <data name="Share" xml:space="preserve"><value>分享</value></data>
   <data name="TrustDevicePrompt" xml:space="preserve"><value>信任此设备</value></data>
   <data name="TrustAction" xml:space="preserve"><value>信任此设备</value></data>
+  <data name="RemoveDeviceAction" xml:space="preserve"><value>移除设备</value></data>
+  <data name="RemoveDeviceConfirmTitle" xml:space="preserve"><value>移除设备</value></data>
+  <data name="RemoveDeviceConfirmBody" xml:space="preserve"><value>确定移除“{device}”吗？移除后该设备将从列表消失，下次发现时会重新出现。</value></data>
   <data name="RemoveTrustAction" xml:space="preserve"><value>取消信任</value></data>
   <data name="RemoveTrustConfirmTitle" xml:space="preserve"><value>取消信任设备</value></data>
   <data name="RemoveTrustConfirmBody" xml:space="preserve"><value>取消信任“{device}”后，该设备将不再被自动信任。其 PIN 记忆将保留，可在设置的「已记住 PIN 的设备」中管理。</value></data>

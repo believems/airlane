@@ -238,6 +238,9 @@
   <data name="Share" xml:space="preserve"><value>Partager</value></data>
   <data name="TrustDevicePrompt" xml:space="preserve"><value>Faire confiance à cet appareil</value></data>
   <data name="TrustAction" xml:space="preserve"><value>Faire confiance à cet appareil</value></data>
+  <data name="RemoveDeviceAction" xml:space="preserve"><value>Retirer l’appareil</value></data>
+  <data name="RemoveDeviceConfirmTitle" xml:space="preserve"><value>Retirer l’appareil</value></data>
+  <data name="RemoveDeviceConfirmBody" xml:space="preserve"><value>Retirer « {device} » ? Il disparaîtra de la liste et réapparaîtra à sa prochaine détection.</value></data>
   <data name="RemoveTrustAction" xml:space="preserve"><value>Retirer la confiance</value></data>
   <data name="RemoveTrustConfirmTitle" xml:space="preserve"><value>Retirer la confiance</value></data>
   <data name="RemoveTrustConfirmBody" xml:space="preserve"><value>Après le retrait de la confiance pour « {device} », il ne sera plus approuvé automatiquement. Son PIN mémorisé sera conservé et pourra être géré dans les paramètres sous « Appareils avec un PIN mémorisé ».</value></data>

@@ -4,4 +4,5 @@ namespace AirLane.Pages.Devices;
 
 sealed record DeviceDetailsPageProps(
     AppRuntimeState Runtime,
-    LocalSendDevice Device);
+    LocalSendDevice Device,
+    LocalSendNode? Node = null);

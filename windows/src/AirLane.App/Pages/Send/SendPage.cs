@@ -40,6 +40,7 @@ sealed class SendPage : Component<SendPageProps>
         var (favoriteToDelete, setFavoriteToDelete) = context.UseState<FavoriteDevice?>(null);
         var (deviceFavoriteDraft, setDeviceFavoriteDraft) = context.UseState<FavoriteDevice?>(null);
         var (deviceFavoriteToDelete, setDeviceFavoriteToDelete) = context.UseState<FavoriteDevice?>(null);
+        var (deviceToRemove, setDeviceToRemove) = context.UseState<LocalSendDevice?>(null);
         var (verificationDevice, setVerificationDevice) = context.UseState<LocalSendDevice?>(null);
         var (showBroadcastDialog, setShowBroadcastDialog) = context.UseState(false);
         var (manualAddress, setManualAddress) = context.UseState(string.Empty);
@@ -264,6 +265,7 @@ sealed class SendPage : Component<SendPageProps>
                         setDeviceFavoriteToDelete(favorite);
                 },
                 device => setVerificationDevice(device),
+                RemoveDevice: device => setDeviceToRemove(device),
                 IsTargetSelected: device => selection.IsSelected(device.Fingerprint),
                 ToggleTargetSelection: device => selection.Toggle(device.Fingerprint),
                 StartSelectedSend: devices => _ = transfer.StartSelectedAsync(devices),
@@ -449,6 +451,27 @@ sealed class SendPage : Component<SendPageProps>
                             FavoriteDeviceStore.Remove(target.Fingerprint);
                     },
                     () => setDeviceFavoriteToDelete(null)))
+                .Grid(row: 0, column: 0),
+            // 移除设备链：确认后清注册表条目与收藏/信任/别名映射，刷新设备列表。
+            Component<RemoveDeviceConfirmDialog, RemoveDeviceConfirmDialogProps>(new(
+                    deviceToRemove is null
+                        ? string.Empty
+                        : DeviceAliasStore.DisplayName(
+                            favorites.GetValueOrDefault(deviceToRemove.Fingerprint)?.Name,
+                            DeviceAliasStore.TryGet(deviceToRemove.Fingerprint),
+                            deviceToRemove.Alias),
+                    deviceToRemove is not null,
+                    () =>
+                    {
+                        if (deviceToRemove is not { } target)
+                            return;
+                        Props.Node?.RemoveDevice(target.Fingerprint);
+                        FavoriteDeviceStore.Remove(target.Fingerprint);
+                        TrustedDeviceStore.Remove(target.Fingerprint);
+                        DeviceAliasStore.Remove(target.Fingerprint);
+                        _ = Props.RefreshAsync();
+                    },
+                    () => setDeviceToRemove(null)))
                 .Grid(row: 0, column: 0),
             Component<BroadcastConfirmDialog, BroadcastConfirmDialogProps>(new(
                     showBroadcastDialog,
