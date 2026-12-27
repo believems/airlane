@@ -357,7 +357,9 @@ static class TrustedDeviceStore
         _pinFlush = null;
     }
 
-    private static string Normalize(string fingerprint) => fingerprint.Trim().ToUpperInvariant();
+    // null 指纹归一为空键：读路径（Contains/GetPin/IsPinUnreadable）查空键必miss
+    // ⇒ 未信任/无 PIN（fail-closed），不再因 null.Trim() 抛 NRE 终止入向裁决。
+    private static string Normalize(string? fingerprint) => fingerprint?.Trim().ToUpperInvariant() ?? string.Empty;
 
     /// <summary>
     /// 冷读与一次性迁移：全部 Pin 解密入内存缓存（盘上密文形态不动）；缓存键

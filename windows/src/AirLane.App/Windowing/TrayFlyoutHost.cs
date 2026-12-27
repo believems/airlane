@@ -148,7 +148,19 @@ static partial class TrayFlyoutHost
         Show(window, animate);
     }
 
-    private static void Show(ReactorWindow window, bool? animate = null)
+    // 展示序列的有界重试次数（首次＋一次重试）：原生/合成器瞬态失败（如睡眠
+    // 恢复后窗口可见化抛 COMException）不得让浮层无声滞留隐藏态。
+    internal const int ShowAttempts = 2;
+
+    private static void Show(ReactorWindow window, bool? animate = null) =>
+        RunShowGuarded(
+            () => ShowCore(window, animate),
+            (exception, attempt) => AppDiagnostics.Report(
+                $"Could not show the tray flyout (attempt {attempt} of {ShowAttempts})", exception),
+            ShowAttempts,
+            BeforeShowRetry);
+
+    private static void ShowCore(ReactorWindow window, bool? animate)
     {
         // 起播戳先行：展示序列中途可能泵入失焦回调（前台哨经调度器派发），
         // 旧戳会让 250ms 守卫失效、面板刚 Show 即被收起——戳必须在任何
@@ -165,6 +177,36 @@ static partial class TrayFlyoutHost
         }
 
         FocusFlyout(window);
+    }
+
+    // 重试前的短暂让步：给原生窗口/合成器一帧恢复窗口。仅失败重试路径走，
+    // 正常展示零开销；测试注入空动作免延时。
+    private static void BeforeShowRetry() => Thread.Sleep(40);
+
+    /// <summary>
+    /// 展示序列的有界重试守卫：每次失败经 <paramref name="onFailure"/> 留痕
+    /// （携带异常与尝试序号），序列整体重跑，至多 <paramref name="attempts"/>
+    /// 次；末次仍败留痕后上抛（沿用既有传播语义，不再无声）。纯委托入参，
+    /// 无头可测。
+    /// </summary>
+    internal static void RunShowGuarded(
+        Action sequence, Action<Exception, int> onFailure, int attempts, Action? beforeRetry = null)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                sequence();
+                return;
+            }
+            catch (Exception exception)
+            {
+                onFailure(exception, attempt);
+                if (attempt >= attempts)
+                    throw;
+                beforeRetry?.Invoke();
+            }
+        }
     }
 
     // 锚托盘图标矩形上方：物理像素直接落位（免 SetPosition 按窗口当前 DPI

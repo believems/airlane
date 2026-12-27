@@ -157,13 +157,21 @@ static class LocalSendNodeHooks
             {
                 await Task.WhenAll(
                     WatchDevicesAsync(node, cancellationToken),
-                    incoming.WatchAsync(node, cancellationToken),
+                    // 入向接收关键路径经容错重挂壳：瞬态故障留痕并重新订阅，不永久失聪。
+                    IncomingWatchResilience.RunAsync(ct => incoming.WatchAsync(node, ct), cancellationToken),
                     autoSync.WatchAsync(node, cancellationToken),
                     screenshotSync.WatchAsync(node, cancellationToken)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 // Expected when the node session is replaced or the app shuts down.
+            }
+            catch (Exception exception)
+            {
+                // 兄弟 watch 的非取消故障必须可观测：留痕并把节点置 Failed，杜绝
+                // 「Running 却静默失聪」无日志态（入向 watch 已由重挂壳独立自愈）。
+                AppDiagnostics.Report("A LocalSend node watch failed", exception);
+                dispatchRuntime(new AppRuntimeAction.Failed(node.State, exception.Message));
             }
         }
 

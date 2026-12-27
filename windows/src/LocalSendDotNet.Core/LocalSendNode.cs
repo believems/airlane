@@ -94,6 +94,15 @@ public sealed class LocalSendNode : IAsyncDisposable
     /// </summary>
     public event Action<IncomingTransferRequest, ClipboardDelivery>? AutoAcceptedClipboardDelivered;
 
+    /// <summary>
+    /// 裁决管线（非 auto-accept）的待决请求在宿主未裁决时终结（决策超时、发送方
+    /// 断连取消、节点停止）：请求经 <see cref="WatchIncomingTransfersAsync"/> 发布后
+    /// 未经 Accept/Decline 即移出待决表，经此事件（携带请求标识）交宿主收回确认
+    /// 卡，避免确认卡滞留已失效请求。Accept/Decline 的确认卡收回由宿主裁决路径
+    /// 自行派发，不经此事件。
+    /// </summary>
+    public event Action<Guid>? IncomingRequestRemoved;
+
     /// <summary>Loads identity, starts the HTTP server, and starts multicast discovery when the UDP port is available.</summary>
     /// <param name="cancellationToken">Cancels startup. A cancelled startup may be retried.</param>
     /// <remarks>A multicast bind failure leaves the node running so transfers still work. Nearby devices are then found with an HTTP subnet scan.</remarks>
@@ -874,7 +883,10 @@ public sealed class LocalSendNode : IAsyncDisposable
             try { decision = await session.Decision.Task.WaitAsync(linked.Token).ConfigureAwait(false); }
             catch (OperationCanceledException)
             {
-                _pending.TryRemove(requestId, out _);
+                // 待决请求未经宿主裁决即终结（超时/断连/节点停止）：发布收回事件，
+                // 宿主据此剔除确认卡快照，避免卡片滞留已失效请求。
+                if (_pending.TryRemove(requestId, out _))
+                    RaiseIncomingRequestRemoved(requestId);
                 _transferSlots.Release();
                 return new(HttpStatusCode.RequestTimeout, Message: CoreText.DecisionTimedOut);
             }
@@ -1123,6 +1135,19 @@ public sealed class LocalSendNode : IAsyncDisposable
         {
             // 宿主侧处理失败不拖垮会话清理收尾：留痕即可。
             _logger.LogWarning(exception, "An auto-accepted transfer completion handler failed");
+        }
+    }
+
+    private void RaiseIncomingRequestRemoved(Guid requestId)
+    {
+        var handler = IncomingRequestRemoved;
+        if (handler is null)
+            return;
+        try { handler(requestId); }
+        catch (Exception exception)
+        {
+            // 宿主侧收回处理失败不拖垮请求收尾：留痕即可。
+            _logger.LogWarning(exception, "An incoming request removal handler failed");
         }
     }
 

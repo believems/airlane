@@ -147,6 +147,91 @@ public sealed class NodeIntegrationTests
 
     [TestMethod]
     [Timeout(30_000)]
+    public async Task UndecidedOfferRemovedWhenSenderCancelsPublishesRemoval()
+    {
+        // 待决请求未经宿主裁决即被发送方断连取消：移出待决表的同时必须发布收回
+        // 事件（携带请求标识），宿主据此剔除确认卡快照，避免卡片滞留已失效请求。
+        var root = TestDirectory.Create();
+        var senderPort = GetFreePort();
+        var receiverPort = GetFreePort();
+        await using var sender = new LocalSendNode(new LocalSendOptions
+        {
+            Alias = "Sender",
+            DataDirectory = Path.Combine(root, "sender"),
+            DownloadDirectory = Path.Combine(root, "sender-downloads"),
+            Port = senderPort,
+            RequestTimeout = TimeSpan.FromSeconds(2),
+        });
+        await using var receiver = CreateNode("Receiver", Path.Combine(root, "receiver"), Path.Combine(root, "downloads"), receiverPort);
+        try
+        {
+            var removal = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+            receiver.IncomingRequestRemoved += id => removal.TrySetResult(id);
+            await Task.WhenAll(receiver.StartAsync(), sender.StartAsync());
+            var fingerprint = receiver.Identity!.Fingerprint;
+            var device = new LocalSendDevice("Receiver", "2.2", null, LocalSendDeviceType.Desktop, fingerprint, false,
+                [new DeviceEndpoint(IPAddress.Loopback, receiverPort, LocalSendProtocol.Https)], DateTimeOffset.UtcNow);
+            var requestTask = NextRequestAsync(receiver);
+            var sendTask = sender.SendAsync(device, [new SendTextItem("stale card")]);
+            var request = await requestTask;
+
+            // 宿主不裁决：发送方请求超时断连 → 接收方待决请求终结。
+            _ = await sendTask;
+            var removedId = await removal.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.AreEqual(request.RequestId, removedId, "收回事件携带被终结请求的标识。");
+            Assert.IsEmpty(receiver.GetPendingIncomingTransfers(), "待决表已剔除终结请求。");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    [Timeout(30_000)]
+    public async Task UndecidedOfferRemovedWhenDecisionTimesOutPublishesRemoval()
+    {
+        // 待决请求决策超时（宿主未裁决）：与断连同一收尾路径，移出待决表并发布
+        // 收回事件，确认卡快照不滞留超时请求。
+        var root = TestDirectory.Create();
+        var senderPort = GetFreePort();
+        var receiverPort = GetFreePort();
+        await using var sender = new LocalSendNode(new LocalSendOptions
+        {
+            Alias = "Sender",
+            DataDirectory = Path.Combine(root, "sender"),
+            DownloadDirectory = Path.Combine(root, "sender-downloads"),
+            Port = senderPort,
+            RequestTimeout = TimeSpan.FromSeconds(15),
+        });
+        await using var receiver = new LocalSendNode(new LocalSendOptions
+        {
+            Alias = "Receiver",
+            DataDirectory = Path.Combine(root, "receiver"),
+            DownloadDirectory = Path.Combine(root, "downloads"),
+            Port = receiverPort,
+            IncomingDecisionTimeout = TimeSpan.FromSeconds(1),
+        });
+        try
+        {
+            var removal = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+            receiver.IncomingRequestRemoved += id => removal.TrySetResult(id);
+            await Task.WhenAll(receiver.StartAsync(), sender.StartAsync());
+            var fingerprint = receiver.Identity!.Fingerprint;
+            var device = new LocalSendDevice("Receiver", "2.2", null, LocalSendDeviceType.Desktop, fingerprint, false,
+                [new DeviceEndpoint(IPAddress.Loopback, receiverPort, LocalSendProtocol.Https)], DateTimeOffset.UtcNow);
+            var requestTask = NextRequestAsync(receiver);
+            var sendTask = sender.SendAsync(device, [new SendTextItem("stale card")]);
+            var request = await requestTask;
+
+            // 宿主不裁决：接收方决策超时（1s）→ 待决请求终结。
+            var removedId = await removal.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.AreEqual(request.RequestId, removedId, "收回事件携带被终结请求的标识。");
+            Assert.IsEmpty(receiver.GetPendingIncomingTransfers(), "待决表已剔除超时请求。");
+            _ = await sendTask;
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    [Timeout(30_000)]
     public async Task KnownDeviceCanBeAddedAndWaitingTransferCanBeCancelledById()
     {
         var root = TestDirectory.Create();

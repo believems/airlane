@@ -21,6 +21,7 @@ sealed class IncomingTransferCoordinator(
         // 并发剪贴板专用通知（先于完成事件）。会话结束随节点取消一并退订。
         node.AutoAcceptedTransferCompleted += OnAutoAcceptedTransferCompleted;
         node.AutoAcceptedClipboardDelivered += OnAutoAcceptedClipboardDelivered;
+        node.IncomingRequestRemoved += OnIncomingRequestRemoved;
         try
         {
             await WatchRequestsCoreAsync(node, cancellationToken).ConfigureAwait(false);
@@ -29,67 +30,93 @@ sealed class IncomingTransferCoordinator(
         {
             node.AutoAcceptedTransferCompleted -= OnAutoAcceptedTransferCompleted;
             node.AutoAcceptedClipboardDelivered -= OnAutoAcceptedClipboardDelivered;
+            node.IncomingRequestRemoved -= OnIncomingRequestRemoved;
         }
     }
+
+    /// <summary>
+    /// 待决请求未经裁决即终结（决策超时/发送方断连/节点停止）的确认卡收回：
+    /// 派发 IncomingDismissed 自渲染快照剔除该请求，确认卡不再滞留已失效请求。
+    /// Accept/Decline 的收回由裁决路径自行派发（IncomingDismissed 幂等，重入无副作用）。
+    /// </summary>
+    internal void OnIncomingRequestRemoved(Guid requestId) =>
+        dispatchRuntime(new AppRuntimeAction.IncomingDismissed(requestId));
 
     private async Task WatchRequestsCoreAsync(LocalSendNode node, CancellationToken cancellationToken)
     {
         await foreach (var request in node.WatchIncomingTransfersAsync(cancellationToken).ConfigureAwait(false))
         {
-            var t = getIntl();
-            var settings = AppSettingsStore.Load();
-            var access = ReceiveAccessPolicy.Decide(
-                settings.ReceiveAccess,
-                TrustedDeviceStore.Contains(request.Sender.Fingerprint));
-            if (access == ReceiveAccessDecision.Reject)
+            // 逐请求故障隔离：单条请求的裁决/通知异常只拒掉该请求并留痕，绝不终止
+            // 订阅循环——否则一次异常即令入向 watch 永久死亡，节点仍 Running 却对
+            // 后续所有来传失聪（发布入虚空、决策永悬、发送方超时假败）。
+            try
             {
-                // off 档是用户明确全关保持静默；trusted_only 档的非信任拒收发每设备
-                // 每会话一次的提示（Notifier 内节流与 Transfers 分类门控）。
-                if (TrustedOnlyRejectionNotifier.IsTrustedOnlyRejection(access, settings.ReceiveAccess))
-                    TrustedOnlyRejectionNotifier.NotifyOnce(
-                        getIntl, settings, request.Sender.Fingerprint, request.Sender.Alias);
+                HandleRequest(node, request, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                AppDiagnostics.Report("Could not process an incoming transfer request", exception);
+                // 故障请求按拒收收口（fail-closed）：发送方拿到即时 403 而非持留超时。
                 _ = DeclineSilentlyAsync(node, request, cancellationToken);
-                continue;
             }
-
-            // Allow 即直接接收（对齐 macOS admission 裁决：信任/开放档没有二次存盘门，
-            // 也不入确认卡片——卡片会触发收到请求的自动开窗，与「直接接收不弹确认」相悖）。
-            // 文本与剪贴板图片在此静默完成接收并写回剪贴板（单文件剪贴板形态写回
-            // ＋删源零入史）；完成态由通知与接收历史表达。
-            if (access == ReceiveAccessDecision.Allow)
-            {
-                if (TransferPresentation.IsTextTransfer(request.Items))
-                {
-                    _ = AcceptTextInBackgroundAsync(node, request, settings, cancellationToken);
-                    continue;
-                }
-
-                if (TransferPresentation.IsClipboardImageTransfer(request.Items))
-                {
-                    _ = AcceptClipboardImageInBackgroundAsync(node, request, settings, cancellationToken);
-                    continue;
-                }
-
-                _ = AcceptAsync(
-                    node,
-                    request,
-                    settings.DownloadDirectory,
-                    settings.VerifyChecksumsOnReceive,
-                    publishReceptionBanner: true,
-                    cancellationToken);
-                continue;
-            }
-
-            dispatchRuntime(new AppRuntimeAction.IncomingAdded(request));
-            // 分类依据：请求提示（ask 档裁决卡前置面）属接收请求分类。
-            if (NotificationGate.CanShow(settings, NotificationCategory.Incoming))
-                AppNotificationService.ShowIncomingRequest(
-                    t.Message(new("App", "NotificationIncomingTitle"), ("device", request.Sender.Alias)),
-                    TransferPresentation.IncomingSummary(t, request.Items),
-                    request.RequestId,
-                    t.Message(new("App", "Accept")),
-                    t.Message(new("App", "Decline")));
         }
+    }
+
+    private void HandleRequest(LocalSendNode node, IncomingTransferRequest request, CancellationToken cancellationToken)
+    {
+        var t = getIntl();
+        var settings = AppSettingsStore.Load();
+        var access = ReceiveAccessPolicy.Decide(
+            settings.ReceiveAccess,
+            TrustedDeviceStore.Contains(request.Sender.Fingerprint));
+        if (access == ReceiveAccessDecision.Reject)
+        {
+            // off 档是用户明确全关保持静默；trusted_only 档的非信任拒收发每设备
+            // 每会话一次的提示（Notifier 内节流与 Transfers 分类门控）。
+            if (TrustedOnlyRejectionNotifier.IsTrustedOnlyRejection(access, settings.ReceiveAccess))
+                TrustedOnlyRejectionNotifier.NotifyOnce(
+                    getIntl, settings, request.Sender.Fingerprint, request.Sender.Alias);
+            _ = DeclineSilentlyAsync(node, request, cancellationToken);
+            return;
+        }
+
+        // Allow 即直接接收（对齐 macOS admission 裁决：信任/开放档没有二次存盘门，
+        // 也不入确认卡片——卡片会触发收到请求的自动开窗，与「直接接收不弹确认」相悖）。
+        // 文本与剪贴板图片在此静默完成接收并写回剪贴板（单文件剪贴板形态写回
+        // ＋删源零入史）；完成态由通知与接收历史表达。
+        if (access == ReceiveAccessDecision.Allow)
+        {
+            if (TransferPresentation.IsTextTransfer(request.Items))
+            {
+                _ = AcceptTextInBackgroundAsync(node, request, settings, cancellationToken);
+                return;
+            }
+
+            if (TransferPresentation.IsClipboardImageTransfer(request.Items))
+            {
+                _ = AcceptClipboardImageInBackgroundAsync(node, request, settings, cancellationToken);
+                return;
+            }
+
+            _ = AcceptAsync(
+                node,
+                request,
+                settings.DownloadDirectory,
+                settings.VerifyChecksumsOnReceive,
+                publishReceptionBanner: true,
+                cancellationToken);
+            return;
+        }
+
+        dispatchRuntime(new AppRuntimeAction.IncomingAdded(request));
+        // 分类依据：请求提示（ask 档裁决卡前置面）属接收请求分类。
+        if (NotificationGate.CanShow(settings, NotificationCategory.Incoming))
+            AppNotificationService.ShowIncomingRequest(
+                t.Message(new("App", "NotificationIncomingTitle"), ("device", request.Sender.Alias)),
+                TransferPresentation.IncomingSummary(t, request.Items),
+                request.RequestId,
+                t.Message(new("App", "Accept")),
+                t.Message(new("App", "Decline")));
     }
 
     /// <summary>

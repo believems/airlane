@@ -45,7 +45,15 @@ sealed class ClipboardWatcher(
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         var interval = pollInterval ?? DefaultPollInterval;
-        SeedSequence();
+        // 启动 seeding 同护：剪贴板瞬时不可用不终止 watch（留痕，轮询内自然恢复）。
+        try
+        {
+            SeedSequence();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            AppDiagnostics.Report("Clipboard seed failed; continuing", exception);
+        }
         while (!cancellationToken.IsCancellationRequested)
         {
             try
@@ -57,7 +65,16 @@ sealed class ClipboardWatcher(
                 return;
             }
 
-            await CheckOnceAsync().ConfigureAwait(false);
+            // 单次探测故障（剪贴板被占用/会话切换等）只留痕并继续轮询，绝不终止
+            // 主循环——否则一次异常即令自动同步 watch 永久死亡（同类 OCE-only 缺陷）。
+            try
+            {
+                await CheckOnceAsync().ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                AppDiagnostics.Report("Clipboard poll failed; continuing", exception);
+            }
         }
     }
 
