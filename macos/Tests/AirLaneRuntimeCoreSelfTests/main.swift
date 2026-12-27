@@ -78,7 +78,179 @@ struct AirLaneRuntimeCoreSelfTests {
         try testDeviceDisplayNameResolution()
         try await testConfigurationV2UpgradeAndFields()
         try testTransferBatchProgressAggregation()
+        try testDeviceRegistryDedupMatrix()
         print("AirLaneRuntimeCoreSelfTests passed")
+    }
+
+    /// 注册表同设备去重策略（DeviceRegistryDedup 单源）矩阵：端点归一化、
+    /// 同端点异指纹无条件取代、同复合键离线旧指纹取代与在线兄弟保留、
+    /// 同 id 更新不取代、异端点异复合键不动、装载收敛（换指纹残余历史
+    /// 收敛为最新一条）。
+    private static func testDeviceRegistryDedupMatrix() throws {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let onlineWindow: TimeInterval = 75
+
+        func entry(
+            id: String,
+            alias: String,
+            model: String?,
+            type: String?,
+            ip: String,
+            port: Int,
+            lastSeen: Date
+        ) -> DeviceRegistryEntry {
+            DeviceRegistryEntry(
+                id: id,
+                compositeKey: DeviceGroupKey.compositeKey(
+                    alias: alias,
+                    deviceModel: model,
+                    deviceType: type
+                ),
+                endpoint: DeviceRegistryDedup.normalizedEndpoint(ip: ip, port: port),
+                lastSeen: lastSeen
+            )
+        }
+
+        // 端点归一化：IPv4-mapped IPv6 前缀、大小写与空白形态差异归同
+        // 一键值；异主机异端口不坍缩。
+        try expect(
+            DeviceRegistryDedup.normalizedEndpoint(ip: "::ffff:192.168.1.5", port: 53317)
+                == DeviceRegistryDedup.normalizedEndpoint(ip: " 192.168.1.5 ", port: 53317),
+            "IPv4-mapped IPv6, whitespace and case variants must normalize to one endpoint key"
+        )
+        try expect(
+            DeviceRegistryDedup.normalizedEndpoint(ip: "192.168.1.5", port: 53317)
+                != DeviceRegistryDedup.normalizedEndpoint(ip: "192.168.1.6", port: 53317)
+                && DeviceRegistryDedup.normalizedEndpoint(ip: "192.168.1.5", port: 53317)
+                    != DeviceRegistryDedup.normalizedEndpoint(ip: "192.168.1.5", port: 53318),
+            "different hosts and different ports must not collapse to one endpoint key"
+        )
+
+        let fresh = now.addingTimeInterval(-10)
+        let stale = now.addingTimeInterval(-600)
+
+        // 规则①：同端点异指纹无条件取代（同机同端口仅一个监听者，换证
+        // 残余），旧条目在线与否不豁免；manual: 占位条目同样被真指纹取
+        // 代。
+        let endpointOld = entry(
+            id: "old-fp", alias: "emulator", model: "emulator", type: "tablet",
+            ip: "192.168.1.5", port: 53317, lastSeen: stale
+        )
+        let endpointIncoming = entry(
+            id: "new-fp", alias: "emulator", model: "emulator", type: "tablet",
+            ip: "::ffff:192.168.1.5", port: 53317, lastSeen: fresh
+        )
+        try expect(
+            DeviceRegistryDedup.supersededIDs(
+                existing: [endpointOld], incoming: endpointIncoming,
+                onlineTimeout: onlineWindow, now: now
+            ) == ["old-fp"],
+            "a re-registered endpoint with a new fingerprint must supersede the old entry"
+        )
+        let endpointRecentOld = entry(
+            id: "recent-old-fp", alias: "emulator", model: "emulator", type: "tablet",
+            ip: "192.168.1.5", port: 53317, lastSeen: fresh
+        )
+        try expect(
+            DeviceRegistryDedup.supersededIDs(
+                existing: [endpointRecentOld], incoming: endpointIncoming,
+                onlineTimeout: onlineWindow, now: now
+            ) == ["recent-old-fp"],
+            "endpoint supersede must apply even while the old fingerprint is inside the online window"
+        )
+
+        // 规则②：同复合键异指纹且旧条目已过在线窗 → 取代；旧条目仍在
+        // 线窗内（同名同型号兄弟设备）→ 保留。
+        let compositeOld = entry(
+            id: "sibling-old", alias: "我的鸿蒙设备", model: "emulator", type: "tablet",
+            ip: "192.168.1.9", port: 53317, lastSeen: stale
+        )
+        let compositeIncoming = entry(
+            id: "sibling-new", alias: "我的鸿蒙设备", model: "emulator", type: "tablet",
+            ip: "192.168.1.8", port: 53317, lastSeen: fresh
+        )
+        try expect(
+            DeviceRegistryDedup.supersededIDs(
+                existing: [compositeOld], incoming: compositeIncoming,
+                onlineTimeout: onlineWindow, now: now
+            ) == ["sibling-old"],
+            "an offline same-composite old fingerprint must be superseded by the fresh registration"
+        )
+        let compositeSibling = entry(
+            id: "sibling-live", alias: "我的鸿蒙设备", model: "emulator", type: "tablet",
+            ip: "192.168.1.9", port: 53317, lastSeen: fresh
+        )
+        try expect(
+            DeviceRegistryDedup.supersededIDs(
+                existing: [compositeSibling], incoming: compositeIncoming,
+                onlineTimeout: onlineWindow, now: now
+            ).isEmpty,
+            "a live same-composite sibling device must be kept (multi-candidate row)"
+        )
+
+        // 同 id 不取代（更新语义）；异端点异复合键不动。
+        try expect(
+            DeviceRegistryDedup.supersededIDs(
+                existing: [endpointOld], incoming: entry(
+                    id: "old-fp", alias: "emulator", model: "emulator", type: "tablet",
+                    ip: "192.168.1.5", port: 53317, lastSeen: fresh
+                ),
+                onlineTimeout: onlineWindow, now: now
+            ).isEmpty,
+            "an incoming entry with the same id must not supersede itself (update, not accumulation)"
+        )
+        try expect(
+            DeviceRegistryDedup.supersededIDs(
+                existing: [entry(
+                    id: "other", alias: "Pixel 9", model: "Pixel 9", type: "mobile",
+                    ip: "10.0.0.1", port: 53317, lastSeen: stale
+                )], incoming: compositeIncoming,
+                onlineTimeout: onlineWindow, now: now
+            ).isEmpty,
+            "entries with a different endpoint and composite key must be left untouched"
+        )
+
+        // 装载收敛（survivorIDs）：BOSS 场景回归——同一模拟器四次换指纹
+        // 堆积四条离线残余，收敛后仅存最新一条；同复合键跨主机历史残余
+        // 收敛为最新；在线兄弟对全保留。
+        let fourResidues = (0..<4).map { index in
+            entry(
+                id: "emulator-fp-\(index)", alias: "我的鸿蒙设备", model: "emulator", type: "tablet",
+                ip: "192.168.1.5", port: 53317,
+                lastSeen: now.addingTimeInterval(TimeInterval(-600 * (4 - index)))
+            )
+        }
+        try expect(
+            DeviceRegistryDedup.survivorIDs(
+                entries: fourResidues, onlineTimeout: onlineWindow, now: now
+            ) == ["emulator-fp-3"],
+            "four fingerprint-drift residues at one endpoint must collapse to the newest entry"
+        )
+        let crossHostResidues = [
+            entry(id: "host-a-old", alias: "我的鸿蒙设备", model: "emulator", type: "tablet",
+                  ip: "192.168.1.20", port: 53317, lastSeen: stale),
+            entry(id: "host-b-newer", alias: "我的鸿蒙设备", model: "emulator", type: "tablet",
+                  ip: "192.168.1.21", port: 53317, lastSeen: now.addingTimeInterval(-300)),
+        ]
+        try expect(
+            DeviceRegistryDedup.survivorIDs(
+                entries: crossHostResidues, onlineTimeout: onlineWindow, now: now
+            ) == ["host-b-newer"],
+            "offline same-composite residues across hosts must collapse to the newest entry"
+        )
+        try expect(
+            DeviceRegistryDedup.survivorIDs(
+                entries: [compositeSibling, compositeIncoming],
+                onlineTimeout: onlineWindow, now: now
+            ) == ["sibling-live", "sibling-new"],
+            "two live same-composite siblings must both survive"
+        )
+        try expect(
+            DeviceRegistryDedup.survivorIDs(
+                entries: [], onlineTimeout: onlineWindow, now: now
+            ).isEmpty,
+            "an empty registry must dedup to an empty survivor set"
+        )
     }
 
     private static func testOutboundTransferQueueScheduling() async throws {

@@ -1144,27 +1144,28 @@ func testDeviceRowSubmenuActionPlan() throws {
     // 行模型全矩阵（isFavorite × canForget 四组合）：断言语义 kind——
     // 文案由 app 渲染层查本地化表产出行，不进自测。
     // 首项恒为切换选择；收藏项随 isFavorite 翻转（未收藏 → favorite、
-    // 已收藏 → unfavorite，二者互斥）；canForget 为 false 时项集合不
-    // 含忘记设备；项集合总数随组合正确（无忘记项 2 项、有忘记项 3 项）。
+    // 已收藏 → unfavorite，二者互斥）；移除设备恒在场（用户显式动作，
+    // 在线/离线、可忘记与否均不设限）；canForget 为 false 时项集合不
+    // 含忘记设备；项集合总数随组合正确（无忘记项 3 项、有忘记项 4 项）。
     let unfavoredForgettable = DeviceRowSubmenuAction.plan(isFavorite: false, canForget: true)
     try expect(
-        unfavoredForgettable == [.toggleSelection, .favorite, .forgetDevice],
-        "an unfavored forgettable row plans toggle-selection, favorite, then forget-device"
+        unfavoredForgettable == [.toggleSelection, .favorite, .removeDevice, .forgetDevice],
+        "an unfavored forgettable row plans toggle-selection, favorite, remove-device, then forget-device"
     )
     let unfavoredProtected = DeviceRowSubmenuAction.plan(isFavorite: false, canForget: false)
     try expect(
-        unfavoredProtected == [.toggleSelection, .favorite],
-        "an unfavored row that cannot be forgotten drops the forget-device action"
+        unfavoredProtected == [.toggleSelection, .favorite, .removeDevice],
+        "an unfavored row that cannot be forgotten drops the forget-device action only"
     )
     let favoredForgettable = DeviceRowSubmenuAction.plan(isFavorite: true, canForget: true)
     try expect(
-        favoredForgettable == [.toggleSelection, .unfavorite, .forgetDevice],
-        "a favored forgettable row plans toggle-selection, unfavorite, then forget-device"
+        favoredForgettable == [.toggleSelection, .unfavorite, .removeDevice, .forgetDevice],
+        "a favored forgettable row plans toggle-selection, unfavorite, remove-device, then forget-device"
     )
     let favoredProtected = DeviceRowSubmenuAction.plan(isFavorite: true, canForget: false)
     try expect(
-        favoredProtected == [.toggleSelection, .unfavorite],
-        "a favored row that cannot be forgotten drops the forget-device action"
+        favoredProtected == [.toggleSelection, .unfavorite, .removeDevice],
+        "a favored row that cannot be forgotten drops the forget-device action only"
     )
 
     // 首项与项数对四组合逐一遍历断言（防任一组合漂移）。
@@ -1176,8 +1177,8 @@ func testDeviceRowSubmenuActionPlan() throws {
                 "the first submenu action is always toggle-selection"
             )
             try expect(
-                plan.count == (canForget ? 3 : 2),
-                "the submenu holds 2 actions without forget-device and 3 with it"
+                plan.count == (canForget ? 4 : 3),
+                "the submenu holds 3 actions without forget-device and 4 with it"
             )
             try expect(
                 plan.contains(isFavorite ? .unfavorite : .favorite),
@@ -1186,6 +1187,10 @@ func testDeviceRowSubmenuActionPlan() throws {
             try expect(
                 !plan.contains(isFavorite ? .favorite : .unfavorite),
                 "the flipped-out favorite action must be absent"
+            )
+            try expect(
+                plan.contains(.removeDevice),
+                "remove-device must be available on every row regardless of state"
             )
             try expect(
                 plan.contains(.forgetDevice) == canForget,

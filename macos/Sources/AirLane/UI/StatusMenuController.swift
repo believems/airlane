@@ -435,11 +435,12 @@ extension AppDelegate {
 
     /// 子菜单项构造：切换选择首项动作名用行标题先例口径（设备名，与
     /// VoiceOver customActions `name: row.title` 同款，不新增键）；收藏/
-    /// 取消收藏、忘记设备复用既有键（Favorite/Unfavorite/Forget device）。
-    /// 图标语义对齐菜单稿 E 节：收藏 star/star.fill（按收藏态）、忘记设
-    /// 备 xmark.circle.fill、切换选择按勾选态翻转（选中 checkmark/未选
-    /// 中 circle，与收藏项 star/star.fill 按态翻转同构）。item.title
-    /// 保留本地化串供回退渲染（动作行先例同款）。
+    /// 取消收藏、移除设备、忘记设备复用既有键形态（Favorite/Unfavorite/
+    /// Remove device/Forget device）。图标语义对齐菜单稿 E 节：收藏
+    /// star/star.fill（按收藏态）、移除设备 trash、忘记设备
+    /// xmark.circle.fill、切换选择按勾选态翻转（选中 checkmark/未选中
+    /// circle，与收藏项 star/star.fill 按态翻转同构）。item.title 保留
+    /// 本地化串供回退渲染（动作行先例同款）。
     private func makeDeviceRowSubmenuItem(
         action: DeviceRowSubmenuAction,
         actionKey: String,
@@ -467,6 +468,11 @@ extension AppDelegate {
             selector = #selector(toggleFavoriteDeviceGroupFromMenu(_:))
             symbolName = "star.fill"
             representedKey = groupKey
+        case .removeDevice:
+            itemTitle = AirLaneLocalization.localized("Remove device")
+            selector = #selector(removeDeviceFromMenu(_:))
+            symbolName = "trash"
+            representedKey = actionKey
         case .forgetDevice:
             itemTitle = AirLaneLocalization.localized("Forget device")
             selector = #selector(forgetDeviceFromMenu(_:))
@@ -499,6 +505,11 @@ extension AppDelegate {
     @objc func forgetDeviceFromMenu(_ sender: NSMenuItem?) {
         guard let forgetKey = sender?.representedObject as? String else { return }
         forgetDevice(id: forgetKey)
+    }
+
+    @objc func removeDeviceFromMenu(_ sender: NSMenuItem?) {
+        guard let actionKey = sender?.representedObject as? String else { return }
+        removeDeviceEntry(actionKey: actionKey)
     }
 
     /// 行计划模型到设备行输入的映射（全量构建与差分就地更新共用）。

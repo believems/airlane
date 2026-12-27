@@ -537,6 +537,7 @@ enum AirLaneLocalization {
         "Receiving off": "接收已关闭",
         "Favorite": "收藏",
         "Unfavorite": "取消收藏",
+        "Remove device": "移除设备",
         "Forget device": "忘记设备",
         "Receive status": "接收状态",
         "Clear History": "清除历史记录",

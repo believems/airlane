@@ -508,10 +508,11 @@ class DeviceMenuItemView: NSView {
         return parts.joined(separator: ", ")
     }
 
-    /// VoiceOver 三操作与鼠标路径同构：切换勾选（菜单保持打开、与点击
+    /// VoiceOver 操作与鼠标路径同构：切换勾选（菜单保持打开、与点击
     /// 行同一路径，动作名维持行标题现状，不新增键）、收藏/取消
-    /// 收藏（原位翻转）、忘记设备（移除行并关菜单）。离线行的勾选与鼠
-    /// 标点击同样被护栏挡下。
+    /// 收藏（原位翻转）、移除设备（注册表条目整档移除并关菜单）、忘记
+    /// 设备（清记忆）。离线行的勾选与鼠标点击同样被护栏挡下；移除设备
+    /// 无态门槛（与子菜单项恒在场同语义）。
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         [
             NSAccessibilityCustomAction(
@@ -523,6 +524,11 @@ class DeviceMenuItemView: NSView {
                 name: AirLaneLocalization.localized(isFavorite ? "Unfavorite" : "Favorite"),
                 target: self,
                 selector: #selector(accessibilityToggleFavorite)
+            ),
+            NSAccessibilityCustomAction(
+                name: AirLaneLocalization.localized("Remove device"),
+                target: self,
+                selector: #selector(accessibilityRemoveDevice)
             ),
             NSAccessibilityCustomAction(
                 name: AirLaneLocalization.localized("Forget device"),
@@ -550,6 +556,13 @@ class DeviceMenuItemView: NSView {
     @objc private func accessibilityForgetDevice() -> Bool {
         guard let delegate = NSApp.delegate as? AppDelegate else { return false }
         delegate.forgetDevice(id: row.forgetKey)
+        closeEnclosingMenu()
+        return true
+    }
+
+    @objc private func accessibilityRemoveDevice() -> Bool {
+        guard let delegate = NSApp.delegate as? AppDelegate else { return false }
+        delegate.removeDeviceEntry(actionKey: row.actionKey)
         closeEnclosingMenu()
         return true
     }

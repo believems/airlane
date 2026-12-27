@@ -539,11 +539,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         return offlineDeviceTimeout
     }
 
-    private func isConfiguredManualDevice(_ device: Device) -> Bool {
-        runtimeConfiguration.manualPeers.contains { peer in
+    /// 设备条目匹配的已配置手动对端（isConfiguredManualDevice 与显式移
+    /// 除「移除设备」共用的单一匹配实现）：物化 id 相等或端点（ip+port）
+    /// 相等。
+    private func configuredManualPeer(for device: Device) -> ManualPeer? {
+        runtimeConfiguration.manualPeers.first { peer in
             let configured = manualDevice(for: peer)
             return configured.id == device.id || (configured.ip == device.ip && configured.port == device.port)
         }
+    }
+
+    private func isConfiguredManualDevice(_ device: Device) -> Bool {
+        configuredManualPeer(for: device) != nil
     }
 
     /// 出站队列出队前的目标在场复查（FileSender 出队注入闭包的落点）：
@@ -1847,6 +1854,49 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         updateStatusItemIcon(showDot: isRequestingInBackground || hasActiveTransfer)
     }
 
+    /// 注册表条目到去重键镜像的单一映射（DeviceRegistryDedup 消费形态）：
+    /// 复合键与 DeviceGroupKey.compositeKey 同源，端点走归一化（剥
+    /// ::ffff: 前缀、小写）。
+    private func registryEntry(for device: Device) -> DeviceRegistryEntry {
+        DeviceRegistryEntry(
+            id: device.id,
+            compositeKey: DeviceGroupKey.compositeKey(
+                alias: device.alias,
+                deviceModel: device.deviceModel,
+                deviceType: device.deviceType
+            ),
+            endpoint: DeviceRegistryDedup.normalizedEndpoint(ip: device.ip, port: device.port),
+            lastSeen: device.lastSeen
+        )
+    }
+
+    /// 设备注册表唯一注册收口（发现/反向注册/手动探测/手动添加共用）：
+    /// 新条目入册前先移除被其取代的旧条目（DeviceRegistryDedup 纯策
+    /// 略）——同一物理设备换指纹（重启换证书、HTTP 指纹跨启动漂移）不
+    /// 再堆积离线残余行。取代判据两类：同端点（ip+port 归一化相等）异
+    /// 指纹无条件取代；同复合键（alias|model|type）且旧条目已过在线窗
+    /// 取代（在线窗内的同名同型号兄弟设备保留）。入册动作本身维持原
+    /// 语义：同 id 即原位更新（didSet 触发持久化与定时器重排）。
+    private func registerDevice(_ device: Device) {
+        let incoming = registryEntry(for: device)
+        let existing = devices.values
+            .filter { $0.id != device.id }
+            .map(registryEntry)
+        let superseded = DeviceRegistryDedup.supersededIDs(
+            existing: existing,
+            incoming: incoming,
+            onlineTimeout: deviceOnlineTimeout,
+            now: Date()
+        )
+        if !superseded.isEmpty {
+            for id in superseded {
+                devices.removeValue(forKey: id)
+            }
+            logTransfer("🧹 Registry dedup: [\(device.alias)] (\(shortFingerprint(device.id))) superseded \(superseded.count) stale fingerprint entr\(superseded.count == 1 ? "y" : "ies")")
+        }
+        devices[device.id] = device
+    }
+
     func saveDevices() {
         if let data = try? JSONEncoder().encode(devices) {
             UserDefaults.standard.set(data, forKey: "saved_devices")
@@ -1879,6 +1929,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 )
                 cleanedDevices[id] = cleanedDevice
             }
+            // 装载收敛（同设备去重的治本收尾）：历史版本堆积的换指纹残
+            // 余（同端点或同复合键的离线旧条目）在装载时按注册收口同一
+            // 策略一次性收敛为最新一条，不再回流菜单。此时运行时配置
+            // （手动对端）尚未装载，收敛不依赖手动对端事实；配置装载后
+            // 的物化链路按既有语义重建手动行。
+            let survivors = DeviceRegistryDedup.survivorIDs(
+                entries: cleanedDevices.values.map(registryEntry),
+                onlineTimeout: deviceOnlineTimeout,
+                now: Date()
+            )
+            cleanedDevices = cleanedDevices.filter { survivors.contains($0.key) }
             self.devices = cleanedDevices
             mergeKnownDiscoveryHosts(cleanedDevices.values.map(\.ip))
         }
@@ -2998,7 +3059,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                         expectedFingerprint: peer.fingerprint,
                         timeout: 3
                     )
-                    devices[device.id] = device
+                    registerDevice(device)
                     if peer.id != device.id || peer.fingerprint == nil {
                         runtimeConfiguration.manualPeers.removeAll {
                             $0.id == peer.id
@@ -3018,7 +3079,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                     logTransfer("✅ Manual peer probe [\(reason)]: \(device.alias) at \(device.ip):\(device.port)")
                 } catch {
                     let fallback = manualDevice(for: peer, lastSeen: .distantPast)
-                    devices[fallback.id] = fallback
+                    registerDevice(fallback)
                     logTransfer("⚠️ Manual peer probe [\(reason)] failed for \(peer.address):\(peer.port): \(error.localizedDescription)")
                 }
             }
@@ -4510,7 +4571,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                     self.removeLocalDeviceFromDiscoveryState(matching: self.fingerprint)
                     return
                 }
-                self.devices[device.id] = device
+                self.registerDevice(device)
                 self.recordConsoleActivity(
                     title: "Device reachable",
                     detail: "\(device.alias) · \(device.ip)",
@@ -4862,7 +4923,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                     || previousDevice?.download != device.download
                 
                 // Update device state (important for heartbeat/lastSeen)
-                self.devices[device.id] = device
+                self.registerDevice(device)
                 self.recordKnownDiscoveryHost(device.ip)
                 
                 // Only rebuild UI when the device is new or its reachable endpoint changed.
@@ -6669,34 +6730,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
     }
 
+    /// 信任指纹撤回单一实现 revokeTrustedFingerprint（撤回发生时持久化
+    /// +设置窗刷新+「Device trust revoked」控制台行）已在本类承担撤信
+    /// 全链，手动对端移除与显式移除设备直接复用，不再各留一份 removeAll
+    /// 抄写。PIN 记忆不涉——对端删除后其记忆转孤儿条目（dim+offline、
+    /// 用户自行 Clear）是设计语义；附近发现设备的信任不涉——自然离线
+    /// 不清信任（信任跨离线持久）。
     private func removeManualPeer(id: String) {
         guard let peer = runtimeConfiguration.manualPeers.first(where: { $0.id == id }) else { return }
         let device = manualDevice(for: peer)
         runtimeConfiguration.manualPeers.removeAll { $0.id == id }
-        // 删除手动设备=该设备显式移除：其信任指纹联动清除（与
-        // setPeerTrusted/revokeTrustedFingerprint 同一归一化匹配形
-        // 态），受信任设备区不再残留孤儿信任行。联动范围刻意收窄：
-        // PIN 记忆不清——对端删除后其记忆转孤儿条目（dim+offline、
-        // 用户自行 Clear）是设计语义；附近发现设备的信任不涉——自然
-        // 离线不清信任（信任跨离线持久）；无指纹占位形态（manual:
-        // 前缀）与信任指纹（十六进制）永不相等，removeAll 天然无操作。
-        let trustedCountBefore = runtimeConfiguration.trustedPeerFingerprints.count
-        runtimeConfiguration.trustedPeerFingerprints.removeAll {
-            DiscoveryIdentity.fingerprintsMatch($0, device.id)
-        }
-        let didRevokeTrustedFingerprint = runtimeConfiguration.trustedPeerFingerprints.count != trustedCountBefore
+        // 删除手动设备=该设备显式移除：其信任指纹联动清除，受信任设备
+        // 区不再残留孤儿信任行；无指纹占位形态（manual: 前缀）与信任指
+        // 纹（十六进制）永不相等，撤回天然无操作。
+        revokeTrustedFingerprint(device.id)
         persistRuntimeConfiguration()
         devices.removeValue(forKey: device.id)
         materializeManualPeers()
         refreshSettingsWindowIfNeeded()
-        if didRevokeTrustedFingerprint {
-            recordConsoleActivity(
-                title: "Device trust revoked",
-                detail: "ID \(shortFingerprint(device.id))",
-                symbolName: "shield.slash",
-                tone: .neutral
-            )
-        }
     }
 
     private enum DestinationKind {
@@ -7051,7 +7102,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
                 }
                 runtimeConfiguration.manualPeers.append(peer)
                 persistRuntimeConfiguration()
-                devices[device.id] = device
+                registerDevice(device)
                 selectedDeviceGroupKey = deviceGroupKey(for: device)
                 discoveryService.updatePreferredProbeHosts(prioritizedDiscoveryHosts())
                 recordConsoleActivity(
@@ -7425,6 +7476,57 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         // 3. Update UI
         updateMenu()
         saveDevices()
+    }
+
+    /// 显式移除设备（菜单设备行子菜单「移除设备」入口，actionKey 解码
+    /// 出条目指纹）：注册表条目整档移除，行随重建消失——与忘记设备（只
+    /// 清记忆、行保留可再发现）语义互补。设备在线与否不设限（用户显式
+    /// 动作）。
+    func removeDeviceEntry(actionKey: String) {
+        let decoded = decodeSelectionActionKey(actionKey)
+        guard let deviceId = decoded.deviceId, let device = devices[deviceId] else {
+            logTransfer("⚠️ Device removal ignored: action key [\(actionKey)] does not resolve to a registry entry.")
+            return
+        }
+        removeDeviceEntry(device)
+    }
+
+    /// 条目级移除链：条目自身先移除（点击行的指纹即注册表键）；信任撤
+    /// 回双保险——条目自身指纹与匹配手动对端的物化指纹（探测换证后二
+    /// 者可异形）都撤，显式移除=撤回信任，设备重新上线时按未信任流程
+    /// 重新建立；匹配已配置手动对端时再走 removeManualPeer 整档语义
+    /// （配置档移除+物化指纹撤信+物化条目清理）。组记忆（收藏/历史/本
+    /// 地别名）与多选键只在组内无残余条目时清理——多候选复合组的其余
+    /// 候选仍占用该组键；多选集合摘键后空集即无发送目标（与广播行取消
+    /// 勾选同语义）。PIN 记忆不涉（与手动对端移除同语义，条目删除后转
+    /// 孤儿行由用户自行 Clear）。
+    func removeDeviceEntry(_ device: Device) {
+        let groupKey = deviceGroupKey(for: device)
+        devices.removeValue(forKey: device.id)
+        revokeTrustedFingerprint(device.id)
+        if let manualPeer = configuredManualPeer(for: device) {
+            removeManualPeer(id: manualPeer.id)
+        }
+
+        let groupStillPresent = devices.values.contains { deviceGroupKey(for: $0) == groupKey }
+        if !groupStillPresent {
+            var currentHistory = historyDeviceGroupKeys
+            currentHistory.remove(groupKey)
+            historyDeviceGroupKeys = currentHistory
+            runtimeConfiguration.favoriteDevices.removeAll { $0 == groupKey }
+            runtimeConfiguration.deviceAliases.removeValue(forKey: groupKey)
+            persistRuntimeConfiguration()
+            selectedDeviceGroupKeys.remove(groupKey)
+        }
+
+        recordConsoleActivity(
+            title: "Device removed",
+            detail: "\(device.alias) · \(device.ip)",
+            symbolName: "trash",
+            tone: .neutral
+        )
+        updateMenu()
+        refreshSettingsWindowIfNeeded()
     }
     
     /// 外部终止信号（SIGTERM/SIGINT）的 quit 行兜底：换版脚本 pkill
