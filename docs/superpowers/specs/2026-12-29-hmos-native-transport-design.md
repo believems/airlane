@@ -269,6 +269,8 @@ TLS 会话需要 libssl（SSL_CTX/SSL_accept/SSL_connect）。现有归档只取
 | `chunkProvide` | (reqId, data: ArrayBuffer) → boolean | 桥喂档数据供给——返回 true＝受理入窗／false＝信用窗满拒绝（ArkTS 须停推，待 `exchangeFlowCredit` 事件续推；§5.4 反压双向契约） |
 | `cancelExchange` | (reqId) → void | 出站取消（关连接，outcome 按取消收尾） |
 | `setDebugLog` | (enabled) → void | 日志事件开关 |
+| `discoveryAnnounce` | （占位——签名留待发现层批定稿） | BD9 预留方法位（§3.5：发现层暂留 ArkTS 不随本批下沉，后续组播面若出病症可平移、不动桥契约）；本批方法表仅占位 |
+| `discoveryRecv` | （占位——签名留待发现层批定稿） | 同上——组播接收平移位 |
 
 注（决策超时单源）：60s 决策超时唯一源在 C++（对齐现状「超时单源在服务器」纪律，`awaitDecisionOutcome` 语义平移为 native 定时器）。ArkTS 决策桥回传走 `respondControl`＋`registerSession`；C++ 计时到点未收到回传即回 403＋发 `decisionTimeout` 事件（ArkTS 侧 onDeclined 入史 decision_timeout）。ArkTS UI 侧 60s 收尾兜底计时器保留（呈现面收口，非第二协议源——现状同构）。
 
@@ -382,7 +384,7 @@ HttpServerSubset.ets 全部 10 个导出符号（a414a6e 基线）逐个归宿�
 | 2 入站切换 | TransportGlue＋NativeServerGlue 接线（AppHost serverStart 走桥） | LocalUnit 全绿（glue 桩测试新增）；模拟器收发冒烟；真机矩阵·收向全绿 |
 | 3 出站切换 | exchange/exchangeUpload 接线（executor 装配切桥）＋读源归一＋兜底桥喂＋register 探测接线（setRegisterProbe 切底座 exchange，§3.2） | LocalUnit 全绿；真机矩阵·发向全绿 |
 | 4 矩阵验收 | §10 全矩阵＋回退开关双向验证 | 尾损停摆事件归零判定；开关切 netstack 路可用 |
-| 5 拆除 | 旧路退役，**纯函数迁址先行**（§6.1 迁址清单：HttpServerSubset 六符号迁 HttpWire、ExchangeOutcome 迁独立件、ServerGate.test/四方消费面 import 改指——迁址子任务完成零悬空后才删源件）→删 HttpServerSubset/TlsOutboundClient/ChunkedFraming/HttpResponseReader 及其 test 四组八件（ChunkedFraming/HttpResponseReader 拆卸后主代码零消费者——Web 分享域走 parseHttpRequest CL 定长面，唯一消费方即被拆的入站/出站两件；test 件随主件退役，最终形态纪律零残留）；InboundUploadStream/Staging/DeviceStagingEnv 保用归 Web 分享域；TransportBridge fake 留测试面；开关退役 | LocalUnit 全绿（ServerGate.test 迁址改指后同绿）＋assembleHap 0 错＋真机冒烟 |
+| 5 拆除 | 旧路退役，**纯函数迁址先行**（§6.1 迁址清单：HttpServerSubset 六符号迁 HttpWire、ExchangeOutcome 迁独立件、ServerGate.test/四方消费面 import 改指——迁址子任务完成零悬空后才删源件）→删 HttpServerSubset/TlsOutboundClient/ChunkedFraming/HttpResponseReader 四主件＋两 test 件（ChunkedFraming/HttpResponseReader 拆卸后主代码零消费者——Web 分享域走 parseHttpRequest CL 定长面，唯一消费方即被拆的入站/出站两件；两 test 件随主件退役；ServerGate.test 拆分留档不删，最终形态纪律零残留）；InboundUploadStream/Staging/DeviceStagingEnv 保用归 Web 分享域；TransportBridge fake 留测试面；开关退役 | LocalUnit 全绿（ServerGate.test 迁址改指后同绿）＋assembleHap 0 错＋真机冒烟 |
 
 ### 7.3 逃生通道（BD8）
 
@@ -454,7 +456,7 @@ HttpServerSubset.ets 全部 10 个导出符号（a414a6e 基线）逐个归宿�
 | 1 | vendored OpenSSL 扩档 libssl.a 双 abi＋README 回写 | cpp/third_party/openssl | — |
 | 2 | trans_core 纯逻辑（framer/staging/limits/event_queue）＋host 单测 | cpp/transport/trans_core | — |
 | 3 | NAPI 壳（TSF 队列＋控制面方法＋d.ts）＋TransportBridge 纯接口＋FakeTransportBridge | cpp/transport/napi_glue.cpp、ets/netstack/TransportBridge.ets | 2 |
-| 4 | trans_net（listener/session/outbound/keepalive＋NetSyscall 接口化注入面，§8.1）＋.so 成链 | cpp/transport/trans_net | 1、2 |
+| 4 | trans_net（listener/session/outbound/keepalive＋NetSyscall 接口化注入面，§8.1）＋.so 成链 | cpp/transport/trans_net | 1、2、3 |
 | 5 | TransportGlue（控制面路由粘合）＋LocalUnit 用例 | ets/netstack/TransportGlue.ets | 3 |
 | 6 | 入站切换：AppHost serverStart 按 transportStack 键选装配＋NativeServerGlue | ets/ui/AppHost.ets、ets/netstack/ | 4、5 |
 | 7 | 出站切换：executor 装配切桥＋读源归一＋兜底桥喂（含 chunkProvide 反压接线）＋**register 探测切换**（AppHost setRegisterProbe 注入闭包切底座 exchange 通用方法，§3.2——不后置，1.0 全解决口径） | ets/ui/AppHost.ets、ets/netstack/ | 6 |
