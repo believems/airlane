@@ -45,9 +45,10 @@ export class RevealGateway implements RevealFace {
       target.path : fileUri.getUriFromPath(target.path);
     const type: string = target.fileType !== '' ? target.fileType : '*/*';
     const isMedia: boolean = type.startsWith('image/') || type.startsWith('video/');
+    const isMediaUri: boolean = target.path.startsWith(MEDIA_URI_PREFIX);
     if (isMedia) {
       // 通道一：相册定位（媒体库 URI 原样承载；沙箱路径以 fileUri 形态预案跳转）
-      const albumUri: string = target.path.startsWith(MEDIA_URI_PREFIX) ? target.path : fileUriValue;
+      const albumUri: string = isMediaUri ? target.path : fileUriValue;
       try {
         const want: Want = {
           action: ACTION_VIEW_DATA,
@@ -59,7 +60,13 @@ export class RevealGateway implements RevealFace {
         this.log(`揭示相册定位通道打开 type=${type}`);
         return 'opened';
       } catch (err) {
-        this.log(`揭示相册定位通道失败（${(err as Error).message}），降级打开文件通道`);
+        this.log(`揭示相册定位通道失败（${(err as Error).message}）`);
+      }
+      if (isMediaUri) {
+        // media URI 仅相册通道——文件管理器不可解析，跳过通道二/三防假成功，
+        // 如实返 unavailable 由 revealHistoryEntry 回落 sourcePath 重走乙批链
+        this.log('媒体库 URI 相册通道不可用，回落源路径揭示链');
+        return 'unavailable';
       }
     }
     // 通道二：打开文件（隐式 Want viewData+fileUri）

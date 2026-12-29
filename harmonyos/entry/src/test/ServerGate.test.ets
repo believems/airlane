@@ -1,18 +1,23 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { INBOUND_SESSION_IDLE_TIMEOUT_SECS, inboundSessionExpired, awaitDecisionOutcome,
   uploadFailureNotice, UploadFailureNotice, sanitizeLogPath, requestLogLine,
-  declinedReasonForAuthorization } from '../main/ets/netstack/HttpServerSubset';
+  declinedReasonForAuthorization, connectionLostNeedsFailure,
+  uploadStallFailFastDue, UploadStallInputs, stallProbeTerminalReason } from '../main/ets/netstack/HttpServerSubset';
+import { UPLOAD_STALL_FAIL_FAST_MS, uploadFeedStalled } from '../main/ets/core/transfer/InboundUploadStream';
 import { V2_API_PREFIX } from '../main/ets/netstack/HttpWire';
 import { AuthorizationDecision, AuthorizationResult, AcceptedFile } from '../main/ets/policy/IncomingTransferHandler';
 
 /**
- * 服务器门纯函数单测：会话空闲过期判定边界（300s 钉值）/upload 失败通知判定矩阵
- * （completed×sha256 两态+oversize+error，error reason 透传）/AWAIT 决策竞态单源
- * （resolver 先到/超时先到/null/reject 四路径，异常不外溢）/请求日志 PIN 脱敏
- * （sanitizeLogPath 多形态+日志行单源零 PIN 值）/拒绝入史判定单源
- * （仅 REJECT 产 declined，安全预检与空接受集不入史）。会话生命周期双钩与
- * 摘表通知时序为服务器运行面行为（TLSSocketServer host 不可实例），落点经接收
- * 协调器容错测试与引擎装配链测试钉闭环，设备壳行为挂 emulator/真机验。
+ * 服务器门纯函数单测：会话空闲过期判定边界（300s 钉值，锚=最后活动时刻）/
+ * upload 失败通知判定矩阵（completed×sha256 两态+oversize+error，error reason
+ * 透传）/收尾异常终态形态（500+settle_error）/连接断开需终态失败判定矩阵
+ * （未收尾+会话在表才 failed）/upload 停摆 15s 快速失败判定矩阵（触发四守卫
+ * +写活写死终态分族）/AWAIT 决策竞态单源（resolver 先到/超时先到/
+ * null/reject 四路径，异常不外溢）/请求日志 PIN 脱敏（sanitizeLogPath 多形态+
+ * 日志行单源零 PIN 值）/拒绝入史判定单源（仅 REJECT 产 declined，安全预检与
+ * 空接受集不入史）。会话生命周期双钩与摘表通知时序为服务器运行面行为
+ * （TLSSocketServer host 不可实例），落点经接收协调器容错测试与引擎装配链
+ * 测试钉闭环，设备壳行为挂 emulator/真机验。
  */
 function acceptResult(): AuthorizationResult {
   const files: AcceptedFile[] = [
@@ -31,7 +36,7 @@ export default function serverGateTest() {
       // 299999ms 未过期 / 300000ms 恰过期（>= 边界）
       expect(inboundSessionExpired(0, 299999)).assertFalse();
       expect(inboundSessionExpired(0, 300000)).assertTrue();
-      // 非零锚点同型：now-accepted 差值判定
+      // 非零锚点同型（锚=最后活动时刻，喂入刷新）：now-lastActivity 差值判定
       expect(inboundSessionExpired(1000, 300999)).assertFalse();
       expect(inboundSessionExpired(1000, 301000)).assertTrue();
     });
@@ -65,6 +70,129 @@ export default function serverGateTest() {
       expect(errorFalse.statusCode).assertEqual(500);
       expect(errorFalse.notifyFailed).assertTrue();
       expect(errorFalse.reason).assertEqual('io exception');
+    });
+
+    it('settleException_errorNoticeTerminal500', 0, () => {
+      // settleUpload 收尾同步段异常的终态形态（catch 消费 error 分档）：
+      // 500+必通知，reason=settle_error——吞没通道封口后的固定终态
+      const notice: UploadFailureNotice = uploadFailureNotice('error', false, 'settle_error');
+      expect(notice.statusCode).assertEqual(500);
+      expect(notice.notifyFailed).assertTrue();
+      expect(notice.reason).assertEqual('settle_error');
+    });
+
+    it('connectionLost_matrix', 0, () => {
+      // 连接断开需终态失败判定：未收尾+会话在表才 failed（connection_lost）；
+      // 已收尾（终态/响应已走）/无会话登记幂等零动作
+      expect(connectionLostNeedsFailure(false, 'sid', true)).assertTrue();
+      expect(connectionLostNeedsFailure(true, 'sid', true)).assertFalse();
+      expect(connectionLostNeedsFailure(false, '', true)).assertFalse();
+      expect(connectionLostNeedsFailure(false, 'sid', false)).assertFalse();
+      expect(connectionLostNeedsFailure(true, '', false)).assertFalse();
+    });
+
+    it('uploadStallFailFastDue_triggerMatrix', 0, () => {
+      // 触发（netstack 尾损竞态形态）：在途未收尾+会话在表+定长未收满
+      // （written 差额＝尾损 8192B 刻度）+链内停摆 ≥15s——四守卫全过
+      const stalled: UploadStallInputs = {
+        uploadSettled: false,
+        sessionId: 'sid',
+        sessionPresent: true,
+        written: 52420608,
+        expectedSize: 52428800,
+        lastActivityAtMs: 1000,
+        nowMs: 1000 + UPLOAD_STALL_FAIL_FAST_MS
+      };
+      expect(uploadStallFailFastDue(stalled)).assertTrue();
+      // 守卫一：已收尾（settle/probe/close 先行）幂等跳过
+      const settled: UploadStallInputs = {
+        uploadSettled: true,
+        sessionId: 'sid',
+        sessionPresent: true,
+        written: 52420608,
+        expectedSize: 52428800,
+        lastActivityAtMs: 1000,
+        nowMs: 16000
+      };
+      expect(uploadStallFailFastDue(settled)).assertFalse();
+      // 守卫二：无会话登记/会话已摘表（cancel/失败/完成终态先行）跳过
+      const noSession: UploadStallInputs = {
+        uploadSettled: false,
+        sessionId: '',
+        sessionPresent: false,
+        written: 52420608,
+        expectedSize: 52428800,
+        lastActivityAtMs: 1000,
+        nowMs: 16000
+      };
+      expect(uploadStallFailFastDue(noSession)).assertFalse();
+      const removedSession: UploadStallInputs = {
+        uploadSettled: false,
+        sessionId: 'sid',
+        sessionPresent: false,
+        written: 52420608,
+        expectedSize: 52428800,
+        lastActivityAtMs: 1000,
+        nowMs: 16000
+      };
+      expect(uploadStallFailFastDue(removedSession)).assertFalse();
+      // 守卫三：定长已收满（fsync/摘要/rename 收尾窗）非停摆不误触——
+      // 15s 停摆同时满足也零动作（正常流零扰动）
+      const finishing: UploadStallInputs = {
+        uploadSettled: false,
+        sessionId: 'sid',
+        sessionPresent: true,
+        written: 52428800,
+        expectedSize: 52428800,
+        lastActivityAtMs: 1000,
+        nowMs: 16000
+      };
+      expect(uploadStallFailFastDue(finishing)).assertFalse();
+      // 守卫四：链内推进新鲜（慢速传输持续推进刷新锚）不误杀
+      const slowTransfer: UploadStallInputs = {
+        uploadSettled: false,
+        sessionId: 'sid',
+        sessionPresent: true,
+        written: 26214400,
+        expectedSize: 52428800,
+        lastActivityAtMs: 15000,
+        nowMs: 16000
+      };
+      expect(uploadStallFailFastDue(slowTransfer)).assertFalse();
+      // 15s 边界：14999ms 不触发 / 15000ms 恰触发
+      const justUnder: UploadStallInputs = {
+        uploadSettled: false,
+        sessionId: 'sid',
+        sessionPresent: true,
+        written: 52420608,
+        expectedSize: 52428800,
+        lastActivityAtMs: 1000,
+        nowMs: 1000 + UPLOAD_STALL_FAIL_FAST_MS - 1
+      };
+      expect(uploadStallFailFastDue(justUnder)).assertFalse();
+      // 判定锚复用 uploadFeedStalled 单源（差值判定）
+      expect(uploadFeedStalled(1000, 15999)).assertFalse();
+      expect(uploadFeedStalled(1000, 16000)).assertTrue();
+    });
+
+    it('stallFailFast_probeOutcomeForms', 0, () => {
+      // 写活（响应写成功）＝读死写活确诊：reason=upload_stalled＋500 族终态
+      // 形态（settle_error 同族——uploadFailureNotice error 档必通知必 500，
+      // reason 透传）——sender 立即收失败信号可重发
+      const writeAliveReason: string = stallProbeTerminalReason(true);
+      expect(writeAliveReason).assertEqual('upload_stalled');
+      const notice: UploadFailureNotice = uploadFailureNotice('error', false, writeAliveReason);
+      expect(notice.statusCode).assertEqual(500);
+      expect(notice.notifyFailed).assertTrue();
+      expect(notice.reason).assertEqual('upload_stalled');
+      // 写死（响应写抛异常）＝连接全死：reason=connection_lost（既有断连终态
+      // 同族——与 abandonUpload 终态同字符串，写死路径复用既有语义）
+      const writeDeadReason: string = stallProbeTerminalReason(false);
+      expect(writeDeadReason).assertEqual('connection_lost');
+      // 两种终态均在 connectionLostNeedsFailure 守卫面之外由 probe 一次性
+      // 处置（probe 置位 uploadSettled 先于写回，迟到 close 不二次处置）：
+      // 该守卫对已收尾形态恒否——幂等闭环钉
+      expect(connectionLostNeedsFailure(true, 'sid', true)).assertFalse();
     });
 
     it('awaitDecisionOutcome_resolverFirst', 0, async () => {

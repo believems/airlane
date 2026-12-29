@@ -180,7 +180,7 @@ export struct WebSharePage {
       screenshotRules: base.screenshotRules ?? [],
       webShare: base.webShare ?? false,
       webShareToken: '',
-      downloadDirUri: base.downloadDirUri ?? ''
+      publicDownloadUri: base.publicDownloadUri ?? ''
     };
     dispatch.saveSettings(next);
     this.toast($r('app.string.webshare_pin_disabled'));

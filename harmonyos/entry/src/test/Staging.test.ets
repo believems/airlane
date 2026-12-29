@@ -127,6 +127,38 @@ class MemoryStagingEnv implements StagingEnv {
   }
 }
 
+/**
+ * 录 byteOffset 假摘要：记录每次 update 收到的 Uint8Array byteOffset 与内容。
+ * 设备 cryptoFramework md.update 对非零 byteOffset 视图抛异常（真机 upload 首块
+ * 500 根因）——host 以「digest 必收 byteOffset-0 视图」断言钉死 writeChunk 拷贝保护。
+ */
+class RecordingOffsetDigest implements StagingDigest {
+  offsets: number[] = [];
+  contents: number[][] = [];
+
+  async update(data: Uint8Array): Promise<void> {
+    this.offsets.push(data.byteOffset);
+    const bytes: number[] = [];
+    for (let i = 0; i < data.length; i++) {
+      bytes.push(data[i]);
+    }
+    this.contents.push(bytes);
+  }
+
+  async digest(): Promise<Uint8Array> {
+    return new Uint8Array(32);
+  }
+}
+
+class RecordingOffsetEnv implements StagingEnv {
+  fs: MemoryStagingFs = new MemoryStagingFs();
+  digest: RecordingOffsetDigest = new RecordingOffsetDigest();
+
+  createDigest(): StagingDigest {
+    return this.digest;
+  }
+}
+
 /** 与假摘要同口径复算期望 hex（测试独立构造，不经被测代码）。 */
 function fakeSha256Hex(parts: Uint8Array[]): string {
   let sum: number = 0;
@@ -332,6 +364,28 @@ export default function stagingTest() {
       expect(env.fs.exists('/dl/h.txt')).assertTrue();
       expect(env.fs.exists('/dl/h (1).txt')).assertTrue();
       expect(env.fs.exists('/dl/h.txt.part')).assertFalse();
+    });
+
+    it('writeChunk_byteOffsetView_digestGetsZeroOffsetCopy', 0, async () => {
+      // 真机 upload 首块即 500 根因保锚：喂入 byteOffset≠0 视图（subarray 形态，
+      // 同 HttpServerSubset leftover=full.subarray(headerEnd)），digest 必收
+      // byteOffset-0 拷贝且内容一致（cryptoFramework md.update 非零 byteOffset 抛异常）。
+      const env: RecordingOffsetEnv = new RecordingOffsetEnv();
+      const staging: Staging = new Staging(env);
+      await staging.openStaging('/dl', 'v.bin');
+      const backing: Uint8Array = new Uint8Array([9, 9, 1, 2, 3, 4, 9, 9]);
+      const view: Uint8Array = backing.subarray(2, 6); // byteOffset=2, [1,2,3,4]
+      expect(view.byteOffset > 0).assertTrue();
+      await staging.writeChunk(view);
+      expect(env.digest.offsets.length).assertEqual(1);
+      expect(env.digest.offsets[0]).assertEqual(0);
+      expect(env.digest.contents[0].join(',')).assertEqual('1,2,3,4');
+      // 落盘内容亦为视图内容（非底层缓冲全量）
+      const written: ArrayBuffer | undefined = env.fs.files.get('/dl/v.bin.part');
+      expect(written === undefined).assertFalse();
+      if (written !== undefined) {
+        expect(new Uint8Array(written).join(',')).assertEqual('1,2,3,4');
+      }
     });
   });
 }

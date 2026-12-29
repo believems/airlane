@@ -42,14 +42,19 @@ export class EventHub {
 
   /**
    * 引擎级序号单源：每发必 +1（跨会话全局单调），快照分发容忍订阅者
-   * 在回调内退订。
+   * 在回调内退订；逐订阅者 try/catch 隔离——单订阅者回调异常不炸
+   * 其余订阅者与发布路径（异常吞，序号已递增不回退）。
    */
   emit(kind: EventKind, payload: string): void {
     this.sequenceValue += 1;
     const event: EngineEvent = { kind: kind, sequence: this.sequenceValue, payload: payload };
     const snapshot: ((event: EngineEvent) => void)[] = this.subscribers.slice();
     for (const handler of snapshot) {
-      handler(event);
+      try {
+        handler(event);
+      } catch (err) {
+        // 隔离面：单订阅者异常不外溢
+      }
     }
   }
 

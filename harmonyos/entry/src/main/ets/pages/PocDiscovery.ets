@@ -656,8 +656,8 @@ struct PocDiscovery {
   private identityVault: IdentityVault | null = null;
   private registry: PeerRegistry = new PeerRegistry(null, '');
   private multicast: MulticastAnnouncer = new MulticastAnnouncer(
-    (address: string, port: number, own: DeviceInfo): Promise<void> => {
-      return this.registerToPeer(address, port, own);
+    (address: string, port: number, own: DeviceInfo, expectedFingerprint: string): Promise<void> => {
+      return this.registerToPeer(address, port, own, expectedFingerprint);
     },
     (line: string): void => {
       PocLog.append('discovery', line);
@@ -1411,16 +1411,11 @@ struct PocDiscovery {
 
   /**
    * 组播 announce=true 对端的 register 回应（MulticastAnnouncer 注入回调）：
-   * 按地址从设备表取对端指纹供出站比对，经 TLS 出站通道发 POST /register。
+   * 钉扎期望=announce 自述指纹直传（设备表地址反查同地址多记录命中陈旧指纹），
+   * 经 TLS 出站通道发 POST /register。
    */
-  private async registerToPeer(address: string, port: number, own: DeviceInfo): Promise<void> {
-    let expectedFp: string = '';
-    for (const peer of this.registry.snapshot()) {
-      if (peer.address === address) {
-        expectedFp = peer.info.fingerprint;
-        break;
-      }
-    }
+  private async registerToPeer(address: string, port: number, own: DeviceInfo,
+    expectedFp: string): Promise<void> {
     const result: ExchangeOutcome = await this.outbound.register(address, port, own, expectedFp);
     if (!result.ok) {
       PocLog.append('discovery', `回 register 失败 → ${address}:${port}: ${result.errorText}`);
@@ -1496,8 +1491,8 @@ struct PocDiscovery {
       null);
     this.previewOutbound = outbound;
     const announcer: MulticastAnnouncer = new MulticastAnnouncer(
-      (address: string, port: number, own: DeviceInfo): Promise<void> => {
-        return this.previewRegisterToPeer(address, port, own);
+      (address: string, port: number, own: DeviceInfo, expectedFingerprint: string): Promise<void> => {
+        return this.previewRegisterToPeer(address, port, own, expectedFingerprint);
       },
       (line: string): void => {
         PocLog.append('preview-discovery', line);
@@ -1554,18 +1549,12 @@ struct PocDiscovery {
     PocLog.append('preview', `预览引擎就绪 status=${engine.status()} error=${engine.getSnapshot().runtimeError}`);
   }
 
-  /** 预览组播 register 回应（按地址取对端指纹供 E2 自比）。 */
-  private async previewRegisterToPeer(address: string, port: number, own: DeviceInfo): Promise<void> {
+  /** 预览组播 register 回应（钉扎期望=announce 自述指纹直传）。 */
+  private async previewRegisterToPeer(address: string, port: number, own: DeviceInfo,
+    expectedFp: string): Promise<void> {
     const outbound: TlsOutboundClient | null = this.previewOutbound;
     if (outbound === null) {
       return;
-    }
-    let expectedFp: string = '';
-    for (const peer of this.previewRegistry.snapshot()) {
-      if (peer.address === address) {
-        expectedFp = peer.info.fingerprint;
-        break;
-      }
     }
     const result: ExchangeOutcome = await outbound.register(address, port, own, expectedFp);
     if (!result.ok) {
@@ -1852,17 +1841,17 @@ struct PocDiscovery {
       screenshotRules: base.screenshotRules ?? [],
       webShare: true,
       webShareToken: 'abcd2345',
-      downloadDirUri: base.downloadDirUri ?? ''
+      publicDownloadUri: base.publicDownloadUri ?? ''
     };
     dispatch.saveSettings(next);
     PocLog.append('preview', 'Web 分享开态种子注入（令牌测试桩，值不入日志）');
   }
 
   /**
-   * 授权目录 URI 种子（开发验证面）：预览引擎设置 downloadDirUri 测试桩
-   * （S03 下载目录行授权名+待激活+副行渲染验证面；预览引擎无 downloadDir 件，
-   * 点按重激活 refreshDownloadDirActivation 件 null→false 回沙箱兜底提示）。
-   * 真实 DocumentViewPicker 选取完成态挂真机实证。种子入口仅存自检台域。
+   * 停机坪存档 URI 种子（开发验证面）：预览引擎设置 publicDownloadUri 测试桩
+   * （S03 落地目录行目录名+待激活副行渲染验证面；预览引擎无 publicDir 件，
+   * 激活态如实呈现待前台激活）。真实 DOWNLOAD 模式静默取目录挂真机/模拟器
+   * 实证。种子入口仅存自检台域。
    */
   private seedDownloadDir(): void {
     const dispatch: AppDispatch | null = this.previewDispatch;
@@ -1886,7 +1875,7 @@ struct PocDiscovery {
       screenshotRules: base.screenshotRules ?? [],
       webShare: base.webShare ?? false,
       webShareToken: base.webShareToken ?? '',
-      downloadDirUri: 'file://docs/storage/Users/currentUser/Download'
+      publicDownloadUri: 'file://docs/storage/Users/currentUser/Download/com.believems.hmos.airlane'
     };
     dispatch.saveSettings(next);
     PocLog.append('preview', '授权目录 URI 种子注入（测试桩，未激活态）');

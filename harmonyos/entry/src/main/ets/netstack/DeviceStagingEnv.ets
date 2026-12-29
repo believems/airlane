@@ -39,7 +39,27 @@ class FileIoStagingFs implements StagingFs {
   }
 
   rename(from: string, to: string): void {
-    fs.renameSync(from, to);
+    // 公共下载目录（停机坪）rename 拒绝窗消解（模拟器实证：save(DOWNLOAD) 于
+    // 当前进程内重取目录后的窗口期 renameSync 被拒，稳态 rename 恒过）：save(DOWNLOAD)
+    // 于当前进程内（重）取目录后的窗口期 renameSync 被拒 Permission denied
+    // （稳态 rename 恒过），copyFileSync+unlinkSync 全程可用——fast path
+    // renameSync 稳态零变化，拒绝窗内回退 copy+unlink 全功能等价落盘。
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (err) {
+      // rename 被拒走 copy+unlink 回退
+    }
+    try {
+      fs.copyFileSync(from, to);
+    } catch (copyErr) {
+      throw new Error(`staging rename 回退拷贝失败: ${(copyErr as Error).message}`);
+    }
+    try {
+      fs.unlinkSync(from);
+    } catch (unlinkErr) {
+      // 删源失败不阻断（.part 残件留置，终态已落公共目录）
+    }
   }
 
   unlink(path: string): void {

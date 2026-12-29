@@ -17,12 +17,27 @@ export const CREATE_PEER_TABLE_SQL: string =
 export const CREATE_HISTORY_TABLE_SQL: string =
   `CREATE TABLE IF NOT EXISTS ${HISTORY_TABLE} (direction TEXT NOT NULL, peer_fingerprint TEXT NOT NULL, ` +
   'peer_alias TEXT NOT NULL, file_name TEXT NOT NULL, size INTEGER NOT NULL, finished_at_ms INTEGER NOT NULL, ' +
-  'terminal_state TEXT NOT NULL, reason TEXT NOT NULL, source_path TEXT, file_type TEXT)';
+  'terminal_state TEXT NOT NULL, reason TEXT NOT NULL, source_path TEXT, file_type TEXT, ' +
+  'gallery_uri TEXT, gallery_pending INTEGER, gallery_keep_copy INTEGER, file_id TEXT)';
 
 /** 列序单源：行值数组与列名按序 zip（peerRowValues/historyRowValues 同序）。 */
 export const PEER_COLUMNS: string[] = ['fingerprint', 'note_alias', 'manual', 'address', 'port'];
 export const HISTORY_COLUMNS: string[] = ['direction', 'peer_fingerprint', 'peer_alias', 'file_name',
-  'size', 'finished_at_ms', 'terminal_state', 'reason', 'source_path', 'file_type'];
+  'size', 'finished_at_ms', 'terminal_state', 'reason', 'source_path', 'file_type',
+  'gallery_uri', 'gallery_pending', 'gallery_keep_copy', 'file_id'];
+
+/**
+ * 历史表列类型单源（列迁移 ALTER 类型随列定义）：gallery_pending/gallery_keep_copy
+ * 布尔以 INTEGER 承载（1/0），其余 TEXT。新装建表 DDL 与存量库 ALTER 同型，
+ * 读回 numberOf/stringOf 口径一致（迁移零 UPDATE 回填，存量行 NULL 读回缺省）。
+ */
+export function historyColumnType(column: string): string {
+  if (column === 'gallery_pending' || column === 'gallery_keep_copy' ||
+    column === 'size' || column === 'finished_at_ms') {
+    return 'INTEGER';
+  }
+  return 'TEXT';
+}
 
 /**
  * 历史表列迁移清单（ALTER TABLE 驱动单源）：已含列排除；空输入=全量新建
@@ -107,6 +122,10 @@ export function historyRecordFromRow(row: Record<string, relationalStore.ValueTy
   const reasonValue: string | null = stringOf(row, 'reason');
   const sourcePathValue: string | null = stringOf(row, 'source_path');
   const fileTypeValue: string | null = stringOf(row, 'file_type');
+  const galleryUriValue: string | null = stringOf(row, 'gallery_uri');
+  const galleryPendingValue: number | null = numberOf(row, 'gallery_pending');
+  const galleryKeepCopyValue: number | null = numberOf(row, 'gallery_keep_copy');
+  const fileIdValue: string | null = stringOf(row, 'file_id');
   const record: HistoryEntryRecord = {
     direction: direction,
     peerFingerprint: peerFingerprint,
@@ -117,16 +136,22 @@ export function historyRecordFromRow(row: Record<string, relationalStore.ValueTy
     terminalState: terminalState,
     reason: reasonValue !== null ? reasonValue : '',
     sourcePath: sourcePathValue !== null ? sourcePathValue : '',
-    fileType: fileTypeValue !== null ? fileTypeValue : ''
+    fileType: fileTypeValue !== null ? fileTypeValue : '',
+    galleryUri: galleryUriValue !== null ? galleryUriValue : '',
+    galleryPending: galleryPendingValue !== null && galleryPendingValue !== 0,
+    galleryKeepCopy: galleryKeepCopyValue !== null && galleryKeepCopyValue !== 0,
+    fileId: fileIdValue !== null ? fileIdValue : ''
   };
   return record;
 }
 
-/** 历史记录→行值（列序 HISTORY_COLUMNS，十字段全量；可选字段缺省 ''）。 */
+/** 历史记录→行值（列序 HISTORY_COLUMNS 十四字段全量；可选字段缺省 ''/0）。 */
 export function historyRowValues(record: HistoryEntryRecord): (string | number)[] {
   return [record.direction, record.peerFingerprint, record.peerAlias, record.fileName,
     record.size, record.finishedAtMs, record.terminalState, record.reason,
-    record.sourcePath ?? '', record.fileType ?? ''];
+    record.sourcePath ?? '', record.fileType ?? '',
+    record.galleryUri ?? '', record.galleryPending ? 1 : 0, record.galleryKeepCopy ? 1 : 0,
+    record.fileId ?? ''];
 }
 
 /** 列名+行值 zip 为 RDB 写入桶（insert/update 消费）。 */

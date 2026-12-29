@@ -1,14 +1,61 @@
 /**
- * S01 设备首页 ViewModel：多选态/手动添加探测编排/本机改名动作/下拉刷新
- * 快照重建（D10：registry 快照重建，online 阈值判定随快照投影即时刷新）。
+ * S01 设备首页 ViewModel：多选态/手动添加探测编排/离线对端单点重探（引擎
+ * probePeer seam，单飞重入忽略）/本机改名动作/真下拉刷新（dispatch.rescan
+ * 主动重扫——announce burst＋发现事件驱动快照链，转圈有界：动作 Promise 与
+ * 2.5s 上限竞态，重入忽略；收尾快照重建 online 阈值重投影，settled 抬序由
+ * 引擎侧发，VM 零 hub 依赖）。
  * 判定逻辑落本文件纯函数（host 可验）；装饰类仅持 @Trace UI 状态与转发，
- * 引擎依赖经方法入参注入（构造零依赖，页面 @Local 持有）。
+ * 引擎依赖经方法入参注入（计时面可选构造注入，缺省系统计时器——页面
+ * @Local 零参持有，host 假时钟可推竞态）。
  */
 import { AppViewModel } from '../AppModels';
 import { AppDispatch } from './AppDispatch';
 import { PeerView, SettingsSnapshot } from '../../runtime/Snapshot';
 import { ManualPeerOutcome } from '../../runtime/EngineRuntime';
 import { defaultSettings } from '../../store/SettingsStore';
+
+/** 下拉转圈上限（ms）：动作 Promise 迟于此即收尾（迟到发现经正常事件链呈现）。 */
+export const REFRESH_MAX_MS = 2500;
+
+/** 刷新计时面（host 假时钟注入契约：schedule 登记/cancel 撤销，id 句柄）。 */
+export interface RefreshTimer {
+  schedule: (callback: () => void, ms: number) => number;
+  cancel: (id: number) => void;
+}
+
+/** 系统计时器缺省实现（页面零参构造消费）。 */
+const systemRefreshTimer: RefreshTimer = {
+  schedule: (callback: () => void, ms: number): number => {
+    return setTimeout(callback, ms);
+  },
+  cancel: (id: number): void => {
+    clearTimeout(id);
+  }
+};
+
+/**
+ * 刷新收尾竞态单源（纯函数 host 可验）：动作 Promise 与上限计时竞态，
+ * 先到先收尾恰一次（上限收尾撤销在途动作的等待语义——动作迟到完成不再
+ * 二次收尾）；动作异常亦收尾（转圈不卡死，重扫失败不阻断 UI）。
+ */
+export function refreshSettle(action: Promise<void>, capMs: number, timer: RefreshTimer): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => {
+    let settled: boolean = false;
+    let timerId: number = -1;
+    const finish: () => void = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timerId >= 0) {
+        timer.cancel(timerId);
+      }
+      resolve();
+    };
+    timerId = timer.schedule(finish, capMs);
+    action.then(finish, finish);
+  });
+}
 
 /**
  * S01 排序单源（A 稿：收藏置顶，其余按发现序；离线沉底）：在线/离线两分区
@@ -75,6 +122,12 @@ export class HomeViewModel {
   @Trace renameVisible: boolean = false;
   @Trace refreshing: boolean = false;
   @Trace manualBusy: boolean = false;
+  @Trace probeBusy: boolean = false;
+  private timer: RefreshTimer;
+
+  constructor(timer: RefreshTimer | null = null) {
+    this.timer = timer !== null ? timer : systemRefreshTimer;
+  }
 
   enterMultiSelect(): void {
     this.multiSelect = true;
@@ -107,15 +160,28 @@ export class HomeViewModel {
   }
 
   /**
-   * D10 下拉刷新=快照重建：getSnapshot 即时重建（online 阈值判定随投影刷新），
-   * applySnapshot stale 守卫保 R1（迟到/同序快照丢弃不覆盖）。
+   * 真下拉刷新（下拉/空态重扫/头部刷新三入口同源）：重入忽略（转圈在途
+   * 再触发不叠发）→dispatch.rescan 主动重扫（announce burst＋发现事件或
+   * 短 grace，引擎侧收尾发 settled 抬序）→与 2.5s 上限竞态收尾→快照重建
+   * （online 阈值重投影；settled 抬序使同序重建过 stale 守卫，R1 不破）。
+   * 上限收尾后迟到发现经正常事件链呈现；转圈单向显式 true/false（异步
+   * 跨 tick，Refresh 壳渲染真实时长）。
    */
-  refresh(model: AppViewModel, dispatch: AppDispatch | null): void {
+  async refresh(model: AppViewModel, dispatch: AppDispatch | null): Promise<void> {
+    if (this.refreshing) {
+      return;
+    }
     this.refreshing = true;
     if (dispatch !== null) {
-      model.applySnapshot(dispatch.getSnapshot());
+      try {
+        await refreshSettle(dispatch.rescan(), REFRESH_MAX_MS, this.timer);
+        model.applySnapshot(dispatch.getSnapshot());
+      } finally {
+        this.refreshing = false;
+      }
+    } else {
+      this.refreshing = false;
     }
-    this.refreshing = false;
   }
 
   openManual(): void {
@@ -124,6 +190,25 @@ export class HomeViewModel {
 
   closeManual(): void {
     this.manualVisible = false;
+  }
+
+  /**
+   * 离线对端单点重探（S01 离线行点击实动作）：既有单播探测 seam（引擎
+   * probePeer——成功 registry upsert 复通+事件刷新，备注保留）；重入忽略
+   * （单飞在途不叠发）；dispatch 缺席返回 null（零动作）。成功/失败呈现
+   * （Toast/卡片复通）由页面承担。
+   */
+  async probePeer(dispatch: AppDispatch | null, address: string, port: number,
+    fingerprint: string): Promise<ManualPeerOutcome | null> {
+    if (dispatch === null || this.probeBusy) {
+      return null;
+    }
+    this.probeBusy = true;
+    try {
+      return await dispatch.probePeer(address, port, fingerprint);
+    } finally {
+      this.probeBusy = false;
+    }
   }
 
   /**
@@ -143,6 +228,13 @@ export class HomeViewModel {
       this.manualVisible = false;
     }
     return outcome;
+  }
+
+  /** 左滑删除转发（彻底忘记）：确认对话框与 Toast 呈现由页面承担。 */
+  forgetPeer(dispatch: AppDispatch | null, fingerprint: string): void {
+    if (dispatch !== null) {
+      dispatch.forgetPeer(fingerprint);
+    }
   }
 
   /** 本机改名（A 稿 5.4 本机场景）：设置档持久，announce 别名随快照联动。 */

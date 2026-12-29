@@ -91,10 +91,16 @@ export interface SettingsSnapshot {
   webShare?: boolean;
   /** Web 分享口令令牌（''=口令关；非空=口令开，链接携 /t/<token>；日志一律脱敏 /t/<redacted>）。 */
   webShareToken?: string;
-  /** 授权下载目录 URI（''=沙箱兜底 filesDir/Download/AirLane）。 */
-  downloadDirUri?: string;
+  /** 停机坪存档目录 URI（DOWNLOAD 模式自带持久化授权；''=未取到待前台确保，沙箱兜底 filesDir/Download/AirLane；探针失效清键自愈）。 */
+  publicDownloadUri?: string;
   /** 外观三档（默认 system 跟随系统；消费侧 ?? 'system' 兜底）。 */
   appearance?: AppearanceSetting;
+  /** 图库自动保存开关（默认 true；关＝纯下载形态，beginSession 快照入会话）。 */
+  galleryAutoSave?: boolean;
+  /** 下载副本保留开关（默认 true＝双落；关＝媒体图库成功后后置清理副本，仅入图库）。 */
+  galleryKeepDownloadCopy?: boolean;
+  /** 图库权限已请求持久标记（默认 false；重启不重弹，权限三态机消费）。 */
+  galleryPermissionRequested?: boolean;
 }
 
 export interface AppSnapshot {

@@ -1,9 +1,10 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { EngineRuntime, EngineParts, EngineHooks, DecisionResolver, RuntimeStatus,
-  ManualPeerOutcome, WebShareToggleOutcome, DownloadDirPickOutcome, DownloadDirState } from '../main/ets/runtime/EngineRuntime';
+  ManualPeerOutcome, WebShareToggleOutcome, DownloadDirState } from '../main/ets/runtime/EngineRuntime';
 import { WebShareControlFace } from '../main/ets/netstack/WebShareServer';
 import { WEB_PIN_ALPHABET, WEB_TOKEN_LENGTH } from '../main/ets/runtime/WebShareLogic';
-import { AppSnapshot, BatchView, PeerView, mergeSnapshot, staleSnapshot, resolvedAlias } from '../main/ets/runtime/Snapshot';
+import { AppSnapshot, BatchView, PeerView, mergeSnapshot, staleSnapshot, resolvedAlias,
+  PEER_ONLINE_TIMEOUT_MS } from '../main/ets/runtime/Snapshot';
 import { ReceiveCoordinator } from '../main/ets/runtime/ReceiveCoordinator';
 import { OutboundCoordinator, SessionPinSlot, PinPromptOutcome } from '../main/ets/runtime/OutboundCoordinator';
 import { HistoryStore } from '../main/ets/store/HistoryStore';
@@ -30,10 +31,53 @@ import { SettingsSnapshot } from '../main/ets/runtime/Snapshot';
 import { ClipboardTextImport } from '../main/ets/runtime/ClipboardSync';
 import { ScreenshotHit, ScreenshotWatchFace } from '../main/ets/netstack/ScreenshotWatcher';
 import { RevealFace, RevealOutcome, RevealTarget } from '../main/ets/netstack/RevealGateway';
-import { DownloadDirFace } from '../main/ets/netstack/DownloadDirGateway';
+import { PublicDirFace, PublicDirOutcome } from '../main/ets/netstack/PublicDownloadGateway';
+import { GallerySaveFace, GallerySaveOutcome, GalleryPhotoType, GallerySaveContext } from '../main/ets/runtime/GallerySavePlan';
 
 class FakeClock {
   nowMs: number = 0;
+}
+
+/** 受控 fake 机库件：授权/保存/格式可观测可配置（host 钉编排流，设备壳真机/模拟器）。 */
+class FakeGalleryFace implements GallerySaveFace {
+  granted: boolean = true;
+  /** 懒申请结果覆写（null=回落 granted 态）：钉「申请授予→重出计划即存」流。 */
+  ensureResult: boolean | null = null;
+  ensureCalls: number = 0;
+  saveCalls: string[] = [];
+  /** 逐次保存语境（缺省归 persistent-permission）：钉 SaveButton/自动两路语境接线。 */
+  saveContexts: string[] = [];
+  saveOk: boolean = true;
+  savePermissionDenied: boolean = false;
+  formats: string[] = [];
+
+  async ensurePermission(): Promise<boolean> {
+    this.ensureCalls += 1;
+    if (this.ensureResult !== null) {
+      return this.ensureResult;
+    }
+    return this.granted;
+  }
+
+  async isGranted(): Promise<boolean> {
+    return this.granted;
+  }
+
+  async saveToGallery(sourcePath: string, fileName: string, photoType: GalleryPhotoType,
+    context?: GallerySaveContext): Promise<GallerySaveOutcome> {
+    this.saveCalls.push(sourcePath);
+    this.saveContexts.push(context ?? 'persistent-permission');
+    if (this.saveOk) {
+      const ok: GallerySaveOutcome = { ok: true, galleryUri: `file://media/Photo/1/${fileName}`, reason: '', permissionDenied: false };
+      return ok;
+    }
+    const failed: GallerySaveOutcome = { ok: false, galleryUri: '', reason: 'fake_save_failed', permissionDenied: this.savePermissionDenied };
+    return failed;
+  }
+
+  async supportedFormats(): Promise<string[]> {
+    return this.formats;
+  }
 }
 
 interface PendingStart {
@@ -399,29 +443,72 @@ class FakeRevealFace implements RevealFace {
   }
 }
 
-/** fake 授权目录网关：pick 结果/activate 结果可注入，activate 调用 uri 逐次记录。 */
-class FakeDownloadDirFace implements DownloadDirFace {
-  pickResult: string | null = null;
-  activateResult: boolean = true;
-  activateThrows: boolean = false;
-  activateCalls: string[] = [];
+/**
+ * fake 停机坪网关：ensureDir（存档直用/静默取目录）/probeWritable 结果可注入，
+ * 调用逐次记录；迁移算子（listNames/copyThenUnlink/unlinkFile）以注入名单与
+ * 调用簿记承载——引擎编排流 host 钉死。
+ */
+class FakePublicDirFace implements PublicDirFace {
+  pickUri: string = 'file://docs/storage/Users/currentUser/Download/com.believems.hmos.airlane';
+  ensureOk: boolean = true;
+  ensureThrows: boolean = false;
+  ensureCalls: string[] = [];
+  writableResult: boolean = true;
+  writableThrows: boolean = false;
+  probeCalls: string[] = [];
+  sandboxNames: string[] = [];
+  publicNames: string[] = [];
+  copied: string[] = [];
+  copyFailFrom: string = '';
+  unlinked: string[] = [];
 
-  async pick(): Promise<string | null> {
-    return this.pickResult;
+  async ensureDir(archivedUri: string): Promise<PublicDirOutcome> {
+    this.ensureCalls.push(archivedUri);
+    if (this.ensureThrows) {
+      throw new Error('ensure_io_failed');
+    }
+    if (!this.ensureOk || (archivedUri === '' && this.pickUri === '')) {
+      const fail: PublicDirOutcome = { ok: false, uri: '', path: '' };
+      return fail;
+    }
+    const uri: string = archivedUri !== '' ? archivedUri : this.pickUri;
+    const ok: PublicDirOutcome = { ok: true, uri: uri, path: '/storage/dl-pkg' };
+    return ok;
   }
 
-  async activate(uri: string): Promise<boolean> {
-    this.activateCalls.push(uri);
-    if (this.activateThrows) {
-      throw new Error('persist_permission_failed');
+  async probeWritable(path: string): Promise<boolean> {
+    this.probeCalls.push(path);
+    if (this.writableThrows) {
+      throw new Error('probe_io_failed');
     }
-    return this.activateResult;
+    return this.writableResult;
+  }
+
+  resolvePath(uri: string): string {
+    return '/storage/dl-pkg';
+  }
+
+  listNames(dir: string): string[] {
+    return dir === '/storage/dl-pkg' ? this.publicNames : this.sandboxNames;
+  }
+
+  copyThenUnlink(sourcePath: string, targetPath: string): boolean {
+    if (sourcePath === this.copyFailFrom) {
+      return false;
+    }
+    this.copied.push(`${sourcePath}->${targetPath}`);
+    return true;
+  }
+
+  unlinkFile(path: string): boolean {
+    this.unlinked.push(path);
+    return true;
   }
 }
 
 /**
- * 揭示/授权目录件装配夹具：独立于存量 EngineFixture（存量 fake 构造零改动——
- * Constraint 16），parts 含 reveal/downloadDir 两件；其余件与存量夹具同形。
+ * 揭示/停机坪件装配夹具：独立于存量 EngineFixture（存量 fake 构造零改动——
+ * Constraint 16），parts 含 reveal/publicDir 两件；其余件与存量夹具同形。
  */
 class GatewayFixture {
   clock: FakeClock;
@@ -436,7 +523,7 @@ class GatewayFixture {
   server: CapturedServer;
   hooks: HookState;
   reveal: FakeRevealFace;
-  dir: FakeDownloadDirFace;
+  dir: FakePublicDirFace;
   runtime: EngineRuntime;
 
   constructor() {
@@ -452,7 +539,7 @@ class GatewayFixture {
     this.server = new CapturedServer();
     this.hooks = new HookState();
     this.reveal = new FakeRevealFace();
-    this.dir = new FakeDownloadDirFace();
+    this.dir = new FakePublicDirFace();
     const parts: EngineParts = {
       identity: { certPem: 'cert-pem', keyPem: 'key-pem', fingerprintHex: 'fp-own' },
       announcerStart: (): Promise<void> => {
@@ -475,7 +562,7 @@ class GatewayFixture {
       pinStore: this.pinStore,
       sessionPin: this.sessionPin,
       reveal: this.reveal,
-      downloadDir: this.dir
+      publicDir: this.dir
     };
     const hooks: EngineHooks = {
       incomingDecide: (request: IncomingRequest): Promise<boolean | null> => {
@@ -489,6 +576,98 @@ class GatewayFixture {
     };
     this.runtime = new EngineRuntime(parts, hooks, (): number => this.clock.nowMs);
   }
+}
+
+/**
+ * 图库编排夹具：GatewayFixture 同形＋gallery 件（独立夹具保存量 GatewayFixture 零改动）。
+ * 默认双落（galleryAutoSave/galleryKeepDownloadCopy 开），授予态。
+ */
+class GalleryFixture {
+  clock: FakeClock;
+  hub: EventHub;
+  registry: PeerRegistry;
+  history: RecordingHistoryStore;
+  notes: PeerStore;
+  settings: SettingsStore;
+  pinStore: RecordingPinStore;
+  sessionPin: FakeSessionPin;
+  executor: ControlledExecutor;
+  server: CapturedServer;
+  hooks: HookState;
+  reveal: FakeRevealFace;
+  dir: FakePublicDirFace;
+  gallery: FakeGalleryFace;
+  runtime: EngineRuntime;
+
+  constructor() {
+    this.clock = new FakeClock();
+    this.hub = new EventHub((): number => this.clock.nowMs);
+    this.registry = new PeerRegistry((): number => this.clock.nowMs, 'fp-own');
+    this.history = new RecordingHistoryStore();
+    this.notes = new PeerStore(null);
+    this.settings = new SettingsStore(null);
+    this.pinStore = new RecordingPinStore();
+    this.sessionPin = new FakeSessionPin();
+    this.executor = new ControlledExecutor();
+    this.server = new CapturedServer();
+    this.hooks = new HookState();
+    this.reveal = new FakeRevealFace();
+    this.dir = new FakePublicDirFace();
+    this.gallery = new FakeGalleryFace();
+    const parts: EngineParts = {
+      identity: { certPem: 'cert-pem', keyPem: 'key-pem', fingerprintHex: 'fp-own' },
+      announcerStart: (): Promise<void> => {
+        return Promise.resolve();
+      },
+      serverStart: (resolver: DecisionResolver,
+        established: (sessionId: string, request: IncomingRequest) => void,
+        declined: (request: IncomingRequest, reason: string) => void): Promise<void> => {
+        this.server.resolver = resolver;
+        this.server.established = established;
+        this.server.declined = declined;
+        return Promise.resolve();
+      },
+      executor: this.executor,
+      registry: this.registry,
+      hub: this.hub,
+      history: this.history,
+      notes: this.notes,
+      settings: this.settings,
+      pinStore: this.pinStore,
+      sessionPin: this.sessionPin,
+      reveal: this.reveal,
+      publicDir: this.dir,
+      gallery: this.gallery
+    };
+    const hooks: EngineHooks = {
+      incomingDecide: (request: IncomingRequest): Promise<boolean | null> => {
+        this.hooks.decideCalls += 1;
+        return Promise.resolve(this.hooks.decideResult);
+      },
+      pinPrompt: (targetAlias: string, targetFingerprint: string): Promise<PinPromptOutcome | null> => {
+        this.hooks.promptCalls += 1;
+        return Promise.resolve(null);
+      }
+    };
+    this.runtime = new EngineRuntime(parts, hooks, (): number => this.clock.nowMs);
+  }
+}
+
+/** 媒体收向请求（单图片文件，图库编排消费）。 */
+function makeMediaRequest(): IncomingRequest {
+  const sender: DeviceInfo = makeOwnDeviceInfo('fp-sender', 'SenderModel', false, 'SenderAlias', 53317);
+  const files: FileMetadata[] = [makeFileMetadata('f1', 'a.png', 10, 'image/png', null, null)];
+  const request: IncomingRequest = {
+    sender: sender, remoteAddress: '192.168.1.2', files: files, submittedPin: null
+  };
+  return request;
+}
+
+function mediaSaved(): SavedFileSummary[] {
+  const saved: SavedFileSummary[] = [
+    { fileId: 'f1', fileName: 'a.png', finalPath: '/storage/dl-pkg/a.png', size: 10, sha256Hex: 'aa' }
+  ];
+  return saved;
 }
 
 /** 收向完成历史行构造（揭示消费 sourcePath/fileType 载体）。 */
@@ -667,11 +846,88 @@ async function flush(): Promise<void> {
   }
 }
 
+/** 受控 burst fake：挂起/落定可驱动，调用计数可观测（重扫连发凭证）。 */
+class ControlledBurst {
+  calls: number = 0;
+  hang: boolean = false;
+  private resolvePending: (() => void) | null = null;
+
+  run(): Promise<void> {
+    this.calls += 1;
+    if (!this.hang) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve: () => void): void => {
+      this.resolvePending = resolve;
+    });
+  }
+
+  settle(): void {
+    const resolve: (() => void) | null = this.resolvePending;
+    this.resolvePending = null;
+    if (resolve !== null) {
+      resolve();
+    }
+  }
+}
+
+/**
+ * 重扫装配夹具：announceBurst 可选件注入（withBurst=false 验 ?? null 兜底），
+ * hub 事件全量记录（settled 抬序凭证）；引擎不 start 亦可验 rescan 动作面；
+ * registry 暴露（离线记录种子播种——补出向探测断言面）。
+ */
+class RescanFixture {
+  clock: FakeClock;
+  hub: EventHub;
+  burst: ControlledBurst;
+  registry: PeerRegistry;
+  events: EngineEvent[] = [];
+  runtime: EngineRuntime;
+
+  constructor(withBurst: boolean = true) {
+    this.clock = new FakeClock();
+    this.hub = new EventHub((): number => this.clock.nowMs);
+    this.burst = new ControlledBurst();
+    this.registry = new PeerRegistry((): number => this.clock.nowMs, 'fp-own');
+    const parts: EngineParts = {
+      identity: { certPem: 'cert-pem', keyPem: 'key-pem', fingerprintHex: 'fp-own' },
+      announcerStart: (): Promise<void> => Promise.resolve(),
+      serverStart: (_resolver: DecisionResolver,
+        _established: (sessionId: string, request: IncomingRequest) => void,
+        _declined: (request: IncomingRequest, reason: string) => void): Promise<void> => Promise.resolve(),
+      executor: new ControlledExecutor(),
+      registry: this.registry,
+      hub: this.hub,
+      history: new RecordingHistoryStore(),
+      notes: new PeerStore(null),
+      settings: new SettingsStore(null),
+      pinStore: new RecordingPinStore(),
+      sessionPin: new FakeSessionPin()
+    };
+    if (withBurst) {
+      parts.announceBurst = (): Promise<void> => this.burst.run();
+    }
+    const hooks: EngineHooks = {
+      incomingDecide: (_request: IncomingRequest): Promise<boolean | null> => Promise.resolve(true),
+      pinPrompt: (_targetAlias: string, _targetFingerprint: string): Promise<PinPromptOutcome | null> =>
+        Promise.resolve(null)
+    };
+    this.runtime = new EngineRuntime(parts, hooks, (): number => this.clock.nowMs);
+    this.hub.subscribe((event: EngineEvent): void => {
+      this.events.push(event);
+    });
+  }
+
+  lastEvent(): EngineEvent {
+    return this.events[this.events.length - 1];
+  }
+}
+
 /**
  * 引擎总装配单测：全 fake 件注入——启动链/组播失败容错（emulator 锚）/
  * 会话生命周期双钩+拒绝入史钩装配闭环（C1）/事件驱动快照 refresh 序号守卫（R1）/
  * 终态瞬间快照无空洞（R5/I6）/拒绝与决策超时纯历史（declined 无活跃机器+
- * 每方向 500 剪枝）/PIN 统一缓存门/动作面编排/心跳周期门。
+ * 每方向 500 剪枝）/PIN 统一缓存门/动作面编排/心跳周期门/主动重扫收尾抬序。
  * PIN 值一律占位串，不入断言文本。
  */
 export default function engineRuntimeTest() {
@@ -703,7 +959,7 @@ export default function engineRuntimeTest() {
       expect((settings.screenshotRules ?? []).length).assertEqual(0);
       expect(settings.webShare).assertFalse();
       expect(settings.webShareToken).assertEqual('');
-      expect(settings.downloadDirUri).assertEqual('');
+      expect(settings.publicDownloadUri).assertEqual('');
       fixture.runtime.stop();
     });
 
@@ -983,6 +1239,7 @@ export default function engineRuntimeTest() {
         fingerprintMatches: true,
         statusCode: 200,
         responseText: `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n${deviceInfoToJson(manualPeer)}`,
+        bodyText: deviceInfoToJson(manualPeer),
         errorText: '',
         timedOut: false
       };
@@ -1014,6 +1271,44 @@ export default function engineRuntimeTest() {
       expect(notes.length).assertEqual(1);
       expect(notes[0].manual).assertTrue();
       expect(notes[0].address).assertEqual('192.168.1.8');
+      // register 响应省略 port（Win/LocalSend 形态）→连接端口兜底成功入库，
+      // 不误判 invalid_register_response（port 可选回归守卫）
+      const noPortBody: string = '{"alias":"Admin","version":"2.2","deviceModel":"YOGA14",' +
+        '"deviceType":"desktop","fingerprint":"fp-noport","download":false}';
+      const noPortOutcome: ExchangeOutcome = {
+        ok: true,
+        fingerprintHex: 'fp-noport',
+        fingerprintMatches: true,
+        statusCode: 200,
+        responseText: `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${noPortBody}`,
+        bodyText: noPortBody,
+        errorText: '',
+        timedOut: false
+      };
+      fixture.runtime.setRegisterProbe((address: string, port: number, own: DeviceInfo,
+        expectedFingerprint: string): Promise<ExchangeOutcome> => {
+        return Promise.resolve(noPortOutcome);
+      });
+      const noPort: ManualPeerOutcome = await fixture.runtime.addManualPeer('10.0.2.2', 53318, 'fp-noport');
+      expect(noPort.ok).assertTrue();
+      expect(noPort.errorText).assertEqual('');
+      let noPortView: PeerView | null = null;
+      for (const view of fixture.runtime.listPeers()) {
+        if (view.fingerprint === 'fp-noport') {
+          noPortView = view;
+        }
+      }
+      expect(noPortView !== null).assertTrue();
+      await flush();
+      const noPortNotes: PeerNote[] = await fixture.notes.queryNotes();
+      let noPortNote: PeerNote | null = null;
+      for (const note of noPortNotes) {
+        if (note.fingerprint === 'fp-noport') {
+          noPortNote = note;
+        }
+      }
+      expect(noPortNote !== null).assertTrue();
+      expect((noPortNote as PeerNote).port).assertEqual(53318);
       // err 态：探测失败不入库
       const errOutcome: ExchangeOutcome = {
         ok: false,
@@ -1021,6 +1316,7 @@ export default function engineRuntimeTest() {
         fingerprintMatches: false,
         statusCode: 0,
         responseText: '',
+        bodyText: '',
         errorText: 'connect_timeout',
         timedOut: true
       };
@@ -1442,6 +1738,90 @@ export default function engineRuntimeTest() {
       fixture.runtime.stop();
     });
 
+    it('forgetPeer_tripleClearAndEvent', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      const events: EngineEvent[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event);
+      });
+      const peer: DeviceInfo = makeOwnDeviceInfo('fp-sender', 'SenderModel', false, 'SenderAlias', 53317);
+      fixture.registry.upsert(peer, '192.168.1.2');
+      fixture.runtime.setTrusted('fp-sender', true);
+      fixture.runtime.setFavorite('fp-sender', true);
+      const note: PeerNote = { fingerprint: 'fp-sender', noteAlias: '备注名', manual: true, address: '192.168.1.2', port: 53317 };
+      fixture.runtime.upsertNote(note);
+      fixture.pinStore.save('fp-sender', 'pin-stub');
+      await flush();
+      const seqBefore: number = fixture.hub.lastSequence();
+      fixture.runtime.forgetPeer('fp-sender');
+      // registry 三清（peer＋信任＋收藏内联记录删除）
+      expect(fixture.registry.get('fp-sender')).assertNull();
+      expect(fixture.registry.isTrusted('fp-sender')).assertFalse();
+      expect(fixture.runtime.listPeers().length).assertEqual(0);
+      // PIN 缓存同步清＋delete 调用可观测（值不暴露）
+      expect(fixture.runtime.listPinnedFingerprints().length).assertEqual(0);
+      expect(fixture.pinStore.deleteCalls.indexOf('fp-sender') >= 0).assertTrue();
+      // PEERS_CHANGED 事件＋序号抬升（快照刷新驱动）
+      const removed: EngineEvent[] = events.filter((e: EngineEvent): boolean =>
+        e.kind === EventKind.PEERS_CHANGED && e.payload === 'peer:fp-sender:removed');
+      expect(removed.length).assertEqual(1);
+      expect(fixture.hub.lastSequence() > seqBefore).assertTrue();
+      await flush();
+      // RDB 备注删除（内存形态 queryNotes 凭证）＋快照设备面空
+      const notes: PeerNote[] = await fixture.notes.queryNotes();
+      expect(notes.length).assertEqual(0);
+      expect(fixture.runtime.getSnapshot().peers.length).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('forgetPeer_mixedCaseKeyConvention', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      // 指纹键口径统一（对齐 registry 归一）：备注/对端 PIN 键控面（镜像/RDB/
+      // asset 缓存）写入与删除同走 normalizeKey——任意大小写形态调用三清全达
+      const peer: DeviceInfo = makeOwnDeviceInfo('FP-Mixed', 'SenderModel', false, 'SenderAlias', 53317);
+      fixture.registry.upsert(peer, '192.168.1.2');
+      const note: PeerNote = { fingerprint: 'FP-Mixed', noteAlias: '备注', manual: false, address: '', port: 0 };
+      fixture.runtime.upsertNote(note);
+      fixture.pinStore.save('FP-Mixed', 'pin-stub');
+      await flush();
+      // 小写（归一化形态）调用：三清全达
+      fixture.runtime.forgetPeer('fp-mixed');
+      expect(fixture.registry.get('FP-Mixed')).assertNull();
+      let notes: PeerNote[] = await fixture.notes.queryNotes();
+      expect(notes.length).assertEqual(0);
+      expect(fixture.runtime.listPinnedFingerprints().length).assertEqual(0);
+      // 原样（非归一形态）键调用：同样三清全达（口径与调用形态无关）
+      fixture.runtime.upsertNote(note);
+      fixture.pinStore.save('FP-Mixed', 'pin-stub');
+      await flush();
+      fixture.runtime.forgetPeer('FP-Mixed');
+      notes = await fixture.notes.queryNotes();
+      expect(notes.length).assertEqual(0);
+      expect(fixture.runtime.listPinnedFingerprints().length).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('forgetPeer_activeSessionUninterrupted', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      const peer: DeviceInfo = makeOwnDeviceInfo('fp-sender', 'SenderModel', false, 'SenderAlias', 53317);
+      fixture.registry.upsert(peer, '192.168.1.2');
+      const established: (sessionId: string, request: IncomingRequest) => void = requireEstablished(fixture.server);
+      established('s-live', makeRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      // 忘记不中断活跃会话（接收持 request 拷贝，不引用 registry 记录）
+      fixture.runtime.forgetPeer('fp-sender');
+      handler.onProgress('s-live', 'f1', 50);
+      handler.onCompleted('s-live', savedTwo());
+      const snapshot: AppSnapshot = fixture.runtime.getSnapshot();
+      expect(snapshot.history.length).assertEqual(2);
+      expect(snapshot.history[0].terminalState).assertEqual('completed');
+      expect(snapshot.peers.length).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
     it('terminalSession_cleanedFromCoordinator', 0, async () => {
       const fixture: EngineFixture = new EngineFixture();
       await fixture.runtime.start();
@@ -1456,6 +1836,28 @@ export default function engineRuntimeTest() {
       expect(snapshot.history[0].terminalState).assertEqual('completed');
       expect(snapshot.activeTransfers.length).assertEqual(0);
       expect(handler.machineOf('s-clean')).assertNull();
+      fixture.runtime.stop();
+    });
+
+    it('incomingTerminalFailsDirectRetireWithoutSnapshotSweep', 0, async () => {
+      // 退役脱离 refresh 驱动：onFailed 终态直发退役（onSessionTerminal 钩）——
+      // 不调 getSnapshot 退役通知亦达、协调器条目即释、failed 终态+原因入史
+      // （connection_lost 收尾链落点）
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      const retired: string[] = [];
+      fixture.runtime.onSessionRetired((sessionId: string): void => {
+        retired.push(sessionId);
+      });
+      const established: (sessionId: string, request: IncomingRequest) => void = requireEstablished(fixture.server);
+      established('s-direct', makeRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onFailed('s-direct', 'connection_lost');
+      expect(retired.includes('s-direct')).assertTrue();
+      expect(handler.machineOf('s-direct')).assertNull();
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent[0].terminalState).assertEqual('failed');
+      expect(recent[0].reason).assertEqual('connection_lost');
       fixture.runtime.stop();
     });
 
@@ -2004,117 +2406,774 @@ export default function engineRuntimeTest() {
       plain.runtime.stop();
     });
 
-    it('pickDownloadDir_persistsAndActivates', 0, async () => {
+    it('ensureForegroundPickerActivatesAndPersists', 0, async () => {
       const fixture: GatewayFixture = new GatewayFixture();
       await fixture.runtime.start();
       const events: string[] = [];
       fixture.hub.subscribe((event: EngineEvent): void => {
         events.push(event.payload);
       });
-      const uri: string = 'file://docs/storage/Users/currentUser/Download';
-      fixture.dir.pickResult = uri;
-      fixture.dir.activateResult = true;
-      const outcome: DownloadDirPickOutcome = await fixture.runtime.pickDownloadDir();
-      expect(outcome.ok).assertTrue();
-      expect(outcome.uri).assertEqual(uri);
-      // activate 收选取 URI+settings 持久+stagingRoot 切换（receiveDeps 查询面可见）
-      expect(fixture.dir.activateCalls.length).assertEqual(1);
-      expect(fixture.dir.activateCalls[0]).assertEqual(uri);
-      expect(fixture.runtime.getSnapshot().settings.downloadDirUri).assertEqual(uri);
+      const uri: string = 'file://docs/storage/Users/currentUser/Download/com.believems.hmos.airlane';
+      // 前台时机（allowPicker=true）缺存档→静默 save(DOWNLOAD) 取目录→探针可写→
+      // stagingRoot 切公共真实路径+存档持久（receiveDeps 查询面可见）
+      await fixture.runtime.ensurePublicDownload(true);
+      expect(fixture.dir.ensureCalls.length).assertEqual(1);
+      expect(fixture.dir.ensureCalls[0]).assertEqual('');
+      expect(fixture.dir.probeCalls.length).assertEqual(1);
+      expect(fixture.dir.probeCalls[0]).assertEqual('/storage/dl-pkg');
       const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
-      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual(uri);
-      // S03 行右值数据源（同步查询，不进快照）
+      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual('/storage/dl-pkg');
       const state: DownloadDirState = fixture.runtime.downloadDirState();
       expect(state.uri).assertEqual(uri);
       expect(state.active).assertTrue();
+      expect(fixture.runtime.publicDownloadRoot()).assertEqual('/storage/dl-pkg');
       expect(events).assertContain('config:downloaddir');
       await flush();
-      expect((await fixture.settings.load()).downloadDirUri).assertEqual(uri);
+      expect((await fixture.settings.load()).publicDownloadUri).assertEqual(uri);
       fixture.runtime.stop();
     });
 
-    it('pickDownloadDir_activationFailKeepsSandbox', 0, async () => {
+    it('ensureArchivedUriSkipsPicker', 0, async () => {
       const fixture: GatewayFixture = new GatewayFixture();
-      await fixture.runtime.start();
-      const uri: string = 'file://docs/storage/Users/currentUser/Download';
-      fixture.dir.pickResult = uri;
-      fixture.dir.activateResult = false;
-      const outcome: DownloadDirPickOutcome = await fixture.runtime.pickDownloadDir();
-      // D5 甲：激活失败保持沙箱兜底+ok=false（URI 仍持久——S03 如实呈现未激活态）
-      expect(outcome.ok).assertFalse();
-      expect(outcome.uri).assertEqual(uri);
-      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
-      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual('Download/AirLane');
-      const state: DownloadDirState = fixture.runtime.downloadDirState();
-      expect(state.uri).assertEqual(uri);
-      expect(state.active).assertFalse();
-      await flush();
-      expect((await fixture.settings.load()).downloadDirUri).assertEqual(uri);
-      // 用户取消选取（pick null）→ok=false 空 URI，零 activate 调用
-      fixture.dir.pickResult = null;
-      const cancelled: DownloadDirPickOutcome = await fixture.runtime.pickDownloadDir();
-      expect(cancelled.ok).assertFalse();
-      expect(cancelled.uri).assertEqual('');
-      expect(fixture.dir.activateCalls.length).assertEqual(1);
-      fixture.runtime.stop();
-    });
-
-    it('startActivatesPersistedDir', 0, async () => {
-      const fixture: GatewayFixture = new GatewayFixture();
-      const uri: string = 'file://docs/storage/Users/currentUser/Download';
+      const uri: string = 'file://docs/storage/Users/currentUser/Download/com.believems.hmos.airlane';
       const persisted: SettingsSnapshot = defaultSettings();
-      persisted.downloadDirUri = uri;
+      persisted.publicDownloadUri = uri;
       await fixture.settings.save(persisted);
-      fixture.dir.activateResult = true;
       await fixture.runtime.start();
-      // 启动序重激活：已存 URI→activate→成功 setStagingRoot
-      expect(fixture.dir.activateCalls.length).assertEqual(1);
-      expect(fixture.dir.activateCalls[0]).assertEqual(uri);
+      // 启动序：存档 URI 直用（零 picker 往返——ensureDir 收存档 URI）→探针→切根
+      expect(fixture.dir.ensureCalls.length).assertEqual(1);
+      expect(fixture.dir.ensureCalls[0]).assertEqual(uri);
       const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
-      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual(uri);
+      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual('/storage/dl-pkg');
       expect(fixture.runtime.downloadDirState().active).assertTrue();
       expect(fixture.runtime.status()).assertEqual('running');
       fixture.runtime.stop();
     });
 
-    it('startActivationFailureFallsBackSandbox', 0, async () => {
+    it('ensureStartupWithoutArchiveSuspendsForForeground', 0, async () => {
       const fixture: GatewayFixture = new GatewayFixture();
-      const uri: string = 'file://docs/storage/Users/currentUser/Download';
-      const persisted: SettingsSnapshot = defaultSettings();
-      persisted.downloadDirUri = uri;
-      await fixture.settings.save(persisted);
-      fixture.dir.activateResult = false;
       await fixture.runtime.start();
-      // 重启后 persistPermission 失效：沙箱兜底不静默丢文件+引擎不 error 态
+      // 启动序缺存档（allowPicker=false）→挂起待前台：零 ensureDir 调用，沙箱兜底
+      expect(fixture.dir.ensureCalls.length).assertEqual(0);
       const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
       expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual('Download/AirLane');
       expect(fixture.runtime.downloadDirState().active).assertFalse();
+      expect(fixture.runtime.status()).assertEqual('running');
+      fixture.runtime.stop();
+    });
+
+    it('ensureProbeUnwritableClearsKeySelfHeals', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      await fixture.runtime.start();
+      const events: string[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event.payload);
+      });
+      fixture.dir.writableResult = false;
+      await fixture.runtime.ensurePublicDownload(true);
+      // 探针不可写→沙箱兜底+清存档键自愈（下一前台重取不留永久降级）
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual('Download/AirLane');
+      expect(fixture.runtime.downloadDirState().active).assertFalse();
+      expect(fixture.runtime.publicDownloadRoot()).assertEqual('');
+      // 非跃迁沿（沙箱→沙箱）：零 fallback 事件
+      let firstRoundFallbacks: number = 0;
+      for (const payload of events) {
+        if (payload === 'downloaddir:fallback') {
+          firstRoundFallbacks += 1;
+        }
+      }
+      expect(firstRoundFallbacks).assertEqual(0);
+      expect(events).assertContain('config:downloaddir');
+      await flush();
+      expect((await fixture.settings.load()).publicDownloadUri).assertEqual('');
+      fixture.runtime.stop();
+    });
+
+    it('ensureFallbackEventEmitsOncePerTransitionEdge', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      await fixture.runtime.start();
+      const events: string[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event.payload);
+      });
+      // 首前台激活成功（公共态）
+      await fixture.runtime.ensurePublicDownload(true);
+      expect(fixture.runtime.downloadDirState().active).assertTrue();
+      // 目录失效（公共→沙箱跃迁沿）：fallback 知会恰一次+清键
+      fixture.dir.writableResult = false;
+      await fixture.runtime.ensurePublicDownload(true);
+      let fallbackCount: number = 0;
+      for (const payload of events) {
+        if (payload === 'downloaddir:fallback') {
+          fallbackCount += 1;
+        }
+      }
+      expect(fallbackCount).assertEqual(1);
+      await flush();
+      expect((await fixture.settings.load()).publicDownloadUri).assertEqual('');
+      // 同失败态再 ensure（沙箱→沙箱）：不再重复发 fallback（跃迁沿单发）
+      fixture.dir.ensureOk = false;
+      await fixture.runtime.ensurePublicDownload(true);
+      fallbackCount = 0;
+      for (const payload of events) {
+        if (payload === 'downloaddir:fallback') {
+          fallbackCount += 1;
+        }
+      }
+      expect(fallbackCount).assertEqual(1);
+      expect(fixture.runtime.status()).assertEqual('running');
+      fixture.runtime.stop();
+    });
+
+    it('ensureThrowsStaysSandboxSilently', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      await fixture.runtime.start();
+      fixture.dir.ensureThrows = true;
+      await fixture.runtime.ensurePublicDownload(true);
+      // ensure 异常容错：沙箱兜底（不炸引擎不置 error）+存档键不动
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual('Download/AirLane');
       expect(fixture.runtime.status()).assertEqual('running');
       expect(fixture.runtime.getSnapshot().runtimeError).assertEqual('');
       fixture.runtime.stop();
     });
 
-    it('refreshDownloadDirActivation_reactivatesPersisted', 0, async () => {
-      const fixture: GatewayFixture = new GatewayFixture();
+    it('ensurePartNullKeepsSandboxPermanently', 0, async () => {
+      // 件 null（?? null 双兜底）：ensure 零动作，沙箱兜底恒态
+      const fixture: EngineFixture = new EngineFixture();
       await fixture.runtime.start();
-      const uri: string = 'file://docs/storage/Users/currentUser/Download';
-      const settings: SettingsSnapshot = defaultSettings();
-      settings.downloadDirUri = uri;
-      fixture.runtime.saveSettings(settings);
-      // 重激活成功→stagingRoot 切换+返回 true
-      fixture.dir.activateResult = true;
-      expect(await fixture.runtime.refreshDownloadDirActivation()).assertTrue();
+      await fixture.runtime.ensurePublicDownload(true);
       const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
-      expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual(uri);
-      // 再激活失败→回退沙箱兜底+返回 false（激活态如实复位）
-      fixture.dir.activateResult = false;
-      expect(await fixture.runtime.refreshDownloadDirActivation()).assertFalse();
       expect(handler.stagingPath(makeRequest(), 'f1')).assertEqual('Download/AirLane');
       expect(fixture.runtime.downloadDirState().active).assertFalse();
-      // activate 异常同口径容错（不炸引擎）
-      fixture.dir.activateThrows = true;
-      expect(await fixture.runtime.refreshDownloadDirActivation()).assertFalse();
-      expect(fixture.runtime.status()).assertEqual('running');
+      fixture.runtime.stop();
+    });
+
+    it('ensureMigratesSandboxToPublicWithHistoryRewrite', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      // 沙箱存量三件：两件终态文件+一件 .part 在途半成品（I1 输入排除面）
+      fixture.dir.sandboxNames = ['a.txt', 'b.pdf', 'c.txt.part'];
+      fixture.dir.publicNames = [];
+      // 迁移前入史：sourcePath=沙箱绝对路径（HistoryRecorder 入史口径；start 装载
+      // 持久态镜像读回同源）
+      const r1: HistoryEntryRecord = {
+        direction: 'incoming', peerFingerprint: 'fp-sender', peerAlias: 'SenderAlias',
+        fileName: 'a.txt', size: 10, finishedAtMs: 1000, terminalState: 'completed',
+        reason: '', sourcePath: 'Download/AirLane/a.txt'
+      };
+      const r2: HistoryEntryRecord = {
+        direction: 'incoming', peerFingerprint: 'fp-sender', peerAlias: 'SenderAlias',
+        fileName: 'b.pdf', size: 10, finishedAtMs: 1001, terminalState: 'completed',
+        reason: '', sourcePath: 'Download/AirLane/b.pdf'
+      };
+      const r3: HistoryEntryRecord = {
+        direction: 'incoming', peerFingerprint: 'fp-sender', peerAlias: 'SenderAlias',
+        fileName: 'c.txt', size: 10, finishedAtMs: 1002, terminalState: 'completed',
+        reason: '', sourcePath: 'Download/AirLane/c.txt.part'
+      };
+      await fixture.history.insertEntries([r1, r2, r3]);
+      await fixture.runtime.start();
+      const events: string[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event.payload);
+      });
+      await fixture.runtime.ensurePublicDownload(true);
+      // 激活成功即编排迁移：*.part 排除、逐文件 copyThenUnlink、历史源路径改写
+      expect(fixture.dir.copied.length).assertEqual(2);
+      expect(fixture.dir.copied).assertContain('Download/AirLane/a.txt->/storage/dl-pkg/a.txt');
+      expect(fixture.dir.copied).assertContain('Download/AirLane/b.pdf->/storage/dl-pkg/b.pdf');
+      const eventsJoined: string = events.join('|');
+      expect(eventsJoined.includes('history:migrated')).assertTrue();
+      // 内存镜像同步改写（S02 历史行数据源 getSnapshot 直读断言）
+      const mirror: HistoryEntryRecord[] = fixture.runtime.getSnapshot().history;
+      for (const record of mirror) {
+        if (record.fileName === 'a.txt') {
+          expect(record.sourcePath).assertEqual('/storage/dl-pkg/a.txt');
+        }
+        if (record.fileName === 'c.txt') {
+          expect(record.sourcePath).assertEqual('Download/AirLane/c.txt.part');
+        }
+      }
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      let migratedCount: number = 0;
+      for (const record of recent) {
+        if (record.fileName === 'a.txt') {
+          expect(record.sourcePath).assertEqual('/storage/dl-pkg/a.txt');
+          migratedCount += 1;
+        }
+        if (record.fileName === 'b.pdf') {
+          expect(record.sourcePath).assertEqual('/storage/dl-pkg/b.pdf');
+          migratedCount += 1;
+        }
+        if (record.fileName === 'c.txt') {
+          expect(record.sourcePath).assertEqual('Download/AirLane/c.txt.part');
+          migratedCount += 1;
+        }
+      }
+      expect(migratedCount).assertEqual(3);
+      fixture.runtime.stop();
+    });
+
+    it('ensureMigrationDeferredWhileInboundSessionActive', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      fixture.dir.sandboxNames = ['a.txt'];
+      fixture.dir.publicNames = [];
+      await fixture.runtime.start();
+      // 登记活跃入站会话（established 钩直驱 incomingSessions 表）
+      const established: ((sessionId: string, request: IncomingRequest) => void) | null =
+        fixture.server.established;
+      if (established !== null) {
+        established('session-mig', makeRequest());
+      }
+      await fixture.runtime.ensurePublicDownload(true);
+      // I1 门控：活跃会话在途延后迁移（零 copy 调用，激活本身照常）
+      expect(fixture.dir.copied.length).assertEqual(0);
+      expect(fixture.runtime.publicDownloadRoot()).assertEqual('/storage/dl-pkg');
+      fixture.runtime.stop();
+    });
+
+    it('ensureMigrationConflictRenameAgainstPublicNames', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      fixture.dir.sandboxNames = ['r.txt'];
+      fixture.dir.publicNames = ['r.txt'];
+      await fixture.runtime.start();
+      await fixture.runtime.ensurePublicDownload(true);
+      // 公共已有同名：冲突改名「stem (N).ext」串行递增（makeConflictFreeName 单源）
+      expect(fixture.dir.copied.length).assertEqual(1);
+      expect(fixture.dir.copied[0]).assertEqual('Download/AirLane/r.txt->/storage/dl-pkg/r (1).txt');
+      fixture.runtime.stop();
+    });
+
+    it('ensureMigrationSingleFailureNonBlocking', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      fixture.dir.sandboxNames = ['ok.txt', 'bad.txt'];
+      fixture.dir.publicNames = [];
+      fixture.dir.copyFailFrom = 'Download/AirLane/bad.txt';
+      const badRecord: HistoryEntryRecord = {
+        direction: 'incoming', peerFingerprint: 'fp-sender', peerAlias: 'SenderAlias',
+        fileName: 'bad.txt', size: 10, finishedAtMs: 1000, terminalState: 'completed',
+        reason: '', sourcePath: 'Download/AirLane/bad.txt'
+      };
+      await fixture.history.insertEntries([badRecord]);
+      await fixture.runtime.start();
+      await fixture.runtime.ensurePublicDownload(true);
+      // 单文件失败不阻断批次：ok.txt 照迁；失败项留沙箱（历史源路径不改写）
+      expect(fixture.dir.copied.length).assertEqual(1);
+      expect(fixture.dir.copied[0]).assertEqual('Download/AirLane/ok.txt->/storage/dl-pkg/ok.txt');
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent.length).assertEqual(1);
+      expect(recent[0].sourcePath).assertEqual('Download/AirLane/bad.txt');
+      fixture.runtime.stop();
+    });
+
+    it('ensureMigrationNoopOnEmptySandbox', 0, async () => {
+      const fixture: GatewayFixture = new GatewayFixture();
+      fixture.dir.sandboxNames = [];
+      fixture.dir.publicNames = [];
+      await fixture.runtime.start();
+      await fixture.runtime.ensurePublicDownload(true);
+      // 空沙箱零动作（幂等重入直至清零）
+      expect(fixture.dir.copied.length).assertEqual(0);
+      fixture.runtime.stop();
+    });
+  });
+
+  describe('EngineRescanTest', () => {
+    it('rescan_settledBumpsSequenceAfterGrace', 0, async () => {
+      const fixture: RescanFixture = new RescanFixture();
+      const before: number = fixture.hub.lastSequence();
+      // 无发现事件窗（对端静默）：burst 后短 grace 收尾（真实 500ms 窗）
+      await fixture.runtime.rescan();
+      expect(fixture.burst.calls).assertEqual(1);
+      const last: EngineEvent = fixture.lastEvent();
+      expect(last.kind).assertEqual(EventKind.PEERS_CHANGED);
+      expect(last.payload).assertEqual('peer:rescan:settled');
+      expect(last.sequence > before).assertTrue();
+      // 抬序后快照重建过 stale 守卫（sequence=hub 单源）
+      expect(fixture.runtime.getSnapshot().sequence).assertEqual(fixture.hub.lastSequence());
+    });
+
+    it('rescan_burstNullStillSettles', 0, async () => {
+      // announceBurst 件缺席（?? null 兜底）：零连发仍收尾抬序
+      const fixture: RescanFixture = new RescanFixture(false);
+      const pending: Promise<void> = fixture.runtime.rescan();
+      fixture.hub.emit(EventKind.PEERS_CHANGED, 'peer:fp-x:discovered');
+      await pending;
+      expect(fixture.burst.calls).assertEqual(0);
+      expect(fixture.lastEvent().payload).assertEqual('peer:rescan:settled');
+    });
+
+    it('rescan_discoveryDuringBurstSettles', 0, async () => {
+      const fixture: RescanFixture = new RescanFixture();
+      fixture.burst.hang = true;
+      const pending: Promise<void> = fixture.runtime.rescan();
+      // burst 期间发现事件到达即满足收尾条件（不空等 grace）
+      fixture.hub.emit(EventKind.PEERS_CHANGED, 'peer:fp-x:discovered');
+      fixture.burst.settle();
+      await pending;
+      expect(fixture.burst.calls).assertEqual(1);
+      expect(fixture.lastEvent().payload).assertEqual('peer:rescan:settled');
+    });
+
+    it('rescan_transferProgressDoesNotShortCircuit', 0, async () => {
+      const fixture: RescanFixture = new RescanFixture();
+      fixture.burst.hang = true;
+      const startMs: number = Date.now();
+      const pending: Promise<void> = fixture.runtime.rescan();
+      // 传输进度密集事件不参与收尾判定（事件源限 PEERS_CHANGED）
+      fixture.hub.emit(EventKind.TRANSFER_PROGRESS, 'progress:s1:f1:50');
+      fixture.burst.settle();
+      await pending;
+      // 仅进度事件时走 grace 窗（500ms 下限断言钉住不秒退）
+      expect(Date.now() - startMs >= 400).assertTrue();
+      expect(fixture.lastEvent().payload).assertEqual('peer:rescan:settled');
+    });
+
+    it('rescan_settledDrivesSnapshotRefresh', 0, async () => {
+      const fixture: RescanFixture = new RescanFixture();
+      await fixture.runtime.start();
+      const snapshots: AppSnapshot[] = [];
+      fixture.runtime.onSnapshot((snapshot: AppSnapshot): void => {
+        snapshots.push(snapshot);
+      });
+      const pending: Promise<void> = fixture.runtime.rescan();
+      fixture.hub.emit(EventKind.PEERS_CHANGED, 'peer:fp-x:discovered');
+      await pending;
+      // 微任务级合并 refresh 落定（settled 抬序→快照分发过 stale 守卫）
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(snapshots.length > 0).assertTrue();
+      const last: AppSnapshot = snapshots[snapshots.length - 1];
+      expect(last.sequence).assertEqual(fixture.hub.lastSequence());
+      fixture.runtime.stop();
+    });
+
+    it('rescan_probesOnlyOfflinePeers', 0, async () => {
+      const fixture: RescanFixture = new RescanFixture();
+      // 已存记录两枚：离线（upsert 后时钟前推过 online 阈值）与在线
+      fixture.registry.upsert(makeOwnDeviceInfo('fp-off', 'Box', false, 'OfflinePeer', 53317), '192.168.1.50');
+      fixture.clock.nowMs += PEER_ONLINE_TIMEOUT_MS + 1;
+      fixture.registry.upsert(makeOwnDeviceInfo('fp-on', 'Book', false, 'OnlinePeer', 53317), '192.168.1.51');
+      let probeCalls: string[] = [];
+      fixture.runtime.setRegisterProbe((address: string, port: number, own: DeviceInfo,
+        expectedFingerprint: string): Promise<ExchangeOutcome> => {
+        probeCalls.push(`${address}:${port}:${expectedFingerprint}`);
+        const errOutcome: ExchangeOutcome = {
+          ok: false, fingerprintHex: '', fingerprintMatches: false, statusCode: 0,
+          responseText: '', bodyText: '', errorText: 'connect_timeout', timedOut: true
+        };
+        return Promise.resolve(errOutcome);
+      });
+      await fixture.runtime.rescan();
+      // 组播外补出向探测：仅离线记录被单播重探（在线记录零探测），地址端口指纹对位
+      expect(probeCalls.length).assertEqual(1);
+      expect(probeCalls[0]).assertEqual('192.168.1.50:53317:fp-off');
+      expect(fixture.lastEvent().payload).assertEqual('peer:rescan:settled');
+    });
+
+    it('rescan_probeSuccessRevivesOfflinePeer', 0, async () => {
+      const fixture: RescanFixture = new RescanFixture();
+      fixture.registry.upsert(makeOwnDeviceInfo('fp-off', 'Box', false, 'OfflinePeer', 53317), '192.168.1.50');
+      fixture.clock.nowMs += PEER_ONLINE_TIMEOUT_MS + 1;
+      fixture.runtime.setRegisterProbe((address: string, port: number, own: DeviceInfo,
+        expectedFingerprint: string): Promise<ExchangeOutcome> => {
+        const okPeer: DeviceInfo = makeOwnDeviceInfo('fp-off', 'Box', false, 'OfflinePeer', 53317);
+        const okOutcome: ExchangeOutcome = {
+          ok: true, fingerprintHex: 'fp-off', fingerprintMatches: true, statusCode: 200,
+          responseText: `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n${deviceInfoToJson(okPeer)}`,
+          bodyText: deviceInfoToJson(okPeer), errorText: '', timedOut: false
+        };
+        return Promise.resolve(okOutcome);
+      });
+      await fixture.runtime.rescan();
+      // 探测成功→registry upsert 刷新 lastSeen 复通+PEERS_CHANGED 事件（先于 settled）
+      const views: PeerView[] = fixture.runtime.listPeers();
+      expect(views.length).assertEqual(1);
+      expect(views[0].online).assertTrue();
+      let probeEmitted: boolean = false;
+      for (const event of fixture.events) {
+        if (event.payload === 'peer:fp-off:probe') {
+          probeEmitted = true;
+        }
+      }
+      expect(probeEmitted).assertTrue();
+      // 备注镜像不动（重探与手动添加分档：零 manual note 入库）
+      await flush();
+      expect(views[0].manual).assertFalse();
+    });
+
+    it('probePeer_reachesSinglePeerPreservingNote', 0, async () => {
+      const fixture: RescanFixture = new RescanFixture();
+      fixture.registry.upsert(makeOwnDeviceInfo('fp-off', 'Box', false, 'OfflinePeer', 53317), '192.168.1.50');
+      fixture.clock.nowMs += PEER_ONLINE_TIMEOUT_MS + 1;
+      // 既有备注（别名+非 manual 位）先行入镜像——重探不得触碰
+      fixture.runtime.upsertNote({ fingerprint: 'fp-off', noteAlias: '自定义名', manual: false,
+        address: '192.168.1.50', port: 53317 });
+      let probedAddress: string = '';
+      fixture.runtime.setRegisterProbe((address: string, port: number, own: DeviceInfo,
+        expectedFingerprint: string): Promise<ExchangeOutcome> => {
+        probedAddress = address;
+        const okPeer: DeviceInfo = makeOwnDeviceInfo('fp-off', 'Box', false, 'OfflinePeer', 53317);
+        const okOutcome: ExchangeOutcome = {
+          ok: true, fingerprintHex: 'fp-off', fingerprintMatches: true, statusCode: 200,
+          responseText: `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n${deviceInfoToJson(okPeer)}`,
+          bodyText: deviceInfoToJson(okPeer), errorText: '', timedOut: false
+        };
+        return Promise.resolve(okOutcome);
+      });
+      const outcome: ManualPeerOutcome = await fixture.runtime.probePeer('192.168.1.50', 53317, 'fp-off');
+      expect(outcome.ok).assertTrue();
+      expect(probedAddress).assertEqual('192.168.1.50');
+      const views: PeerView[] = fixture.runtime.listPeers();
+      expect(views.length).assertEqual(1);
+      expect(views[0].online).assertTrue();
+      expect(views[0].noteAlias).assertEqual('自定义名');
+      expect(views[0].manual).assertFalse();
+    });
+
+    it('probePeer_failureKeepsRegistryUntouched', 0, async () => {
+      const fixture: RescanFixture = new RescanFixture();
+      fixture.registry.upsert(makeOwnDeviceInfo('fp-off', 'Box', false, 'OfflinePeer', 53317), '192.168.1.50');
+      fixture.clock.nowMs += PEER_ONLINE_TIMEOUT_MS + 1;
+      const seenBefore: number = fixture.runtime.listPeers()[0].lastSeenMs;
+      fixture.runtime.setRegisterProbe((_address: string, _port: number, _own: DeviceInfo,
+        _expectedFingerprint: string): Promise<ExchangeOutcome> => {
+        return Promise.reject(new Error('outbound_unavailable'));
+      });
+      const outcome: ManualPeerOutcome = await fixture.runtime.probePeer('192.168.1.50', 53317, 'fp-off');
+      // 异常归 outcome（不 reject）：错误文本透传，registry 原样（lastSeen 不动）
+      expect(outcome.ok).assertFalse();
+      expect(outcome.errorText).assertEqual('outbound_unavailable');
+      expect(fixture.runtime.listPeers()[0].lastSeenMs).assertEqual(seenBefore);
+      expect(fixture.events.length).assertEqual(0);
+    });
+
+    it('probePeer_probeUnavailableReportsReason', 0, async () => {
+      const fixture: RescanFixture = new RescanFixture();
+      // 探测件未注入（registerProbe 缺席）：unavailable 归 outcome 不入 registry
+      const outcome: ManualPeerOutcome = await fixture.runtime.probePeer('192.168.1.50', 53317, 'fp-x');
+      expect(outcome.ok).assertFalse();
+      expect(outcome.errorText).assertEqual('register_probe_unavailable');
+      expect(fixture.runtime.listPeers().length).assertEqual(0);
+    });
+
+    it('gallerySink_grantedSaveBackfillsUriNoCleanup', 0, async () => {
+      const fixture: GalleryFixture = new GalleryFixture();
+      await fixture.runtime.start();
+      fixture.runtime.setForeground(true);
+      const events: string[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event.payload);
+      });
+      const established = requireEstablished(fixture.server);
+      established('s-g1', makeMediaRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-g1', mediaSaved());
+      await flush();
+      // 已授→即存，galleryUri 回补＋gallery:saved 事件；默认双落不清副本
+      expect(fixture.gallery.saveCalls.length).assertEqual(1);
+      expect(fixture.gallery.saveCalls[0]).assertEqual('/storage/dl-pkg/a.png');
+      expect(events).assertContain('gallery:saved');
+      expect(fixture.dir.unlinked.length).assertEqual(0);
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent[0].galleryUri).assertEqual('file://media/Photo/1/a.png');
+      expect(recent[0].galleryPending).assertFalse();
+      expect(recent[0].sourcePath).assertEqual('/storage/dl-pkg/a.png');
+      fixture.runtime.stop();
+    });
+
+    it('gallerySink_keepCopyOffCleansAfterBothSettled', 0, async () => {
+      const fixture: GalleryFixture = new GalleryFixture();
+      await fixture.runtime.start();
+      fixture.runtime.setForeground(true);
+      const off: SettingsSnapshot = defaultSettings();
+      off.galleryKeepDownloadCopy = false;
+      fixture.runtime.saveSettings(off);
+      const events: string[] = [];
+      fixture.hub.subscribe((event: EngineEvent): void => {
+        events.push(event.payload);
+      });
+      const established = requireEstablished(fixture.server);
+      established('s-g2', makeMediaRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-g2', mediaSaved());
+      await flush();
+      // 关态：图库成功→双 sink 落定→unlink 副本＋sourcePath 改写 galleryUri
+      expect(fixture.gallery.saveCalls.length).assertEqual(1);
+      expect(fixture.dir.unlinked).assertContain('/storage/dl-pkg/a.png');
+      expect(events).assertContain('history:gallerycleaned');
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent[0].sourcePath).assertEqual('file://media/Photo/1/a.png');
+      expect(recent[0].galleryUri).assertEqual('file://media/Photo/1/a.png');
+      fixture.runtime.stop();
+    });
+
+    it('gallerySink_notGrantedForegroundLazyRequestThenPending', 0, async () => {
+      const fixture: GalleryFixture = new GalleryFixture();
+      fixture.gallery.granted = false;
+      await fixture.runtime.start();
+      fixture.runtime.setForeground(true);
+      const established = requireEstablished(fixture.server);
+      established('s-g3', makeMediaRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-g3', mediaSaved());
+      await flush();
+      // 未请求态 ∧ 前台→懒申请一次（fake 拒）→pending 登记携快照＋置请求标记
+      expect(fixture.gallery.ensureCalls).assertEqual(1);
+      expect(fixture.gallery.saveCalls.length).assertEqual(0);
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent[0].galleryPending).assertTrue();
+      expect(recent[0].galleryKeepCopy).assertTrue();
+      expect((await fixture.settings.load()).galleryPermissionRequested).assertTrue();
+      fixture.runtime.stop();
+    });
+
+    it('gallerySink_nonMediaNoPermissionDialog', 0, async () => {
+      // 先计划后权限：非媒体收向（plan 全 skip）不懒申请——未授未请求态 ∧ 前台
+      // 也不弹权限框（收任意文件即弹的旧形态封口）
+      const fixture: GalleryFixture = new GalleryFixture();
+      fixture.gallery.granted = false;
+      await fixture.runtime.start();
+      fixture.runtime.setForeground(true);
+      const established = requireEstablished(fixture.server);
+      established('s-g6', makeRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-g6', savedTwo());
+      await flush();
+      expect(fixture.gallery.ensureCalls).assertEqual(0);
+      expect(fixture.gallery.saveCalls.length).assertEqual(0);
+      expect((await fixture.settings.load()).galleryPermissionRequested).assertFalse();
+      fixture.runtime.stop();
+    });
+
+    it('gallerySink_grantOnLazyRequestReplansToSave', 0, async () => {
+      // 先计划后权限：未授媒体收向懒申请获授→按现势态重出计划即存（save），
+      // 不落 pending
+      const fixture: GalleryFixture = new GalleryFixture();
+      fixture.gallery.granted = false;
+      fixture.gallery.ensureResult = true;
+      await fixture.runtime.start();
+      fixture.runtime.setForeground(true);
+      const established = requireEstablished(fixture.server);
+      established('s-g7', makeMediaRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-g7', mediaSaved());
+      await flush();
+      expect(fixture.gallery.ensureCalls).assertEqual(1);
+      expect(fixture.gallery.saveCalls.length).assertEqual(1);
+      expect(fixture.gallery.saveCalls[0]).assertEqual('/storage/dl-pkg/a.png');
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent[0].galleryPending).assertFalse();
+      expect(recent[0].galleryUri).assertEqual('file://media/Photo/1/a.png');
+      fixture.runtime.stop();
+    });
+
+    it('gallerySink_deniedNoReRequestPending', 0, async () => {
+      const fixture: GalleryFixture = new GalleryFixture();
+      fixture.gallery.granted = false;
+      await fixture.runtime.start();
+      fixture.runtime.setForeground(true);
+      const denied: SettingsSnapshot = defaultSettings();
+      denied.galleryPermissionRequested = true;
+      fixture.runtime.saveSettings(denied);
+      const established = requireEstablished(fixture.server);
+      established('s-g4', makeMediaRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-g4', mediaSaved());
+      await flush();
+      // 已拒态→不重弹（ensureCalls=0）→pending
+      expect(fixture.gallery.ensureCalls).assertEqual(0);
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent[0].galleryPending).assertTrue();
+      fixture.runtime.stop();
+    });
+
+    it('gallerySink_autoSaveOffNoAction', 0, async () => {
+      const fixture: GalleryFixture = new GalleryFixture();
+      await fixture.runtime.start();
+      fixture.runtime.setForeground(true);
+      const off: SettingsSnapshot = defaultSettings();
+      off.galleryAutoSave = false;
+      fixture.runtime.saveSettings(off);
+      const established = requireEstablished(fixture.server);
+      established('s-g5', makeMediaRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-g5', mediaSaved());
+      await flush();
+      expect(fixture.gallery.saveCalls.length).assertEqual(0);
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent[0].galleryPending ?? false).assertFalse();
+      expect(recent[0].galleryUri ?? '').assertEqual('');
+      fixture.runtime.stop();
+    });
+
+    it('consumeGalleryPending_savesAndCleansBySnapshot', 0, async () => {
+      const fixture: GalleryFixture = new GalleryFixture();
+      await fixture.runtime.start();
+      // 先登记 pending（关态快照 keepCopy=false）：未授前台懒申请拒→pending
+      fixture.gallery.granted = false;
+      fixture.runtime.setForeground(true);
+      const off: SettingsSnapshot = defaultSettings();
+      off.galleryKeepDownloadCopy = false;
+      fixture.runtime.saveSettings(off);
+      let established = requireEstablished(fixture.server);
+      established('s-g6', makeMediaRequest());
+      let handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-g6', mediaSaved());
+      await flush();
+      expect((await fixture.history.queryGalleryPending()).length).assertEqual(1);
+      // 授予后前台补存→按携带快照（keepCopy=false）清理
+      fixture.gallery.granted = true;
+      await fixture.runtime.consumeGalleryPending();
+      await flush();
+      expect(fixture.gallery.saveCalls.length).assertEqual(1);
+      expect(fixture.dir.unlinked).assertContain('/storage/dl-pkg/a.png');
+      expect((await fixture.history.queryGalleryPending()).length).assertEqual(0);
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent[0].galleryUri).assertEqual('file://media/Photo/1/a.png');
+      fixture.runtime.stop();
+    });
+
+    it('consumeGalleryPending_switchOffClearsPending', 0, async () => {
+      const fixture: GalleryFixture = new GalleryFixture();
+      fixture.gallery.granted = false;
+      await fixture.runtime.start();
+      fixture.runtime.setForeground(true);
+      const established = requireEstablished(fixture.server);
+      established('s-g7', makeMediaRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-g7', mediaSaved());
+      await flush();
+      expect((await fixture.history.queryGalleryPending()).length).assertEqual(1);
+      // 图库开关现势关→懒清空不补存
+      const off: SettingsSnapshot = defaultSettings();
+      off.galleryAutoSave = false;
+      fixture.runtime.saveSettings(off);
+      fixture.gallery.granted = true;
+      await fixture.runtime.consumeGalleryPending();
+      expect((await fixture.history.queryGalleryPending()).length).assertEqual(0);
+      expect(fixture.gallery.saveCalls.length).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('consumeGalleryPending_hardErrorClearsPermissionKeeps', 0, async () => {
+      const fixture: GalleryFixture = new GalleryFixture();
+      fixture.gallery.granted = false;
+      await fixture.runtime.start();
+      fixture.runtime.setForeground(true);
+      const established = requireEstablished(fixture.server);
+      established('s-g8', makeMediaRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-g8', mediaSaved());
+      await flush();
+      expect((await fixture.history.queryGalleryPending()).length).assertEqual(1);
+      // 硬错误（permissionDenied=false）→清 pending 落定
+      fixture.gallery.granted = true;
+      fixture.gallery.saveOk = false;
+      fixture.gallery.savePermissionDenied = false;
+      await fixture.runtime.consumeGalleryPending();
+      expect((await fixture.history.queryGalleryPending()).length).assertEqual(0);
+      fixture.runtime.stop();
+    });
+
+    it('saveHistoryEntryToGallery_manualOnlyAddsNoCleanup', 0, async () => {
+      const fixture: GalleryFixture = new GalleryFixture();
+      await fixture.runtime.start();
+      const off: SettingsSnapshot = defaultSettings();
+      off.galleryKeepDownloadCopy = false;
+      fixture.runtime.saveSettings(off);
+      const record: HistoryEntryRecord = {
+        direction: 'incoming', peerFingerprint: 'fp-sender', peerAlias: 'SenderAlias',
+        fileName: 'a.png', size: 10, finishedAtMs: 1000, terminalState: 'completed', reason: '',
+        sourcePath: '/storage/dl-pkg/a.png', fileType: 'image/png', fileId: 'f1'
+      };
+      await fixture.history.insertEntries([record]);
+      const outcome: GallerySaveOutcome = await fixture.runtime.saveHistoryEntryToGallery(record);
+      await flush();
+      expect(outcome.ok).assertTrue();
+      // 手动只增不删：回补 galleryUri，不清副本（即便 keepCopy 关）
+      expect(fixture.dir.unlinked.length).assertEqual(0);
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent[0].galleryUri).assertEqual('file://media/Photo/1/a.png');
+      expect(recent[0].sourcePath).assertEqual('/storage/dl-pkg/a.png');
+      fixture.runtime.stop();
+    });
+
+    it('saveHistoryEntryToGallery_saveButtonContextToFace', 0, async () => {
+      // SaveButton 语境接线：手动保存携 save-button（安全组件短时授权令牌语境）
+      // 入网关——网关据此走 createAssetWithShortTermPermission（语境错配即 401 根因）
+      const fixture: GalleryFixture = new GalleryFixture();
+      await fixture.runtime.start();
+      const record: HistoryEntryRecord = {
+        direction: 'incoming', peerFingerprint: 'fp-sender', peerAlias: 'SenderAlias',
+        fileName: 'a.png', size: 10, finishedAtMs: 1000, terminalState: 'completed', reason: '',
+        sourcePath: '/storage/dl-pkg/a.png', fileType: 'image/png', fileId: 'f1'
+      };
+      await fixture.history.insertEntries([record]);
+      await fixture.runtime.saveHistoryEntryToGallery(record);
+      await flush();
+      expect(fixture.gallery.saveContexts.length).assertEqual(1);
+      expect(fixture.gallery.saveContexts[0]).assertEqual('save-button');
+      fixture.runtime.stop();
+    });
+
+    it('saveHistoryEntryToGallery_failureFallbackOutcomePropagated', 0, async () => {
+      // 失败回落：网关失败 ok=false＋reason 透传出引擎，不回补 galleryUri（手动
+      // 兜底可重试，UI 呈失败 Toast）
+      const fixture: GalleryFixture = new GalleryFixture();
+      await fixture.runtime.start();
+      fixture.gallery.saveOk = false;
+      const record: HistoryEntryRecord = {
+        direction: 'incoming', peerFingerprint: 'fp-sender', peerAlias: 'SenderAlias',
+        fileName: 'a.png', size: 10, finishedAtMs: 1000, terminalState: 'completed', reason: '',
+        sourcePath: '/storage/dl-pkg/a.png', fileType: 'image/png', fileId: 'f1'
+      };
+      await fixture.history.insertEntries([record]);
+      const outcome: GallerySaveOutcome = await fixture.runtime.saveHistoryEntryToGallery(record);
+      await flush();
+      expect(outcome.ok).assertFalse();
+      expect(outcome.reason).assertEqual('fake_save_failed');
+      expect(fixture.gallery.saveContexts[0]).assertEqual('save-button');
+      const recent: HistoryEntryRecord[] = await fixture.history.queryRecent('incoming', 10);
+      expect(recent[0].galleryUri ?? '').assertEqual('');
+      fixture.runtime.stop();
+    });
+
+    it('gallerySink_autoSavePersistentContextDefault', 0, async () => {
+      // 自动保存语境不动钉：接收完成即存缺省 persistent-permission（常驻
+      // WRITE_IMAGEVIDEO 权限语境走普通 createAsset，SaveButton 语境分立零扰动）
+      const fixture: GalleryFixture = new GalleryFixture();
+      await fixture.runtime.start();
+      fixture.runtime.setForeground(true);
+      const established: (sessionId: string, request: IncomingRequest) => void = requireEstablished(fixture.server);
+      established('s-ctx', makeMediaRequest());
+      const handler: ReceiveCoordinator = requireHandler(fixture.runtime);
+      handler.onCompleted('s-ctx', mediaSaved());
+      await flush();
+      expect(fixture.gallery.saveContexts.length).assertEqual(1);
+      expect(fixture.gallery.saveContexts[0]).assertEqual('persistent-permission');
+      fixture.runtime.stop();
+    });
+
+    it('revealHistoryEntry_galleryUriPriorityAndFallback', 0, async () => {
+      const fixture: GalleryFixture = new GalleryFixture();
+      await fixture.runtime.start();
+      const record: HistoryEntryRecord = {
+        direction: 'incoming', peerFingerprint: 'fp-sender', peerAlias: 'SenderAlias',
+        fileName: 'a.png', size: 10, finishedAtMs: 1000, terminalState: 'completed', reason: '',
+        sourcePath: '/storage/dl-pkg/a.png', fileType: 'image/png',
+        galleryUri: 'file://media/Photo/1/a.png'
+      };
+      // galleryUri 优先相册定位
+      const opened: RevealOutcome = await fixture.runtime.revealHistoryEntry(record);
+      expect(opened).assertEqual('opened');
+      expect(fixture.reveal.targets[0].path).assertEqual('file://media/Photo/1/a.png');
+      // 相册通道 unavailable→回落 sourcePath 乙批链（二次揭示先重试相册 targets[1]，再回落 targets[2]）
+      fixture.reveal.outcome = 'unavailable';
+      const fallback: RevealOutcome = await fixture.runtime.revealHistoryEntry(record);
+      expect(fixture.reveal.targets[2].path).assertEqual('/storage/dl-pkg/a.png');
+      expect(fallback).assertEqual('unavailable');
       fixture.runtime.stop();
     });
   });

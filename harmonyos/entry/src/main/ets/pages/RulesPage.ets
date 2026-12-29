@@ -77,7 +77,7 @@ export struct RulesPage {
       screenshotRules: next,
       webShare: base.webShare ?? false,
       webShareToken: base.webShareToken ?? '',
-      downloadDirUri: base.downloadDirUri ?? ''
+      publicDownloadUri: base.publicDownloadUri ?? ''
     };
     dispatch.saveSettings(nextSettings);
   }

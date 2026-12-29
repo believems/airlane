@@ -15,6 +15,8 @@ const TAG = 'AirLane';
  * 判定与覆盖层恢复。系统深浅装配面：onWindowStageCreate 构造后直读
  * config.colorMode 注入（首帧 system 档深浅正确）；onConfigurationUpdate
  * 零过滤转发（触发源多元——语言/字号等同样回调，目的端幂等赋值覆盖无关触发）。
+ * 沉浸式首帧装配：setWindowLayoutFullScreen(true)+系统栏透明底+主窗口句柄
+ * 注入 AppHost（系统栏文字色单 owner 归装配侧，本处只做首帧装配）。
  */
 export default class EntryAbility extends UIAbility {
   private host: AppHost | null = null;
@@ -53,6 +55,24 @@ export default class EntryAbility extends UIAbility {
       }
     }).catch((err: Error): void => {
       hilog.error(DOMAIN, TAG, '引擎装配异常: %{public}s', err.message);
+    });
+    // 沉浸式首帧装配：布局铺全屏（内容延伸至状态栏/导航指示条底下，白边
+    // 根因消除）+系统栏透明底；文字色决策归 AppHost 单 owner（bindMainWindow
+    // 注入窗口句柄，effectiveColorMode 变化经装配侧驱动，本处不持色彩决策）
+    windowStage.getMainWindow().then((win: window.Window): void => {
+      win.setWindowLayoutFullScreen(true).catch((err: Error): void => {
+        hilog.error(DOMAIN, TAG, '沉浸式布局设置失败: %{public}s', err.message);
+      });
+      const transparent: window.SystemBarProperties = {
+        statusBarColor: '#00000000',
+        navigationBarColor: '#00000000'
+      };
+      win.setWindowSystemBarProperties(transparent).catch((err: Error): void => {
+        hilog.error(DOMAIN, TAG, '系统栏透明底设置失败: %{public}s', err.message);
+      });
+      host.bindMainWindow(win);
+    }).catch((err: Error): void => {
+      hilog.error(DOMAIN, TAG, '主窗口获取失败: %{public}s', err.message);
     });
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {

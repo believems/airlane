@@ -1,8 +1,8 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { relationalStore } from '@kit.ArkData';
 import { PeerNote, PEER_COLUMNS, HISTORY_COLUMNS, peerNoteFromRow, peerRowValues,
-  historyRecordFromRow, historyRowValues, historyColumnsToAdd } from '../main/ets/store/StoreSchema';
-import { HistoryStore } from '../main/ets/store/HistoryStore';
+  historyRecordFromRow, historyRowValues, historyColumnsToAdd, historyColumnType } from '../main/ets/store/StoreSchema';
+import { HistoryStore, GalleryStateUpdate } from '../main/ets/store/HistoryStore';
 import { PeerStore } from '../main/ets/store/PeerStore';
 import { SettingsStore, defaultSettings, parseSettings, SettingsSnapshot } from '../main/ets/store/SettingsStore';
 import { AssetPinStore, PinAssetBackend } from '../main/ets/store/AssetPinStore';
@@ -178,13 +178,23 @@ export default function storeMappingTest() {
       expect(restored.fileType).assertEqual('text/plain');
       // 列迁移纯函数：空输入=全量新建（DDL 含全列）返 []
       expect(historyColumnsToAdd([]).length).assertEqual(0);
-      // 八列旧库→缺失清单恰两新列（供 ALTER TABLE，零 UPDATE 回填）
+      // 八列旧库→缺失清单含 source_path/file_type＋gallery 四列（供 ALTER TABLE，零 UPDATE 回填）
       const legacyEight: string[] = ['direction', 'peer_fingerprint', 'peer_alias', 'file_name',
         'size', 'finished_at_ms', 'terminal_state', 'reason'];
       const missing: string[] = historyColumnsToAdd(legacyEight);
-      expect(missing.length).assertEqual(2);
+      expect(missing.length).assertEqual(6);
       expect(missing[0]).assertEqual('source_path');
       expect(missing[1]).assertEqual('file_type');
+      expect(missing).assertContain('gallery_uri');
+      expect(missing).assertContain('gallery_pending');
+      expect(missing).assertContain('gallery_keep_copy');
+      expect(missing).assertContain('file_id');
+      // 十列旧库（gallery 前）→缺失清单恰 gallery 四列
+      const legacyTen: string[] = legacyEight.concat(['source_path', 'file_type']);
+      const galleryMissing: string[] = historyColumnsToAdd(legacyTen);
+      expect(galleryMissing.length).assertEqual(4);
+      expect(galleryMissing).assertContain('gallery_uri');
+      expect(galleryMissing).assertContain('file_id');
       // 部分列→全缺失清单（已含列排除）
       const partial: string[] = historyColumnsToAdd(['direction']);
       expect(partial.length).assertEqual(HISTORY_COLUMNS.length - 1);
@@ -216,6 +226,87 @@ export default function storeMappingTest() {
       expect(nullBack !== null).assertTrue();
       expect((nullBack as HistoryEntryRecord).sourcePath).assertEqual('');
       expect((nullBack as HistoryEntryRecord).fileType).assertEqual('');
+    });
+
+    it('historyRow_galleryFourColumnsRoundtrip', 0, () => {
+      const record: HistoryEntryRecord = {
+        direction: 'incoming',
+        peerFingerprint: 'fp-peer',
+        peerAlias: 'PeerAlias',
+        fileName: 'a.png',
+        size: 42,
+        finishedAtMs: 1700000000000,
+        terminalState: 'completed',
+        reason: '',
+        sourcePath: '/dl/a.png',
+        fileType: 'image/png',
+        galleryUri: 'file://media/Photo/1/a.png',
+        galleryPending: true,
+        galleryKeepCopy: false,
+        fileId: 'f1'
+      };
+      const row: Record<string, relationalStore.ValueType> = rowOf(HISTORY_COLUMNS, historyRowValues(record));
+      const back: HistoryEntryRecord | null = historyRecordFromRow(row);
+      expect(back !== null).assertTrue();
+      const restored: HistoryEntryRecord = back as HistoryEntryRecord;
+      expect(restored.galleryUri).assertEqual('file://media/Photo/1/a.png');
+      expect(restored.galleryPending).assertTrue();
+      expect(restored.galleryKeepCopy).assertFalse();
+      expect(restored.fileId).assertEqual('f1');
+      // 布尔以 INTEGER 1/0 承载
+      expect(row['gallery_pending']).assertEqual(1);
+      expect(row['gallery_keep_copy']).assertEqual(0);
+      // 缺省（存量行 NULL）→ ''/false 闭环
+      const nullRow: Record<string, relationalStore.ValueType> = rowOf(HISTORY_COLUMNS, historyRowValues(record));
+      nullRow['gallery_uri'] = null;
+      nullRow['gallery_pending'] = null;
+      nullRow['gallery_keep_copy'] = null;
+      nullRow['file_id'] = null;
+      const nullBack: HistoryEntryRecord | null = historyRecordFromRow(nullRow);
+      expect(nullBack !== null).assertTrue();
+      expect((nullBack as HistoryEntryRecord).galleryUri).assertEqual('');
+      expect((nullBack as HistoryEntryRecord).galleryPending).assertFalse();
+      expect((nullBack as HistoryEntryRecord).galleryKeepCopy).assertFalse();
+      expect((nullBack as HistoryEntryRecord).fileId).assertEqual('');
+      // 列类型单源：布尔列 INTEGER，余 TEXT
+      expect(historyColumnType('gallery_pending')).assertEqual('INTEGER');
+      expect(historyColumnType('gallery_keep_copy')).assertEqual('INTEGER');
+      expect(historyColumnType('gallery_uri')).assertEqual('TEXT');
+      expect(historyColumnType('file_id')).assertEqual('TEXT');
+    });
+
+    it('historyStore_galleryStatesUpdateQueryClear', 0, async () => {
+      const store: HistoryStore = new HistoryStore(null);
+      const incoming: HistoryEntryRecord = {
+        direction: 'incoming', peerFingerprint: 'fp', peerAlias: 'P', fileName: 'a.png',
+        size: 1, finishedAtMs: 100, terminalState: 'completed', reason: '',
+        sourcePath: '/dl/a.png', fileType: 'image/png', fileId: 'f1'
+      };
+      const outgoing: HistoryEntryRecord = {
+        direction: 'outgoing', peerFingerprint: 'fp', peerAlias: 'P', fileName: 'b.png',
+        size: 1, finishedAtMs: 100, terminalState: 'completed', reason: '',
+        sourcePath: '/dl/a.png', fileType: 'image/png'
+      };
+      await store.insertEntries([incoming, outgoing]);
+      // pending 登记（携 keepCopy 快照）
+      const pendingUpdate: GalleryStateUpdate[] = [{ sourcePath: '/dl/a.png', galleryPending: true, galleryKeepCopy: false }];
+      await store.updateGalleryStates(pendingUpdate);
+      let pending: HistoryEntryRecord[] = await store.queryGalleryPending();
+      expect(pending.length).assertEqual(1);
+      expect(pending[0].direction).assertEqual('incoming');
+      expect(pending[0].galleryKeepCopy).assertFalse();
+      // 回补 galleryUri＋清 pending 同语句
+      const savedUpdate: GalleryStateUpdate[] = [{ sourcePath: '/dl/a.png', galleryUri: 'file://media/Photo/1/a.png', galleryPending: false }];
+      await store.updateGalleryStates(savedUpdate);
+      pending = await store.queryGalleryPending();
+      expect(pending.length).assertEqual(0);
+      const recent: HistoryEntryRecord[] = await store.queryRecent('incoming', 10);
+      expect(recent[0].galleryUri).assertEqual('file://media/Photo/1/a.png');
+      // 再登记→clearGalleryPending 清空
+      await store.updateGalleryStates(pendingUpdate);
+      expect((await store.queryGalleryPending()).length).assertEqual(1);
+      await store.clearGalleryPending();
+      expect((await store.queryGalleryPending()).length).assertEqual(0);
     });
 
     it('parseSettings_nullAndBadJsonFallBack', 0, () => {
@@ -274,7 +365,7 @@ export default function storeMappingTest() {
       expect((settings.screenshotRules ?? []).length).assertEqual(0);
       expect(settings.webShare).assertFalse();
       expect(settings.webShareToken).assertEqual('');
-      expect(settings.downloadDirUri).assertEqual('');
+      expect(settings.publicDownloadUri).assertEqual('');
     });
 
     it('parseSettings_phase4PartialOverride', 0, () => {
@@ -291,7 +382,7 @@ export default function storeMappingTest() {
       expect(settings.screenshotWatch).assertFalse();
       expect(settings.screenshotTarget).assertEqual('');
       expect(settings.webShare).assertFalse();
-      expect(settings.downloadDirUri).assertEqual('');
+      expect(settings.publicDownloadUri).assertEqual('');
     });
 
     it('parseSettings_phase4BadValuesFallBack', 0, () => {
@@ -312,10 +403,10 @@ export default function storeMappingTest() {
       expect(bad.webShare).assertFalse();
       // 目标/URI 合法字符串覆盖（'' 未选态为合法值原样保留）
       const targets: SettingsSnapshot = parseSettings(
-        '{"clipboardTarget":"fp-a","screenshotTarget":"fp-b","downloadDirUri":"file://docs/dir"}');
+        '{"clipboardTarget":"fp-a","screenshotTarget":"fp-b","publicDownloadUri":"file://docs/dir"}');
       expect(targets.clipboardTarget).assertEqual('fp-a');
       expect(targets.screenshotTarget).assertEqual('fp-b');
-      expect(targets.downloadDirUri).assertEqual('file://docs/dir');
+      expect(targets.publicDownloadUri).assertEqual('file://docs/dir');
     });
 
     it('defaultSettings_phase4Values', 0, () => {
@@ -328,7 +419,7 @@ export default function storeMappingTest() {
       expect((settings.screenshotRules ?? []).length).assertEqual(0);
       expect(settings.webShare).assertFalse();
       expect(settings.webShareToken).assertEqual('');
-      expect(settings.downloadDirUri).assertEqual('');
+      expect(settings.publicDownloadUri).assertEqual('');
     });
 
     it('parseSettings_appearanceWhitelist', 0, () => {
@@ -351,7 +442,7 @@ export default function storeMappingTest() {
         '"notifyFail":false,"alias":"存量别名","language":"en_US","clipboardTextSync":false,' +
         '"clipboardImageSync":false,"clipboardTarget":"fp-a","screenshotWatch":true,' +
         '"screenshotTarget":"fp-b","screenshotRules":["S*"],"webShare":true,' +
-        '"webShareToken":"abcd2345","downloadDirUri":"file://docs/dir"}';
+        '"webShareToken":"abcd2345","publicDownloadUri":"file://docs/dir"}';
       const settings: SettingsSnapshot = parseSettings(legacy);
       expect(settings.gate).assertEqual(AccessGate.TRUSTED_ONLY);
       expect(settings.notifyRequest).assertFalse();
@@ -369,7 +460,7 @@ export default function storeMappingTest() {
       expect(rules[0]).assertEqual('S*');
       expect(settings.webShare).assertTrue();
       expect(settings.webShareToken).assertEqual('abcd2345');
-      expect(settings.downloadDirUri).assertEqual('file://docs/dir');
+      expect(settings.publicDownloadUri).assertEqual('file://docs/dir');
       expect(settings.appearance).assertEqual('system');
     });
 

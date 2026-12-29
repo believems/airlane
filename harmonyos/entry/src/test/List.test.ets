@@ -15,6 +15,7 @@ import peerRegistryTest from './PeerRegistry.test';
 import incomingTransferHandlerTest from './IncomingTransferHandler.test';
 import historyPruneTest from './HistoryPrune.test';
 import announceTimingTest from './AnnounceTiming.test';
+import lanNetSelectionTest from './LanNetSelection.test';
 import httpWireTest from './HttpWire.test';
 import prepareUploadRoutingTest from './PrepareUploadRouting.test';
 import outboundWireTest from './OutboundWire.test';
@@ -47,6 +48,12 @@ import tokenTest from './Token.test';
 import appearanceTest from './Appearance.test';
 import identityIssuanceTest from './IdentityIssuance.test';
 import identityVaultTest from './IdentityVault.test';
+import chunkedFramingTest from './ChunkedFraming.test';
+import httpResponseReaderTest from './HttpResponseReader.test';
+import doneCountdownTest from './DoneCountdown.test';
+import liveViewTrackerTest from './LiveViewTracker.test';
+import publicDownloadTest from './PublicDownload.test';
+import gallerySaveTest from './GallerySave.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -66,6 +73,7 @@ export default function testsuite() {
   incomingTransferHandlerTest();
   historyPruneTest();
   announceTimingTest();
+  lanNetSelectionTest();
   httpWireTest();
   prepareUploadRoutingTest();
   outboundWireTest();
@@ -98,4 +106,10 @@ export default function testsuite() {
   appearanceTest();
   identityIssuanceTest();
   identityVaultTest();
+  chunkedFramingTest();
+  httpResponseReaderTest();
+  doneCountdownTest();
+  liveViewTrackerTest();
+  publicDownloadTest();
+  gallerySaveTest();
 }

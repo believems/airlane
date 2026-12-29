@@ -2,7 +2,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import { tokenColor } from '../main/ets/ui/theme/Token';
 
 /**
- * 色彩 token 双值钉值单测：brand 基线值/三双值对钉值/21 名双档非空。
+ * 色彩 token 双值钉值单测：brand 基线值/双值对钉值/22 名双档非空。
  */
 export default function tokenTest() {
   describe('TokenTest', () => {
@@ -19,6 +19,9 @@ export default function tokenTest() {
       expect(tokenColor('overlayButton', 'dark')).assertEqual('#33FFFFFF');
       expect(tokenColor('shadowColor', 'light')).assertEqual('#1A000000');
       expect(tokenColor('shadowColor', 'dark')).assertEqual('#1A000000');
+      // 胶囊玻璃底色（浅色白透/深色深灰透，真机观感校准初值钉住防漂移）
+      expect(tokenColor('floatBarBackground', 'light')).assertEqual('#99FFFFFF');
+      expect(tokenColor('floatBarBackground', 'dark')).assertEqual('#99202224');
     });
 
     it('tokenKnownNames_lightDarkNonEmpty', 0, () => {
@@ -26,8 +29,8 @@ export default function tokenTest() {
         'groupBackground', 'textPrimary', 'textSecondary', 'textTertiary',
         'success', 'successSoft', 'danger', 'dangerSoft', 'warning', 'warningSoft',
         'purple', 'purpleSoft', 'pressed', 'selected',
-        'overlayBackground', 'overlayButton', 'shadowColor'];
-      expect(names.length).assertEqual(21);
+        'overlayBackground', 'overlayButton', 'shadowColor', 'floatBarBackground'];
+      expect(names.length).assertEqual(22);
       for (const name of names) {
         expect(tokenColor(name, 'light') !== '').assertTrue();
         expect(tokenColor(name, 'dark') !== '').assertTrue();

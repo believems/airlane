@@ -1,6 +1,6 @@
 /**
- * 视觉 token 常量层（A 稿 §3 HarmonyOS Design 官方规范落地）：色彩 21 token
- * Light/Dark 双值形、五档圆角、4-8vp 间距栅格、字体层级、页签 48vp、材质五档。
+ * 视觉 token 常量层（A 稿 §3 HarmonyOS Design 官方规范落地）：色彩 22 token
+ * Light/Dark 双值形、五档圆角、4-8vp 间距栅格、字体层级、页签 48vp、材质六档。
  * 本批 Light 基线渲染；暗黑经同名 token 换值（token 函数双值形，Dark 值按
  * 官方暗黑 token 表对齐——雪域灰系官方未公布具体 Dark 值，此处为对齐值）。
  * 组件一律消费本层常量，不私藏色值/圆角/字号。
@@ -52,7 +52,10 @@ const COLOR_TOKENS: Map<string, TokenColorPair> = new Map<string, TokenColorPair
   // 浮层白透次级钮底/组件投影：双档同值（对比语义非主题语义；投影 dark
   // 加深候选 #33000000 属真机校准项）。
   ['overlayButton', { light: '#33FFFFFF', dark: '#33FFFFFF' }],
-  ['shadowColor', { light: '#1A000000', dark: '#1A000000' }]
+  ['shadowColor', { light: '#1A000000', dark: '#1A000000' }],
+  // 悬浮胶囊玻璃底色（浅色白透/深色深灰透，叠 COMPONENT_THICK 模糊呈玻璃
+  // 质感；60% 透明度初值为方向锚，真机观感校准项）。
+  ['floatBarBackground', { light: '#99FFFFFF', dark: '#99202224' }]
 ]);
 
 /** token 函数双值形：按色彩模式取同名 token 值（暗黑同名换值单口）。 */
@@ -148,12 +151,28 @@ export const TAB_ICON_SIZE: number = 24;
 export const TAB_TEXT_SIZE: number = 10;
 
 /**
+ * 悬浮胶囊导航栏规格（BOSS 参考图定标）：左右边距 16/底边距 12（指示条
+ * inset 由根 Stack 避让承接不双计）/高 64（横屏矮视口紧凑兜底 48）/圆角
+ * 高度之半全圆角（由高度派生）。lg 侧边页签不悬浮（TabBarStyle.SIDEBAR）。
+ */
+export const FLOAT_BAR_MARGIN_H: number = 16;
+export const FLOAT_BAR_MARGIN_B: number = 12;
+export const FLOAT_BAR_HEIGHT: number = 64;
+export const FLOAT_BAR_HEIGHT_COMPACT: number = 48;
+
+/**
  * 一多断点与限宽数值单源（A 稿 §9 大屏/折叠一多断点表，官方 sm/md/lg 断点同值）：
  * sm<600vp 单列+底部页签；md 600-840vp Navigation 分栏；lg≥840vp 侧边页签+
  * 全屏流居中限宽。断点枚举直译三分支消费本常量，零第二映射源。
  */
 export const BREAKPOINT_MD: number = 600;
 export const BREAKPOINT_LG: number = 840;
+/**
+ * 矮视口紧凑阈值（vp）：宽断点只描述横向形态，手机横屏虽宽但视口矮
+ * （≈300vp），分栏/侧边页签会留半屏空栏且纵向裁切——矮视口强制 sm 单列
+ * 全宽可滚（紧凑形态），高视口（平板/折叠展开）保持宽断点分栏。
+ */
+export const COMPACT_HEIGHT: number = 480;
 /** 全屏流（S04/S05/S06/S07）md/lg 居中内容列限宽（操作流单列卡片不并排）。 */
 export const FLOW_MAX_WIDTH: number = 600;
 /** lg 侧边页签竖列导航宽度。 */
@@ -180,6 +199,9 @@ export const TOAST_DURATION_MS: number = 2300;
 export const REJECT_BUBBLE_DURATION_MS: number = 5200;
 export const NOTICE_DURATION_MS: number = 4600;
 
+/** S07 完成钮自动回主页倒计时 10s（成功完成态；主动交互即取消）。 */
+export const DONE_COUNTDOWN_SECONDS: number = 10;
+
 /** 改名输入上限 30 字（A 稿 5.4）。 */
 export const RENAME_MAX_LENGTH: number = 30;
 
@@ -193,6 +215,9 @@ export const MATERIAL_TAB_BAR: BlurStyle = BlurStyle.COMPONENT_THIN;
 export const MATERIAL_CAPSULE: BlurStyle = BlurStyle.COMPONENT_ULTRA_THIN;
 export const MATERIAL_DIALOG: BlurStyle = BlurStyle.COMPONENT_THICK;
 export const MATERIAL_SHEET: BlurStyle = BlurStyle.COMPONENT_ULTRA_THICK;
+/** 悬浮胶囊玻璃材质（THICK 档模糊+floatBarBackground 玻璃底色双值对；
+ *  colorMode 随 effectiveColorMode——app 深浅与系统不一致时色温正确）。 */
+export const MATERIAL_FLOAT_BAR: BlurStyle = BlurStyle.COMPONENT_THICK;
 
 /** 遮罩色（覆盖层 scrim：30% 黑，点按行为由各覆盖层规格定义）。 */
 export const SCRIM_COLOR: string = '#4D000000';

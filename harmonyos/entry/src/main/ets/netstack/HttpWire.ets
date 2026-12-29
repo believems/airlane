@@ -17,6 +17,31 @@ export const V2_API_PREFIX = '/api/localsend/v2/';
 // （协议状态码族无 413，族内归 400）
 export const HTTP_BODY_LIMIT_BYTES = 1073741824;
 
+/** BusinessError 兼容形（code 可选，结构化直依不引入 kit——保 host 纯净）。 */
+interface CodedError extends Error {
+  code?: number;
+}
+
+/**
+ * 设备错误消息兜底单源（error: undefined 消音）：BusinessError 常仅 code 无
+ * message——message 缺失回落 `code N`，code 亦缺回落 JSON 串，诊断零丢失。
+ * 服务器 error/conn error 打点同源消费。
+ */
+export function errorTextOf(err: Error): string {
+  const message: string | undefined = err.message;
+  if (message !== undefined && message !== '') {
+    return message;
+  }
+  const coded: CodedError = err as CodedError;
+  if (coded.code !== undefined) {
+    return `code ${coded.code}`;
+  }
+  // 裸 Error（无 message 无 code）JSON 串化为空对象 {}——补 name 兜底
+  // （错误类型名不丢，如 'TypeError'）
+  const serialized: string = JSON.stringify(err);
+  return serialized === '{}' ? err.name : serialized;
+}
+
 const HTTP_HEADER_END = '\r\n\r\n';
 
 export interface HttpRequestParts {
@@ -33,7 +58,7 @@ export interface UploadRoute {
 }
 
 export interface RouteSecurityInputs {
-  fingerprintMatches: boolean;
+  fingerprintPresent: boolean;
   pinOk: boolean;
   parsedRequest: PrepareUploadRequest | null;
   bodyBytes: number;
@@ -235,7 +260,7 @@ export function routePrepareUploadSecurity(inputs: RouteSecurityInputs): number 
   if (inputs.parsedRequest === null) {
     return 400;
   }
-  return inboundRejectStatus(inputs.fingerprintMatches, inputs.pinOk);
+  return inboundRejectStatus(inputs.fingerprintPresent, inputs.pinOk);
 }
 
 /**
@@ -308,6 +333,16 @@ export function buildRegisterResponse(parsed: DeviceInfo | null, ownInfoPayload:
   }
   const ok: PreparedResponse = { statusCode: 200, body: ownInfoPayload };
   return ok;
+}
+
+/**
+ * register 应用层 payload 身份闸判定（macOS 母本语义）：不索取客户端证书，
+ * 身份取 register payload 自述指纹，空/纯空白→403 fail-closed（防把缺失当吻合），
+ * 非空→0 放行。netstack 服务端无「强制呈现＋免链校验」中间档，证书指纹比对不可行，
+ * 钉扎退 payload 自述（protocol.md 注记）；出向 clientCert 呈现保 Win 应用层闸互操作。
+ */
+export function registerPayloadRejectStatus(payloadFingerprint: string): number {
+  return payloadFingerprint.trim() === '' ? 403 : 0;
 }
 
 /**

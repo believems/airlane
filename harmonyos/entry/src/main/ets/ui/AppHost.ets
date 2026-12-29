@@ -31,9 +31,19 @@
  * 经 setColorMode 强制系统资源层（system 档 NOT_SET 恢复跟随+重读校准），
  * lastAppliedAppearance 幂等 gate 保证非档位快照刷新零重复调用；调用点仅
  * bootstrap/onSnapshot 两处（设置切换档经 config:settings→快照链同口覆盖）。
+ * 沉浸式系统栏文字色单 owner＝AppHost：主窗口经 bindMainWindow 首帧装配注入，
+ * effectiveColorMode 变化经 syncSystemBarAppearance 幂等驱动
+ * setWindowSystemBarProperties（状态栏文字+导航指示条同取 textPrimary 双值）；
+ * EntryAbility 只做首帧装配（layoutFullScreen+系统栏透明底）不持色彩决策。
+ *
+ * 发现 RX 事件 seam：组播 announce 入表成功（onDiscovered，仅
+ * accepted=true）与 register 指纹闸过闸（onRegisterReceived，仅 info 非 null）
+ * 两路经 hub.emit(PEERS_CHANGED) 抬 sequence——发现呈现不待 10s 心跳，
+ * stale 守卫过闸收尾重投影可见；仅事件发射接线，零触 TLS/mTLS 互信逻辑。
  */
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
+import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { relationalStore, preferences } from '@kit.ArkData';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -47,13 +57,14 @@ import { OutboundExecutor, OutboundSpec, OutboundResult } from '../core/transfer
 import { PeerRegistry } from '../core/discovery/PeerRegistry';
 import { EventHub, EngineEvent, EventKind, acceptsEvent } from '../core/session/EventHub';
 import { bytesToHex } from '../core/identity/Fingerprint';
-import { WebShareFileView, WEB_SESSION_PREFIX } from '../runtime/WebShareLogic';
+import { WebShareFileView } from '../runtime/WebShareLogic';
 import { WebShareServer, WebShareDeps, WebShareSettleOutcome } from '../netstack/WebShareServer';
 import { clipboardWritebackPlan, ClipboardWritebackPlan } from '../runtime/ClipboardSync';
 import { ClipboardPort } from '../netstack/ClipboardPort';
 import { ScreenshotWatcher, ScreenshotHit } from '../netstack/ScreenshotWatcher';
 import { RevealGateway } from '../netstack/RevealGateway';
-import { DownloadDirGateway } from '../netstack/DownloadDirGateway';
+import { PublicDownloadGateway } from '../netstack/PublicDownloadGateway';
+import { GallerySaveGateway } from '../netstack/GallerySaveGateway';
 import { decodeUtf8 } from '../core/Text';
 import { DeviceInfo, makeOwnDeviceInfo, deviceInfoToJson, TRANSFER_PORT } from '../core/discovery/DeviceInfo';
 import { HistoryEntryRecord } from '../core/history/HistoryPrune';
@@ -81,6 +92,7 @@ import { NavIntent, WANT_ROUTE_KEY, AIRLANE_SHARE_TEXT, AIRLANE_SHARE_URIS, AIRL
   ConfirmCandidate, ComposePreset, ShareHandoff, matchConfirmCandidate, DoneClipboardInfo } from './viewmodel/NavParams';
 import { ReceiveSavedRef } from './viewmodel/ReceiveViewModel';
 import { localeString, localeStringFormat } from './theme/LocaleText';
+import { tokenColor } from './theme/Token';
 
 const LOG_DOMAIN = 0x0000;
 const LOG_TAG = 'AirLane';
@@ -108,12 +120,16 @@ interface PendingConfirm {
   timerId: number;
 }
 
-/** 对端 PIN 挂起项（FIFO——单槽覆盖层排队呈现）。 */
+/** 对端 PIN 挂起项（FIFO——单槽覆盖层排队呈现；timerId=60s 自清兜底计时器）。 */
 interface PendingPin {
   targetAlias: string;
   targetFingerprint: string;
   resolve: (outcome: PinPromptOutcome | null) => void;
+  timerId: number;
 }
+
+/** PIN 弹窗挂起超时（pendingConfirm 60s 先例同值）：超时 resolve(null) 放弃发送。 */
+const PENDING_PIN_TIMEOUT_MS = 60000;
 
 /** Web 分享下载列表扫描中间项（name/size/mtime，mtime 降序排序用）。 */
 interface WebShareScanEntry {
@@ -313,7 +329,8 @@ export class AppHost {
   private clipboardPort: ClipboardPort | null = null;
   private screenshotWatcher: ScreenshotWatcher | null = null;
   private revealGateway: RevealGateway | null = null;
-  private downloadDirGateway: DownloadDirGateway | null = null;
+  private publicDownloadGateway: PublicDownloadGateway | null = null;
+  private gallerySaveGateway: GallerySaveGateway | null = null;
   private stagingRoot: string = '';
   private sessionEstablished: ((sessionId: string, request: IncomingRequest) => void) | null = null;
   private announcer: MulticastAnnouncer;
@@ -346,6 +363,10 @@ export class AppHost {
   private readyValue: boolean = false;
   private bootstrapped: boolean = false;
   private hubHandler: (event: EngineEvent) => void;
+  /** 主窗口句柄（EntryAbility 首帧装配注入——系统栏文字色单 owner 驱动面）。 */
+  private mainWindow: window.Window | null = null;
+  /** 上次已应用系统栏文字色（幂等记忆值：色值不变零 setWindowSystemBarProperties 重调）。 */
+  private lastSystemBarContent: string = '';
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
@@ -364,11 +385,16 @@ export class AppHost {
       this.log(line);
     });
     this.announcer = new MulticastAnnouncer(
-      (address: string, port: number, own: DeviceInfo): Promise<void> => {
-        return this.registerToPeer(address, port, own);
+      (address: string, port: number, own: DeviceInfo, expectedFingerprint: string): Promise<void> => {
+        return this.registerToPeer(address, port, own, expectedFingerprint);
       },
       (line: string): void => {
         this.log(line);
+      },
+      (peer: DeviceInfo, address: string): void => {
+        // 发现 RX 事件 seam（仅 accepted=true 到达——loopback 自滤在上游闸）：
+        // 抬 sequence 驱动快照 refresh，发现呈现不待 10s 心跳
+        this.hub.emit(EventKind.PEERS_CHANGED, `peer:${peer.fingerprint}:discovered`);
       });
     // I8 钉面：引擎事件分发唯一订阅器（零第二订阅源）——序号消费沿 acceptsEvent
     // 既有闸（引擎级序号单源不破），前缀分发 reject:/clipboard:written:/web:visitor:。
@@ -384,6 +410,8 @@ export class AppHost {
         this.handleClipboardWritten(payload.substring('clipboard:written:'.length));
       } else if (payload.startsWith('web:visitor:')) {
         this.handleWebVisitorUploaded(payload);
+      } else if (payload === 'downloaddir:fallback') {
+        this.model.enqueueToast(localeString(this.context, $r('app.string.downloaddir_fallback_toast')));
       }
     };
   }
@@ -405,16 +433,37 @@ export class AppHost {
     this.readyHandlers.push(handler);
   }
 
-  /** 前后台桥（EntryAbility 供给）：回前台恢复挂起覆盖层与实况窗启动。 */
+  /** 前后台桥（EntryAbility 供给）：回前台恢复挂起覆盖层与实况窗启动＋停机坪确保编排（存档 URI 非空直用/缺存档前台静默取目录+沙箱存量迁移，容错异步不阻塞桥）。 */
   setForeground(foreground: boolean): void {
     this.foregroundValue = foreground;
+    const engine: EngineRuntime | null = this.engine;
+    if (engine !== null) {
+      engine.setForeground(foreground);
+    }
     if (foreground) {
       this.pumpOverlay();
       const snapshot: AppSnapshot | null = this.model.snapshot;
       if (snapshot !== null) {
         this.driveLiveView(snapshot);
       }
+      if (engine !== null) {
+        // 停机坪确保编排（沙箱存量迁移）落定后串接待存清单补存（迁移先行，
+        // 补存源路径取行现势 sourcePath 自动跟随迁移改写）；ensure 异常亦补存（自愈）
+        engine.ensurePublicDownload(true).catch((): void => {
+          // 停机坪编排异常容错（沙箱兜底在编排内承载，不置引擎 error）
+        }).then((): void => {
+          engine.consumeGalleryPending().catch((): void => {
+            // 补存编排异常容错（pending 保留下一前台再试）
+          });
+        });
+      }
     }
+  }
+
+  /** 停机坪公共真实路径查询透传（S07 落地徽章公共域判定数据源；引擎未就绪 ''=沙箱域）。 */
+  publicDownloadRoot(): string {
+    const engine: EngineRuntime | null = this.engine;
+    return engine !== null ? engine.publicDownloadRoot() : '';
   }
 
   /** 上次已应用外观档（幂等 gate 记忆值：档位不变零 setColorMode 重调）。 */
@@ -425,6 +474,41 @@ export class AppHost {
   onSystemColorModeUpdate(colorMode: ConfigurationConstant.ColorMode | undefined): void {
     this.calibrateSystemDark(colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
     this.applyAppearance();
+    this.syncSystemBarAppearance();
+  }
+
+  /**
+   * 主窗口绑定（EntryAbility 首帧装配注入）：沉浸式布局下系统栏文字色
+   * 单 owner 归 AppHost——effectiveColorMode（appearance 档+systemDark）
+   * 变化经此驱动面同步，EntryAbility 只做首帧装配不持色彩决策。
+   */
+  bindMainWindow(win: window.Window): void {
+    this.mainWindow = win;
+    this.syncSystemBarAppearance();
+  }
+
+  /**
+   * 系统栏文字色同步（幂等：色值不变零重调）：状态栏文字与导航指示条
+   * 同取 textPrimary 双值（浅色深字/深色浅字），沉浸透明底下对比度随
+   * 应用生效色彩模式；窗口未绑定 no-op（首帧装配前调用安全）。
+   */
+  private syncSystemBarAppearance(): void {
+    const win: window.Window | null = this.mainWindow;
+    if (win === null) {
+      return;
+    }
+    const content: string = tokenColor('textPrimary', this.model.effectiveColorMode());
+    if (content === this.lastSystemBarContent) {
+      return;
+    }
+    this.lastSystemBarContent = content;
+    const properties: window.SystemBarProperties = {
+      statusBarContentColor: content,
+      navigationBarContentColor: content
+    };
+    win.setWindowSystemBarProperties(properties).catch((err: Error): void => {
+      this.log(`系统栏文字色设置失败: ${err.message}`);
+    });
   }
 
   /** systemDark 校准（仅赋值零回调——applyAppearance 的 system 档复用，结构上无递归）。 */
@@ -626,7 +710,10 @@ export class AppHost {
     this.revealGateway = new RevealGateway(this.context, (line: string): void => {
       this.log(line);
     });
-    this.downloadDirGateway = new DownloadDirGateway(this.context, (line: string): void => {
+    this.publicDownloadGateway = new PublicDownloadGateway(this.context, (line: string): void => {
+      this.log(line);
+    });
+    this.gallerySaveGateway = new GallerySaveGateway(this.context, (line: string): void => {
       this.log(line);
     });
     const parts: EngineParts = {
@@ -636,6 +723,9 @@ export class AppHost {
           (fingerprint: string, model: string, announce: boolean): string => {
             return deviceInfoToJson(makeOwnDeviceInfo(fingerprint, model, announce, this.currentAlias(), TRANSFER_PORT));
           });
+      },
+      announceBurst: (): Promise<void> => {
+        return this.announcer.announceBurst();
       },
       serverStart: (resolver: DecisionResolver,
         established: (sessionId: string, request: IncomingRequest) => void,
@@ -654,7 +744,8 @@ export class AppHost {
       screenshot: this.screenshotWatcher,
       webShare: this.webShare,
       reveal: this.revealGateway,
-      downloadDir: this.downloadDirGateway
+      publicDir: this.publicDownloadGateway,
+      gallery: this.gallerySaveGateway
     };
     const hooks: EngineHooks = {
       incomingDecide: (request: IncomingRequest): Promise<boolean | null> => {
@@ -715,9 +806,16 @@ export class AppHost {
     });
     this.hub.subscribe(this.hubHandler);
     await engine.start();
+    // 停机坪启动补 ensure（冷启动 onForeground 先于装配就绪时前台桥扑空——
+    // 装配尾部补跑一次前台口径编排：缺存档静默取目录+沙箱存量迁移；已激活
+    // 幂等复探零重入）
+    engine.ensurePublicDownload(true).catch((): void => {
+      // 编排异常容错（沙箱兜底在编排内承载）
+    });
     const bootSnapshot: AppSnapshot = engine.getSnapshot();
     this.model.applySnapshot(bootSnapshot);
     this.applyAppearance();
+    this.syncSystemBarAppearance();
     this.readyValue = true;
     this.driveFormCard(bootSnapshot);
     this.notify.publishPersistent(this.onlineCountOf(bootSnapshot), this.recentSummaryOf());
@@ -738,6 +836,7 @@ export class AppHost {
 
   /** 运行收尾：引擎停+长时任务释放+实况窗收尾+常驻通知撤销+挂起计时器清除。 */
   dispose(): void {
+    this.mainWindow = null;
     const engine: EngineRuntime | null = this.engine;
     if (engine !== null) {
       engine.stop();
@@ -822,6 +921,11 @@ export class AppHost {
       const ref: ReceiveSavedRef = { items: [] };
       this.savedRefs.set(sessionId, ref);
       established(sessionId, request);
+      // TLS 接受→S06 导航意图（登记后发出——接受沿早发与 establish 续延竞态，
+      // S06 捕获空持有器致 S07 徽章/重命名说明失据；本钩仅 TLS 通道可达，
+      // Web 通道 establish 走 sessionEstablished 直钩不经此）
+      const intent: NavIntent = { route: 'receive', sessionId: sessionId };
+      this.model.requestNavigation(intent);
     };
     await this.server.start(this.identityVault, handler, this.registry,
       (submittedPin: string | null): boolean => engine.pinGate(submittedPin),
@@ -832,7 +936,12 @@ export class AppHost {
       (line: string): void => {
         this.log(line);
       },
-      bridgedResolver, bridgedEstablished, declined);
+      bridgedResolver, bridgedEstablished, declined,
+      (info: DeviceInfo, _remoteAddress: string): void => {
+        // register RX 事件 seam（仅指纹闸过闸+upsert 同点到达——闸拒/解析拒
+        // 不发射）：抬 sequence 驱动快照 refresh；零触 TLS/mTLS 互信逻辑
+        this.hub.emit(EventKind.PEERS_CHANGED, `peer:${info.fingerprint}:register`);
+      });
   }
 
   /**
@@ -960,18 +1069,12 @@ export class AppHost {
     return views;
   }
 
-  /** 组播 register 回应（按地址取对端指纹供 E2 自比；未知指纹空值=失配断连）。 */
-  private async registerToPeer(address: string, port: number, own: DeviceInfo): Promise<void> {
+  /** 组播 register 回应（钉扎期望=announce 自述指纹直传；空值=失配断连 fail-closed）。 */
+  private async registerToPeer(address: string, port: number, own: DeviceInfo,
+    expectedFp: string): Promise<void> {
     const client: TlsOutboundClient | null = this.outbound;
     if (client === null) {
       return;
-    }
-    let expectedFp: string = '';
-    for (const peer of this.registry.snapshot()) {
-      if (peer.address === address) {
-        expectedFp = peer.info.fingerprint;
-        break;
-      }
     }
     const result: ExchangeOutcome = await client.register(address, port, own, expectedFp);
     if (!result.ok) {
@@ -1042,17 +1145,18 @@ export class AppHost {
     }
     entry.resolve(accepted);
     // C4：Web 确认接受只推进上传（会话数据在 Web 会话簿，接收进度页无对应数据源）
-    // ——web- 前缀判别跳 S06 导航；TLS 通道接受才发接收页导航意图
-    if (accepted && !entry.sessionId.startsWith(WEB_SESSION_PREFIX)) {
-      const intent: NavIntent = { route: 'receive', sessionId: entry.sessionId };
-      this.model.requestNavigation(intent);
-    }
+    // ——web 通道 establish 不经 bridgedEstablished，天然零导航；TLS 通道的接收页
+    // 导航意图改由 bridgedEstablished 在 savedRefs 登记后发出（恰序：先登记后导航，
+    // S06 捕获的落盘摘要持有器必为真值面——接受沿早发会与 establish 续延竞态拿到
+    // 空持有器，S07 落盘徽章/冲突重命名说明失据）
     this.pumpOverlay();
   }
 
   /**
    * PIN 弹窗挂起（EngineHooks.pinPrompt 实现，FIFO 排队；同指纹重试再弹置
-   * 错误行）。自检台走查经此真实 UI 桥注入挂起态（值仅经 resolve 流出）。
+   * 错误行）。60s 自清兜底计时器对齐 pendingConfirm 先例（超时 resolve null=
+   * 放弃发送，出站编排既有 null 分档承接）。自检台走查经此真实 UI 桥注入
+   * 挂起态（值仅经 resolve 流出）。
    */
   promptPin(targetAlias: string, targetFingerprint: string): Promise<PinPromptOutcome | null> {
     return new Promise<PinPromptOutcome | null>(
@@ -1062,26 +1166,35 @@ export class AppHost {
         const entry: PendingPin = {
           targetAlias: targetAlias,
           targetFingerprint: targetFingerprint,
-          resolve: resolve
+          resolve: resolve,
+          timerId: -1
         };
+        entry.timerId = setTimeout((): void => {
+          this.settlePin(entry, null, true);
+        }, PENDING_PIN_TIMEOUT_MS);
         this.pendingPins.push(entry);
         this.pumpOverlay();
       });
   }
 
-  /** PIN 落定：取消=放弃发送 Toast；提交值仅经 resolve 流向出站编排。 */
-  private settlePin(entry: PendingPin, outcome: PinPromptOutcome | null): void {
+  /** PIN 落定（幂等）：摘挂起项+清计时器+覆盖层收尾+resolve。取消=放弃发送 Toast；超时=超时 Toast。 */
+  private settlePin(entry: PendingPin, outcome: PinPromptOutcome | null, timedOut: boolean = false): void {
     const index: number = this.pendingPins.indexOf(entry);
     if (index < 0) {
       return;
     }
     this.pendingPins.splice(index, 1);
+    if (entry.timerId >= 0) {
+      clearTimeout(entry.timerId);
+    }
     const overlay = this.model.overlay;
     if (overlay !== null && overlay.kind === 'peerPin' &&
       overlay.targetFingerprint === entry.targetFingerprint) {
       this.model.dismissOverlay();
     }
-    if (outcome === null) {
+    if (timedOut) {
+      this.model.enqueueToast(localeString(this.context, $r('app.string.notify_timeout')));
+    } else if (outcome === null) {
       this.model.enqueueToast(localeString(this.context, $r('app.string.peer_pin_cancel_toast')));
     }
     entry.resolve(outcome);
@@ -1258,6 +1371,7 @@ export class AppHost {
   private onSnapshot(snapshot: AppSnapshot): void {
     this.model.applySnapshot(snapshot);
     this.applyAppearance();
+    this.syncSystemBarAppearance();
     this.driveLiveView(snapshot);
     this.driveBackgroundGuard(snapshot);
     this.driveResultNotices(snapshot);

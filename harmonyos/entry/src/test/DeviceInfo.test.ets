@@ -1,6 +1,8 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { DeviceInfo, deviceInfoFromJson, deviceInfoToJson, isOwnAnnouncement,
-  makeOwnDeviceInfo } from '../main/ets/core/discovery/DeviceInfo';
+  makeOwnDeviceInfo, registerResponseFromJson, replyExpectedFingerprint } from '../main/ets/core/discovery/DeviceInfo';
+import { PeerRegistry } from '../main/ets/core/discovery/PeerRegistry';
+import { fingerprintsMatch } from '../main/ets/core/identity/Fingerprint';
 import { encodeUtf8, decodeUtf8 } from '../main/ets/core/Text';
 
 /**
@@ -97,6 +99,28 @@ export default function deviceInfoTest() {
       expect(isOwnAnnouncement(info, 'ffff9999')).assertFalse();
     });
 
+    it('replyExpectedFingerprint_announceSelfDeclarationNotAddressLookup', 0, () => {
+      // 同地址多记录碰撞场景：陈旧记录首插、真实对端 announce 后插——
+      // 钉扎期望取 announce 自述，地址反查会命中陈旧指纹致正确证书误判失配
+      const registry: PeerRegistry = new PeerRegistry(null, 'own-fp');
+      const stale: DeviceInfo = makeOwnDeviceInfo(
+        'aaf74d0f00000000000000000000000000000000000000000000000000000000', 'TestModel', false, 'echo', 53317);
+      const admin: DeviceInfo = makeOwnDeviceInfo(
+        'A9025B2E6592230A59E22457EF15881574BD93614C31CCA69CADE8D794935391', 'TestModel', true, 'Admin', 53318);
+      registry.upsert(stale, '192.168.123.67');
+      registry.upsert(admin, '192.168.123.67');
+      // 地址反查首匹配=陈旧记录（碰撞现实，钉住回归场景）
+      expect(registry.snapshot()[0].info.fingerprint).assertEqual(stale.fingerprint);
+      // 直传取 announce 自述，不受设备表状态影响
+      expect(replyExpectedFingerprint(admin)).assertEqual(admin.fingerprint);
+      expect(fingerprintsMatch(replyExpectedFingerprint(admin), admin.fingerprint.toLowerCase())).assertTrue();
+      expect(fingerprintsMatch(replyExpectedFingerprint(admin), stale.fingerprint)).assertFalse();
+      // 空指纹 fail-closed：空自述经 fingerprintsMatch 恒失配
+      const empty: DeviceInfo = makeOwnDeviceInfo('', 'TestModel', true, 'alias', 53317);
+      expect(replyExpectedFingerprint(empty)).assertEqual('');
+      expect(fingerprintsMatch(replyExpectedFingerprint(empty), admin.fingerprint)).assertFalse();
+    });
+
     it('encodeUtf8_roundtrip', 0, () => {
       const text: string = 'AirLane 空航局域网互传 · mixed 中英混排 123';
       const bytes: Uint8Array = encodeUtf8(text);
@@ -128,6 +152,72 @@ export default function deviceInfoTest() {
       // 空串/空数组往返
       expect(encodeUtf8('').length).assertEqual(0);
       expect(decodeUtf8(new Uint8Array(0))).assertEqual('');
+    });
+
+    it('registerResponse_portAbsent_fallbackConnectionPort', 0, () => {
+      // Win/LocalSend register 响应省略 port（macOS 母本 RegisterDto port 可选）——
+      // 以连接端口兜底，alias/fingerprint 必需，其余可选字段缺省
+      const winBody: string = '{"alias":"Admin","version":"2.2","deviceModel":"YOGA14",' +
+        '"deviceType":"desktop","fingerprint":"A9025B2E6592230A59E22457EF15881574BD93614C31CCA69CADE8D794935391",' +
+        '"download":false}';
+      const parsed: DeviceInfo | null = registerResponseFromJson(winBody, 53318);
+      expect(parsed === null).assertFalse();
+      if (parsed === null) {
+        return;
+      }
+      expect(parsed.alias).assertEqual('Admin');
+      expect(parsed.fingerprint).assertEqual('A9025B2E6592230A59E22457EF15881574BD93614C31CCA69CADE8D794935391');
+      expect(parsed.port).assertEqual(53318);
+      expect(parsed.deviceModel).assertEqual('YOGA14');
+      expect(parsed.deviceType).assertEqual('desktop');
+      expect(parsed.protocol).assertEqual('https');
+      expect(parsed.download).assertFalse();
+      // 最小载荷：仅 alias/fingerprint，port 兜底＋可选字段全缺省
+      const minimal: DeviceInfo | null = registerResponseFromJson('{"alias":"a","fingerprint":"f"}', 53319);
+      expect(minimal === null).assertFalse();
+      if (minimal === null) {
+        return;
+      }
+      expect(minimal.port).assertEqual(53319);
+      expect(minimal.version).assertEqual('');
+      expect(minimal.deviceModel).assertEqual('');
+      expect(minimal.protocol).assertEqual('https');
+    });
+
+    it('registerResponse_portPresent_precedenceOverFallback', 0, () => {
+      // 响应携 port 则以响应为准（连接端口兜底仅缺省时生效）
+      const parsed: DeviceInfo | null = registerResponseFromJson(
+        '{"alias":"a","fingerprint":"f","port":53317}', 53318);
+      expect(parsed === null).assertFalse();
+      if (parsed === null) {
+        return;
+      }
+      expect(parsed.port).assertEqual(53317);
+    });
+
+    it('registerResponse_portWrongType_failClosed', 0, () => {
+      // port 存在但非有限数字（字符串/null/NaN）fail-closed，不静默兜底
+      expect(registerResponseFromJson('{"alias":"a","fingerprint":"f","port":"53317"}', 53318)).assertNull();
+      expect(registerResponseFromJson('{"alias":"a","fingerprint":"f","port":null}', 53318)).assertNull();
+    });
+
+    it('registerResponse_missingRequiredOrBadPayload_null', 0, () => {
+      // alias/fingerprint 必需；坏 JSON/非对象载荷 null（同组播守卫）
+      expect(registerResponseFromJson('{"fingerprint":"f"}', 53318)).assertNull();
+      expect(registerResponseFromJson('{"alias":"a"}', 53318)).assertNull();
+      expect(registerResponseFromJson('{"alias":123,"fingerprint":"f"}', 53318)).assertNull();
+      expect(registerResponseFromJson('not-json{', 53318)).assertNull();
+      expect(registerResponseFromJson('null', 53318)).assertNull();
+      expect(registerResponseFromJson('[]', 53318)).assertNull();
+      expect(registerResponseFromJson('123', 53318)).assertNull();
+    });
+
+    it('announceParse_portStillRequired_regression', 0, () => {
+      // 组播 announce 解析严格态不变：port 缺省仍 null（噪声防护 R1），
+      // register 响应 port 可选不波及组播路径
+      expect(deviceInfoFromJson('{"alias":"a","fingerprint":"f"}')).assertNull();
+      const ok: DeviceInfo | null = deviceInfoFromJson('{"alias":"a","fingerprint":"f","port":53317}');
+      expect(ok === null).assertFalse();
     });
   });
 }

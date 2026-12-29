@@ -7,6 +7,7 @@ import { FileMetadata, makeFileMetadata } from '../main/ets/core/transfer/Protoc
 import { AccessGate } from '../main/ets/core/security/AccessPolicy';
 import { TransferMachine, TransferSessionState, TransferFileState } from '../main/ets/core/session/TransferMachine';
 import { HistoryEntryRecord } from '../main/ets/core/history/HistoryPrune';
+import { GallerySessionSnapshot } from '../main/ets/runtime/GallerySavePlan';
 import { InboundUploadStream, UploadStreamResult } from '../main/ets/core/transfer/InboundUploadStream';
 import { StagingDigest, StagingEnv, StagingFs } from '../main/ets/core/transfer/Staging';
 
@@ -24,6 +25,12 @@ class DepsState {
 
 class DecisionGate {
   resolve: ((v: boolean | null) => void) | null = null;
+}
+
+/** 图库 sink 捕获器（类字段免控制流 null 收窄，闭包赋值可观测）。 */
+class GallerySinkCapture {
+  snapshot: GallerySessionSnapshot | null = null;
+  sessionId: string = '';
 }
 
 /** 内存 fake 文件系统：Map<path, ArrayBuffer> 文件集+句柄表（落盘路径形态核验用）。 */
@@ -689,6 +696,102 @@ export default function receiveCoordinatorTest() {
       expect(sinkCalls).assertEqual(1);
       coordinator.onCompleted('s-1', savedTwo());
       expect(sinkCalls).assertEqual(1);
+    });
+
+    it('gallerySink_snapshotAtBeginSessionImmuneToMidSwitch', 0, () => {
+      const state: DepsState = new DepsState();
+      const clock: FakeClock = new FakeClock();
+      let current: GallerySessionSnapshot = { autoSave: true, keepDownloadCopy: true };
+      const capture: GallerySinkCapture = new GallerySinkCapture();
+      const deps: ReceiveDeps = {
+        gate: (): AccessGate => state.gate,
+        stagingRoot: (): string => state.stagingRoot,
+        saveHistory: (entries: HistoryEntryRecord[]): Promise<void> => {
+          state.saved.push(entries);
+          return Promise.resolve();
+        },
+        onEngineEvent: (payload: string): void => {
+          state.events.push(payload);
+        },
+        gallerySettings: (): GallerySessionSnapshot => current,
+        gallerySink: (request: IncomingRequest, saved: SavedFileSummary[], sessionId: string,
+          snapshot: GallerySessionSnapshot | null): void => {
+          capture.snapshot = snapshot;
+          capture.sessionId = sessionId;
+        }
+      };
+      const coordinator: ReceiveCoordinator = new ReceiveCoordinator(deps, (): number => clock.nowMs);
+      const request: IncomingRequest = makeRequest();
+      coordinator.beginSession('s-1', request);
+      // 中途切换两开关→在途会话不受影响（快照登记时值）
+      current = { autoSave: false, keepDownloadCopy: false };
+      coordinator.onCompleted('s-1', savedTwo());
+      expect(capture.snapshot !== null).assertTrue();
+      expect((capture.snapshot as GallerySessionSnapshot).autoSave).assertTrue();
+      expect((capture.snapshot as GallerySessionSnapshot).keepDownloadCopy).assertTrue();
+      expect(capture.sessionId).assertEqual('s-1');
+      // 此后新登记会话取切换后现势
+      coordinator.beginSession('s-2', request);
+      coordinator.onCompleted('s-2', savedTwo());
+      expect((capture.snapshot as GallerySessionSnapshot).autoSave).assertFalse();
+    });
+
+    it('gallerySink_failureToleratedTerminalRecorded', 0, () => {
+      const state: DepsState = new DepsState();
+      const clock: FakeClock = new FakeClock();
+      let galleryCalls: number = 0;
+      const deps: ReceiveDeps = {
+        gate: (): AccessGate => state.gate,
+        stagingRoot: (): string => state.stagingRoot,
+        saveHistory: (entries: HistoryEntryRecord[]): Promise<void> => {
+          state.saved.push(entries);
+          return Promise.resolve();
+        },
+        onEngineEvent: (payload: string): void => {
+          state.events.push(payload);
+        },
+        gallerySink: (): void => {
+          galleryCalls += 1;
+          throw new Error('fake gallery sink failed');
+        }
+      };
+      const coordinator: ReceiveCoordinator = new ReceiveCoordinator(deps, (): number => clock.nowMs);
+      const request: IncomingRequest = makeRequest();
+      coordinator.beginSession('s-1', request);
+      coordinator.onCompleted('s-1', savedTwo());
+      expect(galleryCalls).assertEqual(1);
+      const machine: TransferMachine = requireMachine(coordinator, 's-1');
+      expect(machine.sessionState()).assertEqual(TransferSessionState.COMPLETED);
+      expect(state.saved.length).assertEqual(1);
+    });
+
+    it('gallerySink_nullSnapshotWhenNoSettingsGetter', 0, () => {
+      const state: DepsState = new DepsState();
+      const clock: FakeClock = new FakeClock();
+      let received: GallerySessionSnapshot | null = { autoSave: true, keepDownloadCopy: true };
+      let fired: boolean = false;
+      const deps: ReceiveDeps = {
+        gate: (): AccessGate => state.gate,
+        stagingRoot: (): string => state.stagingRoot,
+        saveHistory: (entries: HistoryEntryRecord[]): Promise<void> => {
+          state.saved.push(entries);
+          return Promise.resolve();
+        },
+        onEngineEvent: (payload: string): void => {
+          state.events.push(payload);
+        },
+        gallerySink: (request: IncomingRequest, saved: SavedFileSummary[], sessionId: string,
+          snapshot: GallerySessionSnapshot | null): void => {
+          fired = true;
+          received = snapshot;
+        }
+      };
+      const coordinator: ReceiveCoordinator = new ReceiveCoordinator(deps, (): number => clock.nowMs);
+      const request: IncomingRequest = makeRequest();
+      coordinator.beginSession('s-1', request);
+      coordinator.onCompleted('s-1', savedTwo());
+      expect(fired).assertTrue();
+      expect(received).assertNull();
     });
 
     it('rejectBubbleEligible_repeatFalsePerDevice', 0, () => {

@@ -37,8 +37,11 @@ export function defaultSettings(): SettingsSnapshot {
     screenshotRules: [],
     webShare: false,
     webShareToken: '',
-    downloadDirUri: '',
-    appearance: 'system'
+    publicDownloadUri: '',
+    appearance: 'system',
+    galleryAutoSave: true,
+    galleryKeepDownloadCopy: true,
+    galleryPermissionRequested: false
   };
   return settings;
 }
@@ -129,8 +132,11 @@ export function parseSettings(json: string | null): SettingsSnapshot {
     screenshotRules: stringArrayOf(record, 'screenshotRules'),
     webShare: booleanOf(record, 'webShare', false),
     webShareToken: stringOf(record, 'webShareToken'),
-    downloadDirUri: stringOf(record, 'downloadDirUri'),
-    appearance: appearance
+    publicDownloadUri: stringOf(record, 'publicDownloadUri'),
+    appearance: appearance,
+    galleryAutoSave: booleanOf(record, 'galleryAutoSave', true),
+    galleryKeepDownloadCopy: booleanOf(record, 'galleryKeepDownloadCopy', true),
+    galleryPermissionRequested: booleanOf(record, 'galleryPermissionRequested', false)
   };
   return settings;
 }

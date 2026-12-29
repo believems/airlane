@@ -38,7 +38,7 @@ import { InboundUploadStream, UploadStreamResult } from '../core/transfer/Inboun
 import { StagingResult } from '../core/transfer/Staging';
 import { DeviceStagingEnv } from './DeviceStagingEnv';
 import { HttpRequestParts, parseHttpRequest, buildHttpResponse, contentLengthAcceptable,
-  HTTP_BODY_LIMIT_BYTES } from './HttpWire';
+  HTTP_BODY_LIMIT_BYTES, errorTextOf } from './HttpWire';
 import { awaitDecisionOutcome, uploadFailureNotice, UploadFailureNotice } from './HttpServerSubset';
 import { INCOMING_DECISION_TIMEOUT_SECS, retryFailureReason } from '../core/session/RetrySpec';
 import { encodeUtf8, decodeUtf8 } from '../core/Text';
@@ -180,7 +180,7 @@ export class WebShareServer implements WebShareControlFace {
       this.handleConnect(conn);
     });
     server.on('error', (err: BusinessError): void => {
-      this.log(`error: ${(err as Error).message}`);
+      this.log(`error: ${errorTextOf(err as Error)}`);
     });
     const address: socket.NetAddress = { address: '0.0.0.0', port: WEB_SHARE_PORT };
     await server.listen(address);
@@ -242,7 +242,7 @@ export class WebShareServer implements WebShareControlFace {
       this.conns.delete(conn.clientId);
     });
     conn.on('error', (err: BusinessError): void => {
-      this.log(`conn#${conn.clientId} error: ${(err as Error).message}`);
+      this.log(`conn#${conn.clientId} error: ${errorTextOf(err as Error)}`);
       this.abortUpload(state);
       this.conns.delete(conn.clientId);
     });

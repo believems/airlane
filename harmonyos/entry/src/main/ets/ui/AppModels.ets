@@ -124,6 +124,23 @@ export class AppViewModel {
   @Trace debugBreakpoint: string = '';
   /** 系统深浅现势（装配侧维护；缺省 false 浅色保锚）。 */
   @Trace systemDark: boolean = false;
+  /** 软键盘高度现势（vp；Index 经 window keyboardHeightChange 订阅注入，
+   *  多字段半模态底避让消费——整 sheet 顶起至键盘上方，缺省 0 无键盘）。 */
+  @Trace keyboardHeightVp: number = 0;
+  /**
+   * 页级覆盖层活跃分页槽（S01/S02/S03 各页写自身复合值——页内任一覆盖层
+   * 在屏即 true；悬浮胶囊可见性消费 pageOverlayActive 求 OR）。分页槽语义：
+   * 两页覆盖层并存时先关者只清自身槽不误清他页（单布尔逐事件置清会致
+   * 胶囊复现遮挡在屏覆盖层）。
+   */
+  @Trace homeOverlayActive: boolean = false;
+  @Trace historyOverlayActive: boolean = false;
+  @Trace settingsOverlayActive: boolean = false;
+
+  /** 页级覆盖层活跃求 OR（各页复合值分页槽的聚合消费口，Index 单点读）。 */
+  pageOverlayActive(): boolean {
+    return this.homeOverlayActive || this.historyOverlayActive || this.settingsOverlayActive;
+  }
 
   /** 快照静默替换（stale 守卫复用 runtime 纯函数：迟到快照丢弃不覆盖）。 */
   applySnapshot(snapshot: AppSnapshot): void {

@@ -12,24 +12,35 @@ import { TransferMachine, TransferSessionState, TransferEventKind,
 import { generateToken } from '../core/transfer/ProtocolMessages';
 import { HistoryEntryRecord } from '../core/history/HistoryPrune';
 import { historyEntriesFromIncoming, historyEntriesFromIncomingFailure } from './HistoryRecorder';
+import { GallerySessionSnapshot } from './GallerySavePlan';
 
 /**
  * 接收协调器依赖注入面：设置门卫档与落盘根经回调查询（快照一致性由事件驱动），
  * saveHistory 入史编排（引擎侧同步镜像+异步落库），onEngineEvent 引擎事件桥，
- * clipboardSink 剪贴板收向写回钩子（可选——null/缺省=零行为兼容既有语义）。
+ * clipboardSink 剪贴板收向写回钩子＋gallerySink 图库落地钩子（可选——null/缺省=零行为
+ * 兼容既有语义），gallerySettings 两开关现势 getter（beginSession 快照数据源）。
  */
 export interface ReceiveDeps {
   gate: () => AccessGate;
   stagingRoot: () => string;
   saveHistory: (entries: HistoryEntryRecord[]) => Promise<void>;
   onEngineEvent: (payload: string) => void;
-  /** 剪贴板写回钩子：onCompleted 入史编排后 fire-and-forget 调用（异常吞，不阻断终态收尾）。 */
-  clipboardSink?: ((request: IncomingRequest, saved: SavedFileSummary[]) => void) | null;
+  /** 剪贴板写回钩子：onCompleted 入史编排后 fire-and-forget 调用（异常吞，不阻断终态收尾）；携 sessionId 供计数闸落定报告。 */
+  clipboardSink?: ((request: IncomingRequest, saved: SavedFileSummary[], sessionId: string) => void) | null;
+  /** 图库落地钩子：clipboardSink 同构并列第二 sink（fire-and-forget 异常吞）；携会话快照消费。 */
+  gallerySink?: ((request: IncomingRequest, saved: SavedFileSummary[], sessionId: string,
+    snapshot: GallerySessionSnapshot | null) => void) | null;
+  /** 图库两开关现势 getter（beginSession 快照入会话，在途不受中途切换）。 */
+  gallerySettings?: (() => GallerySessionSnapshot) | null;
+  /** 会话终态直发退役钩（可选——缺省 null=退役仍由快照投影扫描承载）：
+   *  终态机收尾+入史镜像同步后即调（退役脱离 refresh 驱动），实现侧幂等。 */
+  onSessionTerminal?: ((sessionId: string) => void) | null;
 }
 
 interface IncomingSession {
   machine: TransferMachine;
   request: IncomingRequest;
+  gallerySnapshot: GallerySessionSnapshot | null;
 }
 
 export class ReceiveCoordinator implements IncomingTransferHandler {
@@ -121,7 +132,9 @@ export class ReceiveCoordinator implements IncomingTransferHandler {
     for (const file of request.files) {
       machine.addFile(file.id, file.fileName);
     }
-    const session: IncomingSession = { machine: machine, request: request };
+    const settingsGetter: (() => GallerySessionSnapshot) | null = this.deps.gallerySettings ?? null;
+    const gallerySnapshot: GallerySessionSnapshot | null = settingsGetter !== null ? settingsGetter() : null;
+    const session: IncomingSession = { machine: machine, request: request, gallerySnapshot: gallerySnapshot };
     this.sessions.set(sessionId, session);
   }
 
@@ -156,7 +169,8 @@ export class ReceiveCoordinator implements IncomingTransferHandler {
   /**
    * 完成收尾：finishCompleted+逐 saved 文件入史+剪贴板写回钩子。未知/已终态
    * 静默 no-op（C2）。入史先行后挂 sink（R5 时序锚：镜像同步更新先于写回编排，
-   * sink fire-and-forget 异常吞不阻断终态收尾）。
+   * sink fire-and-forget 异常吞不阻断终态收尾）；终态直发退役（onSessionTerminal，
+   * 镜像同步后即调——退役脱离 refresh 驱动）。
    */
   onCompleted(sessionId: string, saved: SavedFileSummary[]): void {
     const session: IncomingSession | undefined = this.sessions.get(sessionId);
@@ -171,18 +185,31 @@ export class ReceiveCoordinator implements IncomingTransferHandler {
     machine.finishCompleted();
     const entries: HistoryEntryRecord[] = historyEntriesFromIncoming(session.request, saved, this.clock());
     this.recordHistory(entries);
-    const sink: ((request: IncomingRequest, saved: SavedFileSummary[]) => void) | null =
-      this.deps.clipboardSink ?? null;
+    this.notifySessionTerminal(sessionId);
+    const sink: ((request: IncomingRequest, saved: SavedFileSummary[], sessionId: string) => void) |
+      null = this.deps.clipboardSink ?? null;
     if (sink !== null) {
       try {
-        sink(session.request, saved);
+        sink(session.request, saved, sessionId);
       } catch (err) {
         // 写回钩子异常静默兜底——终态收尾与入史不受阻断
       }
     }
+    const gallery: ((request: IncomingRequest, saved: SavedFileSummary[], sessionId: string,
+      snapshot: GallerySessionSnapshot | null) => void) | null = this.deps.gallerySink ?? null;
+    if (gallery !== null) {
+      try {
+        gallery(session.request, saved, sessionId, session.gallerySnapshot);
+      } catch (err) {
+        // 图库钩子异常静默兜底——终态收尾与入史不受阻断（clipboardSink 同构）
+      }
+    }
   }
 
-  /** 失败收尾：finishFailed+reason 透传入史。未知/已终态静默 no-op（C2）。 */
+  /**
+   * 失败收尾：finishFailed+reason 透传入史。未知/已终态静默 no-op（C2）。
+   * 终态直发退役（镜像同步后即调）。
+   */
   onFailed(sessionId: string, reason: string): void {
     const session: IncomingSession | undefined = this.sessions.get(sessionId);
     if (session === undefined) {
@@ -195,9 +222,13 @@ export class ReceiveCoordinator implements IncomingTransferHandler {
     machine.finishFailed(reason);
     const entries: HistoryEntryRecord[] = historyEntriesFromIncomingFailure(session.request, reason, this.clock());
     this.recordHistory(entries);
+    this.notifySessionTerminal(sessionId);
   }
 
-  /** 取消收尾：finishCancelled+入史。未知/已终态静默 no-op（C2）。 */
+  /**
+   * 取消收尾：finishCancelled+入史。未知/已终态静默 no-op（C2）。
+   * 终态直发退役（镜像同步后即调）。
+   */
   onCancelled(sessionId: string): void {
     const session: IncomingSession | undefined = this.sessions.get(sessionId);
     if (session === undefined) {
@@ -210,6 +241,20 @@ export class ReceiveCoordinator implements IncomingTransferHandler {
     machine.finishCancelled();
     const entries: HistoryEntryRecord[] = historyEntriesFromIncomingFailure(session.request, 'cancelled', this.clock());
     this.recordHistory(entries);
+    this.notifySessionTerminal(sessionId);
+  }
+
+  /** 终态直发退役（钩未注入静默跳过；异常吞不阻断终态收尾路径）。 */
+  private notifySessionTerminal(sessionId: string): void {
+    const terminal = this.deps.onSessionTerminal ?? null;
+    if (terminal === null) {
+      return;
+    }
+    try {
+      terminal(sessionId);
+    } catch (err) {
+      // 退役钩异常静默兜底（快照投影扫描兜底承载）
+    }
   }
 
   /**

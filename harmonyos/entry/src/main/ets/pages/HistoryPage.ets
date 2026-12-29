@@ -21,6 +21,7 @@ import { mimeFromFileName } from '../ui/viewmodel/ComposeViewModel';
 import { BatchNavParam, BatchSessionSeed } from '../ui/viewmodel/NavParams';
 import { HistoryEntryRecord } from '../core/history/HistoryPrune';
 import { RevealOutcome } from '../netstack/RevealGateway';
+import { photoTypeOfMime, GallerySaveOutcome } from '../runtime/GallerySavePlan';
 import { ConfirmDialog } from '../ui/components/ConfirmDialog';
 import { TransferBadge } from '../ui/components/TransferBadge';
 import { localeString } from '../ui/theme/LocaleText';
@@ -42,6 +43,8 @@ export struct HistoryPage {
   }
   /** md/lg 分栏态：左记录列表+右筛选常驻栏（chips 列右栏化，A 稿 §9）。 */
   @Param splitFilters: boolean = false;
+  /** 悬浮胶囊底避让量（Index 按断点/紧凑态换算注入；lg=0）。 */
+  @Param floatBarInset: number = 0;
   @Local vm: HistoryViewModel = new HistoryViewModel();
 
   aboutToAppear(): void {
@@ -49,6 +52,22 @@ export struct HistoryPage {
     if (this.model.snapshot === null && this.dispatch !== null) {
       this.model.applySnapshot(this.dispatch.getSnapshot());
     }
+    this.syncOverlaySlot();
+  }
+
+  aboutToDisappear(): void {
+    // 页销毁清自身分页槽（OR 语义：只清自身贡献不动他页）
+    this.model.historyOverlayActive = false;
+  }
+
+  /** 页级覆盖层活跃复合值入 model 分页槽（OR 旗标：清空确认对话框）。 */
+  @Monitor('vm.clearConfirmVisible')
+  onOverlayStateChange(): void {
+    this.syncOverlaySlot();
+  }
+
+  private syncOverlaySlot(): void {
+    this.model.historyOverlayActive = this.vm.clearConfirmVisible;
   }
 
   private history(): HistoryEntryRecord[] {
@@ -137,6 +156,38 @@ export struct HistoryPage {
    * fellBackToManager 文件管理器定位/unavailable 不可用）。失败/取消态点击无动作。
    * 跳转形态本身挂真机实证（D6 预案三通道）。
    */
+  /** 媒体行手动存图库资格（收向完成 ∧ 媒体 ∧ 未存 ∧ 图库开关开）。 */
+  private galleryManualEligible(record: HistoryEntryRecord): boolean {
+    if (record.direction !== 'incoming' || record.terminalState !== 'completed' ||
+      (record.galleryUri ?? '') !== '') {
+      return false;
+    }
+    const fileType: string = (record.fileType ?? '') !== '' ? (record.fileType ?? '') :
+      mimeFromFileName(record.fileName);
+    if (photoTypeOfMime(fileType) === null) {
+      return false;
+    }
+    const snapshot = this.model.snapshot;
+    return snapshot !== null ? (snapshot.settings.galleryAutoSave ?? true) : true;
+  }
+
+  /** 手动存图库（只增不删）：成功 Toast 注「下载副本仍保留」。 */
+  private manualSaveRecord(record: HistoryEntryRecord): void {
+    const dispatch: AppDispatch | null = this.dispatch;
+    if (dispatch === null) {
+      return;
+    }
+    dispatch.saveHistoryEntryToGallery(record).then((outcome: GallerySaveOutcome): void => {
+      if (outcome.ok) {
+        this.toast($r('app.string.gallery_manual_saved_keep_copy'));
+      } else {
+        this.toast($r('app.string.gallery_save_failed'));
+      }
+    }).catch((): void => {
+      this.toast($r('app.string.gallery_save_failed'));
+    });
+  }
+
   private revealRecord(record: HistoryEntryRecord): void {
     if (record.terminalState !== 'completed' || this.dispatch === null) {
       return;
@@ -248,6 +299,26 @@ export struct HistoryPage {
           .fontSize(FONT_SUBTITLE - 0.5)
           .fontColor(tokenColor('textTertiary', this.mode))
           .width('100%')
+      }
+
+      // D1④ 媒体行手动存图库兜底（行内显式 SaveButton，M4-②；存量媒体可手动存，D6）
+      if (this.galleryManualEligible(record)) {
+        Row({ space: SPACE_8 }) {
+          Text($r('app.string.gallery_save_manual'))
+            .fontSize(FONT_SUBTITLE - 0.5)
+            .fontColor(tokenColor('textSecondary', this.mode))
+            .layoutWeight(1)
+          SaveButton({ text: SaveDescription.SAVE_TO_GALLERY, buttonType: ButtonType.Capsule })
+            .userCancelEvent(true)
+            .onClick((event: ClickEvent, result: SaveButtonOnClickResult): void => {
+              if (result === SaveButtonOnClickResult.SUCCESS) {
+                this.manualSaveRecord(record);
+              } else if (result !== SaveButtonOnClickResult.CANCELED_BY_USER) {
+                this.toast($r('app.string.gallery_save_failed'));
+              }
+            })
+        }
+        .width('100%')
       }
 
       // I3 修正钉面：重试钮仅在 terminalState==='failed' 展开行呈现——截图排除
@@ -440,7 +511,8 @@ export struct HistoryPage {
         }
         .width('100%')
         .height('100%')
-        .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, top: SCREEN_MARGIN_TOP, bottom: SPACE_28 })
+        .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, top: SCREEN_MARGIN_TOP,
+          bottom: SPACE_28 + this.floatBarInset })
         .alignItems(HorizontalAlign.Start)
       } else {
         Scroll() {
@@ -507,7 +579,8 @@ export struct HistoryPage {
             this.recordList()
           }
           .width('100%')
-          .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, top: SCREEN_MARGIN_TOP, bottom: SPACE_28 })
+          .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, top: SCREEN_MARGIN_TOP,
+            bottom: SPACE_28 + this.floatBarInset })
           .alignItems(HorizontalAlign.Start)
         }
         .width('100%')

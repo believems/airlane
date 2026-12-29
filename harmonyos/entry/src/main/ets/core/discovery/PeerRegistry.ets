@@ -15,7 +15,7 @@ export interface PeerRecord {
   favorite: boolean;
 }
 
-function normalizeKey(fingerprint: string): string {
+export function normalizeKey(fingerprint: string): string {
   return fingerprint.trim().toLowerCase();
 }
 
@@ -70,6 +70,14 @@ export class PeerRegistry {
     if (record !== undefined) {
       record.favorite = favorite;
     }
+  }
+
+  /**
+   * 彻底忘记：归一键删除整条记录（信任/收藏内联于记录，删除即三清）；
+   * 不存在返回 false；本机指纹自滤保证永不在表，删除自然 false。
+   */
+  remove(fingerprint: string): boolean {
+    return this.peers.delete(normalizeKey(fingerprint));
   }
 
   isTrusted(fingerprint: string): boolean {

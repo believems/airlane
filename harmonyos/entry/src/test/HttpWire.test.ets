@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { HttpRequestParts, parseHttpRequest, buildHttpResponse, V2_API_PREFIX,
   uploadRequestRoute, cancelRequestRoute, contentLengthAcceptable, HTTP_BODY_LIMIT_BYTES,
-  isInfoRequestPath } from '../main/ets/netstack/HttpWire';
+  isInfoRequestPath, registerPayloadRejectStatus, errorTextOf } from '../main/ets/netstack/HttpWire';
 import { encodeUtf8 } from '../main/ets/core/Text';
 
 /**
@@ -106,6 +106,26 @@ export default function httpWireTest() {
       expect(isInfoRequestPath(V2_API_PREFIX + 'info')).assertTrue();
       expect(isInfoRequestPath(V2_API_PREFIX + 'info?sessionId=s1')).assertTrue();
       expect(isInfoRequestPath(V2_API_PREFIX + 'register')).assertFalse();
+    });
+
+    it('registerPayloadRejectStatus_gate', 0, () => {
+      // payload 身份闸：非空自述指纹→过闸（大小写形态均放行，身份取 payload 自述）
+      expect(registerPayloadRejectStatus('A9025B2E6592230A59E22457EF15881574BD93614C31CCA69CADE8D794935391'))
+        .assertEqual(0);
+      expect(registerPayloadRejectStatus('a9025b2e6592230a59e22457ef15881574bd93614c31cca69cade8d794935391'))
+        .assertEqual(0);
+      expect(registerPayloadRejectStatus('preview-mobile')).assertEqual(0);
+      // 空/纯空白 fail-closed→403（防把缺失当吻合）
+      expect(registerPayloadRejectStatus('')).assertEqual(403);
+      expect(registerPayloadRejectStatus('  ')).assertEqual(403);
+    });
+
+    it('errorTextOf_fallbackChain', 0, () => {
+      // message 优先直出
+      expect(errorTextOf(new Error('boom'))).assertEqual('boom');
+      // 裸 Error（无 message 无 code）JSON 串化空对象 {}→补 name 兜底（错误类型
+      // 名不丢），不再输出无信息量的 '{}'
+      expect(errorTextOf(new Error(''))).assertEqual('Error');
     });
   });
 }

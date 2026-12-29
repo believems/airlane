@@ -5,14 +5,23 @@
  * 「已写入剪贴板」+扩展块（文本预览截断/图片粘贴提示）。失败态（红圈叉+失败
  * 原因+出站可重试入口）。剪贴板完成态载荷经 DoneNavParam.clipboard 透传，写回
  * 异步完成晚于终态路由时经快照变化重读 AppHost 簿记补呈（消费 ?? null）。
+ * 「完成」钮成功完成态承载 10s 倒计时归零自动回 S01（与手点同一 finish 出口）；
+ * 任何触摸/覆盖层弹出/页面不可见即取消且不恢复，失败态不计（保留重试入口）。
  */
 import { common } from '@kit.AbilityKit';
-import { curves } from '@kit.ArkUI';
+import { curves, uiObserver } from '@kit.ArkUI';
+import { Callback } from '@kit.BasicServicesKit';
 import { AppViewModel } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
 import { AppHost } from '../ui/AppHost';
 import { renamedPairsFromSaved, RenamedPair } from '../ui/viewmodel/ReceiveViewModel';
+import { badgeDomain, SavedBadgeDomain, galleryBadge, GalleryBadgeState } from '../ui/viewmodel/DoneBadge';
+import { HistoryEntryRecord } from '../core/history/HistoryPrune';
+import { photoTypeOfMime, GallerySaveOutcome } from '../runtime/GallerySavePlan';
 import { DoneNavParam, BatchNavParam, DoneClipboardInfo } from '../ui/viewmodel/NavParams';
+import { DoneCountdownState, DoneCountdownDecision, DoneCountdownEvent,
+  initialDoneCountdownState, doneCountdownEnabled, reduceDoneCountdown,
+  DONE_COUNTDOWN_TICK_MS } from '../ui/viewmodel/DoneCountdown';
 import { isRetryableFailure } from '../core/session/RetrySpec';
 import { TokenColorMode, tokenColor,
   RADIUS_CARD, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
@@ -34,12 +43,105 @@ export struct DonePage {
   @Event onOpenHistory: (direction: 'incoming' | 'outgoing') => void = () => {};
   @Local heroScale: number = 0;
   @Local clipboardInfo: DoneClipboardInfo | null = null;
+  /** 完成钮倒计时状态（决策全委托 reduceDoneCountdown，整体替换驱动重渲染）。 */
+  @Local cd: DoneCountdownState = initialDoneCountdownState(false);
+  private countdownTimer: number = -1;
+  private doneNavId: string = '';
+  private navObserverCb: Callback<uiObserver.NavDestinationInfo> | null = null;
 
   aboutToAppear(): void {
     this.clipboardInfo = this.param !== null ? (this.param.clipboard ?? null) : null;
+    this.cd = initialDoneCountdownState(doneCountdownEnabled(this.param));
+    this.navObserverCb = (info: uiObserver.NavDestinationInfo): void => {
+      this.onNavDestinationUpdate(info);
+    };
+    this.getUIContext().getUIObserver().on('navDestinationUpdate', this.navObserverCb);
     this.getUIContext().animateTo({ curve: curves.springMotion(0.4, 0.7) }, () => {
       this.heroScale = 1;
     });
+  }
+
+  aboutToDisappear(): void {
+    this.clearCountdownTimer();
+    if (this.navObserverCb !== null) {
+      this.getUIContext().getUIObserver().off('navDestinationUpdate', this.navObserverCb);
+      this.navObserverCb = null;
+    }
+  }
+
+  /**
+   * 覆盖层取消边：接收确认卡/PIN 对话框渲染于 Index 根 Stack 兄弟子树，
+   * 触摸不冒泡进本页——overlay 非 null（交互邀请）即取消倒计时；解除不恢复。
+   */
+  @Monitor('model.overlay')
+  onOverlayChange(): void {
+    if (this.model.overlay !== null) {
+      this.applyDecision('overlay');
+    }
+  }
+
+  /**
+   * 导航观察者回调：navDestinationId 级归属过滤（同名多实例不串）——自身 id
+   * 懒获取（aboutToAppear 时组件可能尚未挂载，首个回调内查询可达；查询
+   * undefined 忽略该事件），ON_SHOWN 开计 / ON_HIDDEN 取消（含前后台语义）。
+   */
+  private onNavDestinationUpdate(info: uiObserver.NavDestinationInfo): void {
+    if (this.doneNavId === '') {
+      const own: uiObserver.NavDestinationInfo | undefined = this.queryNavDestinationInfo();
+      if (own === undefined) {
+        return;
+      }
+      this.doneNavId = own.navDestinationId;
+    }
+    if (info.navDestinationId !== this.doneNavId) {
+      return;
+    }
+    if (info.state === uiObserver.NavDestinationState.ON_SHOWN) {
+      this.applyDecision('shown');
+    } else if (info.state === uiObserver.NavDestinationState.ON_HIDDEN) {
+      this.applyDecision('hidden');
+    }
+  }
+
+  /** reducer 决策应用：次态整体替换＋按旗标执行定时器/导航副作用。 */
+  private applyDecision(event: DoneCountdownEvent): void {
+    const d: DoneCountdownDecision = reduceDoneCountdown(this.cd, event);
+    this.cd = d.state;
+    if (d.startTimer) {
+      this.countdownTimer = setInterval((): void => {
+        this.applyDecision('tick');
+      }, DONE_COUNTDOWN_TICK_MS);
+    }
+    if (d.stopTimer) {
+      this.clearCountdownTimer();
+    }
+    if (d.finish) {
+      this.finish();
+    }
+  }
+
+  /** 手点「完成」与归零 finish 旗标共用唯一出口（清定时器＋清栈回 S01）。 */
+  private finish(): void {
+    this.clearCountdownTimer();
+    if (this.navStack !== null) {
+      this.navStack.clear();
+    }
+  }
+
+  private clearCountdownTimer(): void {
+    if (this.countdownTimer >= 0) {
+      clearInterval(this.countdownTimer);
+      this.countdownTimer = -1;
+    }
+  }
+
+  /** 完成钮文案：计数中占位符串（随应用偏好语言），其余态静态 done_done。 */
+  private doneButtonLabel(): Resource | string {
+    if (this.cd.phase === 'counting' && this.cd.seconds > 0) {
+      const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      return localeStringFormat(context, $r('app.string.done_done_countdown'), this.cd.seconds);
+    }
+    return $r('app.string.done_done');
   }
 
   /**
@@ -96,6 +198,110 @@ export struct DonePage {
       text += ` · ${localeStringFormat(context, $r('app.string.done_file_count'), this.param.fileCount)}`;
     }
     return text;
+  }
+
+  /**
+   * 落地徽章诚实呈现（三态，判定单源 badgeDomain 纯函数）：按实际终路径判落盘
+   * 域——公共下载目录（停机坪真实路径前缀命中）显「已保存到系统下载目录」；
+   * 沙箱兜底态显「已保存到应用目录」；零落盘（none）不出徽章（外层渲染条件
+   * 承载），落盘域变化（探针失败回退沙箱）如实。
+   */
+  /**
+   * 历史镜像对位记录（fileId 对位键）：param.saved[0].fileId ↔ record.fileId
+   * 精确对位（清理后 sourcePath 改写 galleryUri 不失配），多命中取 finishedAtMs 最新。
+   * 徽章数据源切历史镜像现势（param 静态值仅初始呈现），快照 refresh 响应式。
+   */
+  private mirrorRecord(): HistoryEntryRecord | null {
+    const param: DoneNavParam | null = this.param;
+    const snapshot = this.model.snapshot;
+    if (param === null || param.saved.length === 0 || snapshot === null) {
+      return null;
+    }
+    const fileId: string = param.saved[0].fileId;
+    if (fileId === '') {
+      return null;
+    }
+    let best: HistoryEntryRecord | null = null;
+    for (const record of snapshot.history) {
+      if (record.direction === 'incoming' && (record.fileId ?? '') === fileId) {
+        if (best === null || record.finishedAtMs > best.finishedAtMs) {
+          best = record;
+        }
+      }
+    }
+    return best;
+  }
+
+  /** 落盘域判定数据源＝历史镜像现势 sourcePath（缺对位回落 param 静态终路径）。 */
+  private currentSavedPath(): string {
+    const record: HistoryEntryRecord | null = this.mirrorRecord();
+    if (record !== null) {
+      return record.sourcePath ?? '';
+    }
+    return this.param !== null && this.param.saved.length > 0 ? this.param.saved[0].finalPath : '';
+  }
+
+  /** 图库资产 URI 现势（历史镜像对位记录）。 */
+  private currentGalleryUri(): string {
+    const record: HistoryEntryRecord | null = this.mirrorRecord();
+    return record !== null ? (record.galleryUri ?? '') : '';
+  }
+
+  /** 图库兜底资格（媒体 ∧ 图库开关开 ∧ 收向完成）——manual 按钮态判定输入。 */
+  private galleryEligible(): boolean {
+    const param: DoneNavParam | null = this.param;
+    if (param === null || param.direction !== 'incoming' || param.outcome !== 'completed' ||
+      param.saved.length === 0) {
+      return false;
+    }
+    const snapshot = this.model.snapshot;
+    const autoSave: boolean = snapshot !== null ? (snapshot.settings.galleryAutoSave ?? true) : true;
+    const record: HistoryEntryRecord | null = this.mirrorRecord();
+    const fileType: string = record !== null ? (record.fileType ?? '') : '';
+    return autoSave && photoTypeOfMime(fileType) !== null;
+  }
+
+  private galleryBadgeState(): GalleryBadgeState {
+    return galleryBadge(this.currentGalleryUri(), this.galleryEligible());
+  }
+
+  private badgeDomainOf(): SavedBadgeDomain {
+    const host: AppHost | null = AppHost.current();
+    const publicRoot: string = host !== null ? host.publicDownloadRoot() : '';
+    return badgeDomain(this.currentSavedPath(), publicRoot);
+  }
+
+  private savedBadge(): Resource {
+    const domain: SavedBadgeDomain = this.badgeDomainOf();
+    if (domain === 'gallery') {
+      return $r('app.string.done_saved_badge_gallery_only');
+    }
+    if (domain === 'public') {
+      return $r('app.string.done_saved_badge_public');
+    }
+    return $r('app.string.done_saved_badge_sandbox');
+  }
+
+  /** 手动存图库（SaveButton 兜底，只增不删）：成功 Toast 注「下载副本仍保留」。 */
+  private manualSaveToGallery(): void {
+    const record: HistoryEntryRecord | null = this.mirrorRecord();
+    const dispatch: AppDispatch | null = this.dispatch;
+    if (record === null || dispatch === null) {
+      return;
+    }
+    dispatch.saveHistoryEntryToGallery(record).then((outcome: GallerySaveOutcome): void => {
+      if (outcome.ok) {
+        this.toast($r('app.string.gallery_manual_saved_keep_copy'));
+      } else {
+        this.toast($r('app.string.gallery_save_failed'));
+      }
+    }).catch((): void => {
+      this.toast($r('app.string.gallery_save_failed'));
+    });
+  }
+
+  private toast(res: Resource): void {
+    this.model.enqueueToast(this.stringOf(res));
   }
 
   private renamedPairs(): RenamedPair[] {
@@ -165,18 +371,53 @@ export struct DonePage {
               .padding({ left: SPACE_12, right: SPACE_12, top: SPACE_8, bottom: SPACE_8 })
               .borderRadius(RADIUS_BUTTON)
               .backgroundColor(tokenColor('purpleSoft', this.mode))
-            } else if (this.incoming() && this.completed()) {
+            } else if (this.incoming() && this.completed() && this.badgeDomainOf() !== 'none') {
               Row({ space: SPACE_4 }) {
                 SymbolGlyph($r('sys.symbol.arrow_down_circle'))
                   .fontSize(14)
                   .fontColor([tokenColor('success', this.mode)])
-                Text($r('app.string.done_saved_badge'))
+                Text(this.savedBadge())
                   .fontSize(FONT_SUBTITLE)
                   .fontColor(tokenColor('success', this.mode))
               }
               .padding({ left: SPACE_12, right: SPACE_12, top: SPACE_8, bottom: SPACE_8 })
               .borderRadius(RADIUS_BUTTON)
               .backgroundColor(tokenColor('successSoft', this.mode))
+            }
+
+            // 图库域正交 chip（双落：与落盘 chip/clipboard chip 并列；单落 domain=gallery
+            // 时落盘 chip 已呈 gallery_only，不重复出）
+            if (this.galleryBadgeState() === 'saved' && this.badgeDomainOf() !== 'gallery') {
+              Row({ space: SPACE_4 }) {
+                SymbolGlyph($r('sys.symbol.picture_fill'))
+                  .fontSize(14)
+                  .fontColor([tokenColor('success', this.mode)])
+                Text($r('app.string.done_saved_badge_gallery'))
+                  .fontSize(FONT_SUBTITLE)
+                  .fontColor(tokenColor('success', this.mode))
+              }
+              .padding({ left: SPACE_12, right: SPACE_12, top: SPACE_8, bottom: SPACE_8 })
+              .borderRadius(RADIUS_BUTTON)
+              .backgroundColor(tokenColor('successSoft', this.mode))
+            }
+
+            // D1④ SaveButton 手动兜底（eligible ∧ 未存，独立于徽章 else-if 链外）
+            if (this.galleryBadgeState() === 'manual') {
+              Column({ space: SPACE_4 }) {
+                Text($r('app.string.gallery_save_manual'))
+                  .fontSize(FONT_SUBTITLE)
+                  .fontColor(tokenColor('textSecondary', this.mode))
+                SaveButton({ text: SaveDescription.SAVE_TO_GALLERY, buttonType: ButtonType.Capsule })
+                  .userCancelEvent(true)
+                  .onClick((event: ClickEvent, result: SaveButtonOnClickResult): void => {
+                    if (result === SaveButtonOnClickResult.SUCCESS) {
+                      this.manualSaveToGallery();
+                    } else if (result !== SaveButtonOnClickResult.CANCELED_BY_USER) {
+                      this.toast($r('app.string.gallery_save_failed'));
+                    }
+                  })
+              }
+              .alignItems(HorizontalAlign.Center)
             }
 
             if (!this.completed() && this.param !== null && this.param.failureReason !== '') {
@@ -275,7 +516,7 @@ export struct DonePage {
               this.navStack.clear();
             }
           })
-        Button($r('app.string.done_done'))
+        Button(this.doneButtonLabel())
           .layoutWeight(1)
           .height(44)
           .borderRadius(RADIUS_BUTTON)
@@ -283,9 +524,7 @@ export struct DonePage {
           .fontColor(Color.White)
           .fontSize(FONT_BODY)
           .onClick(() => {
-            if (this.navStack !== null) {
-              this.navStack.clear();
-            }
+            this.finish();
           })
       }
       .width('100%')
@@ -295,5 +534,10 @@ export struct DonePage {
     .width('100%')
     .height('100%')
     .backgroundColor(tokenColor('pageBackground', this.mode))
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.applyDecision('touch');
+      }
+    })
   }
 }

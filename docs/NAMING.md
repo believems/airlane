@@ -20,7 +20,10 @@
 | 设备身份（证书+指纹） | 航空执照 | `identity` / `fingerprint` |
 | 菜单栏常驻入口 | 塔台信标位 | `MenuBarExtra` |
 | 主窗口（历史/设置） | 航站楼大厅 | `MainWindow` |
+| 悬浮胶囊导航栏（鸿蒙） | 廊桥 | `FloatNavBar` |
 | 剪贴板/文本互传 | 空邮 | `clipboard` |
+| 接收落盘公共目录（系统下载子目录） | 停机坪 | `publicDownload`（网关 `PublicDownloadGateway`） |
+| 接收媒体入系统图库（图片/视频） | 机库 | `gallery`（网关 `GallerySaveGateway`） |
 | Web 分享菜单地址行（点击复制链接） | — | `WebShareAddressMenuItemView` |
 
 ## macOS 状态栏菜单组件
@@ -880,6 +883,83 @@ core/identity 契约+形态校验纯函数（host 可验）→netstack 编排件
 | `napi_init.cpp` | cpp 源件 | napi 模块注册+issueIdentity async_work 线程编排（work context 生命周期 Complete 内 delete） |
 | `third_party/openssl/` | vendored 归档目录 | OpenSSL 3.5.10 预编译 libcrypto.a 双 abi+头文件+LICENSE+README（来源 pin/sha256/Configure 命令可复现；Apache-2.0 义务面见 THIRD_PARTY_NOTICES） |
 
+## 鸿蒙域沉浸玻璃导航批命名（沉浸式＋悬浮胶囊＋真下拉刷新）
+
+沉浸玻璃导航批（消上下白边/悬浮胶囊玻璃导航栏/真下拉刷新＋发现 RX 事件
+seam）新增命名。组件层航空隐喻一名：悬浮胶囊导航栏定名「廊桥」（登机廊桥
+连接航站楼与机舱，隐喻导航栏连接用户与各功能页），技术标识 `FloatNavBar`
+英文直白；其余全部为技术标识（英文直白），无航空隐喻词。分层承袭：burst/
+重扫决策纯函数落 netstack/runtime（host 可验）、发现事件 seam 仅装配侧接线
+（零触 TLS/mTLS 互信逻辑）、系统栏文字色单 owner 归 AppHost 装配层。
+
+### ui/ 组件与 token
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `FloatNavBar` | ui/components 组件 | 悬浮胶囊玻璃导航栏（廊桥）：三页签图标+文字横排全圆角胶囊，COMPONENT_THICK 模糊+玻璃底色双值对，colorMode 随 effectiveColorMode；选中态 brand/textSecondary 承袭；sm/md 悬浮（md 全宽）、lg 不呈现（侧边页签不悬浮）；栈深>0 或页级覆盖层活跃隐藏 |
+| `FLOAT_BAR_MARGIN_H` / `FLOAT_BAR_MARGIN_B` | ui/theme 常量 | 胶囊左右边距 16vp/底边距 12vp（指示条 inset 由根 Stack 避让承接不双计） |
+| `FLOAT_BAR_HEIGHT` / `FLOAT_BAR_HEIGHT_COMPACT` | ui/theme 常量 | 胶囊高 64vp/横屏矮视口紧凑兜底 48vp（圆角=高度之半由高度派生） |
+| `MATERIAL_FLOAT_BAR` | ui/theme 常量 | 胶囊玻璃材质档（BlurStyle.COMPONENT_THICK，与对话框同档独立语义名） |
+| `floatBarBackground` | Token 色彩 token | 胶囊玻璃底色双值对（light #99FFFFFF 白透/dark #99202224 深灰透；60% 透明度初值为方向锚，真机观感校准项） |
+| `keyboardHeightVp` | AppViewModel @Trace 字段 | 软键盘高度现势（vp；Index 经 window keyboardHeightChange 订阅注入，多字段半模态底避让消费——整 sheet 顶起至键盘上方全字段可点；单字段半模态由系统 DEFAULT 避让保焦点字段即可，缺省 0 无键盘） |
+| `homeOverlayActive` / `historyOverlayActive` / `settingsOverlayActive` | AppViewModel @Trace 分页槽 | 页级覆盖层活跃复合值分页槽（S01 多选/手动添加/改名/guide、S02 清空确认、S03 改名/开源/选择器/Web 关/口令关——各页写自身复合值，两页覆盖层并存先关者只清自身槽） |
+| `pageOverlayActive()` | AppViewModel 方法 | 页级覆盖层活跃求 OR 聚合消费口（Index 胶囊可见性单点读；禁单布尔逐事件置清） |
+| `floatBarInset` | pages 页面参数 | TabContent 页底避让量（胶囊高+FLOAT_BAR_MARGIN_B，lg=0；Index 按生效断点/紧凑态换算注入 HomePage/HistoryPage/SettingsPage） |
+| `navStackDepth` | Index @Local 字段 | 二级栈深现势（NavPathStack.setInterception didShow 单 seam 更新，全断点统一；>0 隐藏胶囊） |
+| `statusBarInset` / `navIndicatorInset` | Index @Local 字段 | 状态栏/导航指示条避让 inset（vp；getWindowAvoidArea TYPE_SYSTEM.topRect/TYPE_NAVIGATION_INDICATOR.bottomRect px2vp+on('avoidAreaChange') 订阅；根 Stack 单点 padding 避让，背景铺全屏） |
+
+### netstack/runtime 发现事件 seam 与主动重扫
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `onDiscovered` | MulticastAnnouncer 构造第三参 | 发现 RX 事件钩（可空注入缺省 null=零通知形态；仅 accepted=true 触发——loopback 自 announce 被注册表自滤拒不触发，免 5s 回环自激事件风暴；AppHost 接 hub PEERS_CHANGED） |
+| `onRegisterReceived` | HttpServerSubset.start 追加参（TLS 批留槽，本批接线补录） | register RX 事件钩（可空缺省 null；指纹闸过闸+upsert 同点、仅 info 非 null 发射；AppHost 接 hub PEERS_CHANGED，零触 TLS/mTLS 互信逻辑） |
+| `announceBurst` | MulticastAnnouncer 方法 | announce burst 公共动作（3 发×300ms 连发；burst 中重入忽略、单发失败吞掉续发、收尾 scheduleAnnounce 重置 5s/30s 自适应倒计时、未 running no-op） |
+| `EngineParts.announceBurst` | 件注入面扩展 | burst 可选件（可选+可 null 双兜底，消费 ?? null；存量 fake 构造零改动；null=重扫仅收尾重投影零连发） |
+| `ANNOUNCE_BURST_COUNT` / `ANNOUNCE_BURST_GAP_MS` | netstack 常量 | burst 连发数 3/发间间隔 300ms |
+| `burstAccepted` | netstack 纯函数 | burst 准入决策（running 且非 burstActive；未 running no-op/重入忽略单源） |
+| `burstGapMs` | netstack 纯函数 | burst 第 n 发（0 起）后间隔（末发后 0 即收尾） |
+| `rescan` | EngineRuntime 异步动作 | 主动重扫（S01 下拉/空态重扫/头部刷新三入口同源）：burst→发现事件或短 grace 收尾（事件源限 PEERS_CHANGED，传输进度密集事件不参与）→收尾发 settled 抬序；VM 零 hub 依赖 |
+| `RESCAN_SETTLE_GRACE_MS` | runtime 常量 | 重扫收尾短 grace 500ms（burst 后无发现事件的等待窗，超时即收尾迟到发现经正常事件链呈现） |
+| `peer:rescan:settled` | 事件 payload 文法 | 重扫收尾事件（引擎侧 rescan 动作收尾发一次抬 sequence——无事件窗与同序重建两分支收尾重投影均过 stale 守卫，online 阈值重投影全分支成立） |
+| `peer:<fingerprint>:discovered` | 事件 payload 文法 | 组播发现入表事件（onDiscovered 接线发射） |
+| `peer:<fingerprint>:register` | 事件 payload 文法 | register RX 过闸事件（onRegisterReceived 接线发射） |
+
+### ui/viewmodel 刷新竞态与装配侧系统栏
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `REFRESH_MAX_MS` | ui/viewmodel 常量 | 下拉转圈上限 2500ms（动作 Promise 与上限竞态，迟到发现经正常事件链呈现） |
+| `RefreshTimer` | ui/viewmodel 接口 | 刷新计时面（schedule/cancel；host 假时钟注入契约，缺省系统计时器） |
+| `refreshSettle` | ui/viewmodel 纯函数 | 刷新收尾竞态单源（动作 Promise 与上限计时先到先收尾恰一次；动作异常亦收尾转圈不卡死） |
+| `bindMainWindow` | AppHost 方法 | 主窗口首帧装配注入（EntryAbility 供给；系统栏文字色单 owner 驱动面） |
+| `syncSystemBarAppearance` | AppHost 私有方法 | 系统栏文字色幂等同步（状态栏文字+导航指示条同取 textPrimary 双值；色值不变零重调；窗口未绑定 no-op） |
+| `mainWindow` / `lastSystemBarContent` | AppHost 私有字段 | 主窗口句柄/上次已应用系统栏文字色记忆值 |
+
+## 鸿蒙域完成钮倒计时命名（S07 成功完成态 10s 自动回主页）
+
+S07 完成页「完成」钮成功完成态承载 10 秒倒计时（文案逐秒递减），归零自动
+触发与手点完全相同的动作（清栈回 S01）；用户任何主动交互（触摸/覆盖层弹出）
+即取消，页面不可见（退后台/被盖顶）即取消且不恢复；失败态不计（保留重试
+入口）。全部为技术标识（英文直白），无航空隐喻词。分层承袭彩蛋入口先例：
+准入/递减/状态机决策全量纯函数落 ui/viewmodel/DoneCountdown（host 断言钉死
+转移语义）；时长是 UI 规格值入 Token（TOAST/NOTICE 时长同族），节拍是定时器
+机制细节与纯函数同文件（VERSION_TAP_WINDOW_MS 先例）；组件只持状态＋定时器/
+导航副作用，手点与归零共用 finish 唯一出口。
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `DONE_COUNTDOWN_SECONDS` | ui/theme 常量 | S07 完成钮自动回主页倒计时 10s（成功完成态，主动交互即取消；与 TOAST_DURATION_MS/NOTICE_DURATION_MS 同族） |
+| `DONE_COUNTDOWN_TICK_MS` | ui/viewmodel 常量 | 倒计时节拍 1000ms（每 tick 剩余秒减 1） |
+| `doneCountdownEnabled` | ui/viewmodel 纯函数 | 倒计时准入（仅 outcome='completed'，收/发/剪贴板完成共用判定单源；null param 防御 false） |
+| `nextDoneCountdownSeconds` | ui/viewmodel 纯函数 | 剩余秒演进（递减 1，0/负输入钳 0；调用方值域 {0..10}） |
+| `DoneCountdownPhase` / `DoneCountdownEvent` | ui/viewmodel 类型 | 状态相位 idle/armed/counting/cancelled；驱动事件 shown/hidden/touch/overlay/tick |
+| `DoneCountdownState` / `DoneCountdownDecision` | ui/viewmodel 接口 | 状态（phase+seconds）/转移决策（次态+startTimer/stopTimer/finish 副作用旗标，决策本身零副作用） |
+| `initialDoneCountdownState` / `reduceDoneCountdown` | ui/viewmodel 纯函数 | 初始态（准入 armed/未准入 idle）/状态机转移（armed 对 hidden/tick 免疫、首次 shown 开计、counting 态 hidden/touch/overlay 取消、tick 归零 finish、cancelled 终态无恢复边、idle 恒惰性） |
+| `done_done_countdown` | i18n 键（zh/en/base 三目录） | 倒计时钮文案：zh_CN「完成 (%ds)」/en_US 与 base「Done (%ds)」（%d 参数化占位，localeStringFormat 传 number；done 组域键连续） |
+| DonePage `cd` / `countdownTimer` / `doneNavId` / `navObserverCb` | pages 页面字段 | 倒计时状态（@Local）/setInterval 句柄（-1 哨兵）/自身 NavDestination id（懒获取缓存）/观察者回调引用（off 同引用） |
+| DonePage `applyDecision` / `finish` / `clearCountdownTimer` / `onNavDestinationUpdate` | pages 私有方法 | reducer 决策应用（副作用旗标执行）/手点与归零共用出口（清定时器+clear）/幂等清定时器/观察者回调（navDestinationId 归属过滤+shown/hidden 分发） |
+
 ## 使用规则
 
 1. **品牌层**（README 标题、App 名称、文档封面）：用「AirLane」
@@ -945,3 +1025,118 @@ core/identity 契约+形态校验纯函数（host 可验）→netstack 编排件
 |---|---|---|---|
 | `TrayFlyoutHost._windowAnimationEpoch` | 私有字段 | HWND 滑行动画代际号（新动画即刻取代在飞旧动画，旧循环下一帧自退——后台线程动画的互斥件） | — |
 | `TrayFlyoutActivationWatcher` | Windows · 前台哨类 | 托盘 flyout 的前台哨（EVENT_SYSTEM_FOREGROUND WinEvent 钩：前台落到 flyout 之外任意窗口即经窗口调度器延迟派发失焦回调——AttachThreadInput 抢前台使 active 态冻结于 flyout、WM_ACTIVATE 不再来、WinUI/Reactor 激活事件双双失明，此为点外部收起链的应用层补链；守卫链复用 TrayFlyoutHost.OnDeactivated；单 flyout 单槽、Closed 摘钩幂等） | — |
+
+## 鸿蒙域设置页完全退出命名（S03 完全退出）
+
+设置页新增「完全退出」行动行（危险档确认对话框防误触——遮罩点击=取消既有
+语义复用）：确认后编排 AppHost.dispose（引擎停+长时任务释放+实况窗收尾+
+常驻通知撤销——既有收尾面全量复用，不造第二停机面）＋UIAbility terminateSelf
+退进程。全部为技术标识（英文直白），无航空隐喻词；i18n 键随三文件齐平纪律。
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `settings_exit_title` | i18n 键 | 设置页完全退出行动行文案「完全退出」 |
+| `settings_exit_confirm_title` | i18n 键 | 完全退出确认对话框标题「完全退出」 |
+| `settings_exit_confirm_message` | i18n 键 | 确认对话框正文（退出将停止发现与传输服务，未完成传输中断） |
+| `fullExit` | pages/SettingsPage 私有方法 | 退出编排单源（AppHost.current().dispose() ＋ getHostContext().terminateSelf()；dispose 异常容错后仍 terminate） |
+| `exitConfirmVisible` | pages/SettingsPage @Local | 完全退出确认对话框显隐 |
+
+## 鸿蒙域公共下载落地批命名（接收文件直落公共下载目录）
+
+接收落盘根从沙箱 `filesDir/Download/AirLane` 切换到公共下载目录
+`Download/<包名>/`（停机坪——飞机卸货落定之处，隐喻接收文件直落系统
+下载目录的应用专属子目录；航空隐喻一词入组件映射表，技术标识
+`publicDownload` 英文直白）。机制=`DocumentViewPicker.save()` DOWNLOAD
+模式（API 12 起）免弹窗静默取目录 URI（自带持久化权限），授权目录
+pick 流（甲 D5 形态）退役。分层承袭：判定/计划纯函数落 runtime（host
+可验）、picker/fileIo 设备 API 落 netstack、行渲染落 pages；i18n 键随
+三文件齐平纪律。
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `PublicDownloadGateway` | netstack 类 | 停机坪网关：DOWNLOAD 模式 `save()` 静默取目录 URI（取消/失败如实返 null）＋存档现势读取＋FileUri→真实路径解析＋可写性探针（自 DownloadDirGateway 迁入，探针文件用毕即清不 mkdir）；接位删除 `DownloadDirGateway`（pick/activate/persistPermission 全链退役） |
+| `PublicDirFace` | runtime 接口 | 停机坪设备接口（ensureDir/probeWritable/resolvePath 三方法；EngineParts.publicDir 消费面，可选+可 null 双兜底惯例不变） |
+| `PublicDirOutcome` | runtime 接口 | 公共目录确保结果（ok/uri/path：ok=目录 URI 就绪携真实路径；取消/失败/件缺 ok=false；uri=path 同源直用非字段双写） |
+| `publicDownloadUri` | SettingsSnapshot 可选字段（自 downloadDirUri 改名） | 停机坪存档目录 URI（语义随键变：DOWNLOAD 模式自带持久化授权，无重激活面；''=未取到待前台确保，沙箱兜底；探针失效清键自愈） |
+| `ensurePublicDownload` | EngineRuntime 编排 | 停机坪确保编排（stagingRoot 决策单源：ensure→probe→可写 stagingRoot=公共真实路径，不可写/失败回沙箱兜底；探针失败清存档键下一前台重取自愈；`downloaddir:fallback` 知会仅「公共→沙箱」状态跃迁沿发一次防重复 Toast） |
+| `planSandboxMigration` | runtime 纯函数 | 沙箱存量迁移计划（输入沙箱清单/公共现有名单/活跃会话门控；`*.part` 在途半成品排除＋逐文件 makeConflictFreeName 冲突重命名；deferred=有活跃会话延后至下一前台） |
+| `SandboxMigrationPlan` / `MigrationMove` | runtime 接口 | 迁移计划载荷（deferred 门控位＋moves 逐对 sourceName→targetName） |
+| `updateSourcePaths` | HistoryStore 方法 | 历史源路径批量改写（迁移连带：逐对按 source_path 旧值定位 UPDATE 新值；rdb=null 内存形态同语义改写） |
+| `settings_landing_dir` | i18n 键（zh/en/base 三目录） | 设置页「落地目录」行名（原 `settings_download_dir` 行名键接位退役） |
+| `settings_landing_dir_active` / `_pending` | i18n 键（三目录） | 落地目录行激活态副行（「已激活」/「待前台激活」） |
+| `done_saved_badge_public` | i18n 键（三目录） | 完成页公共域徽章「已保存到系统下载目录」（原 `done_saved_badge` file:// 旧形态键退役，`done_saved_badge_sandbox` 保留） |
+| 退役 i18n 键 | string.json | `done_saved_badge`＋`settings_download_dir` 键族 7 键（`_current`/`_reactivate`/`_hint`/`_pick_hint`/`_busy`/`_activated`/`_fallback`——行内失败 Toast 随 pick 流删，回退知会统一走 `downloaddir_fallback_toast` 保留键） |
+
+## 鸿蒙域图库落地批命名（收到图片/视频写入系统图库）
+
+接收完成后的媒体（图片＋视频）追加副本入系统图库编排（机库——媒体入库
+停驻之处，与「停机坪」同族航空隐喻；技术标识 `gallery` 英文直白）。机制＝
+`WRITE_IMAGEVIDEO` 运行时授权＋`photoAccessHelper.createAsset`→fileIo copy
+（下载目录源直读）；自动为主＋SaveButton 手动兜底（只增不删）；下载副本保留
+开关默认开＝双落、关＝图库成功后后置清理（per-batch 计数闸防打断剪贴板写回）；
+拒授回落下载＋诚实徽章；持久待存清单（历史行 galleryPending 标记携快照值，
+补存只消费 pending，存量不回补）。分层承袭：判定/计划/计数闸/权限三态纯函数
+落 runtime（host 可验）、photoAccessHelper/abilityAccessCtrl 设备 API 落
+netstack、徽章/开关行/SaveButton 落 ui/pages；i18n 键随三文件齐平纪律。
+
+### 组件映射与 netstack 件
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| 机库 | 组件映射（航空隐喻） | 接收媒体入系统图库（`gallery` 域，网关 `GallerySaveGateway`） |
+| `GallerySaveGateway` | netstack 类 | 机库网关：ensurePermission（requestPermissionsFromUser＋in-flight 闸防并发双弹，ScreenshotWatcher 同形打点）/isGranted（checkAccessToken 活查询覆盖设置页翻转）/saveToGallery（createAsset→URI→fileIo copy→close，失败 ok=false＋reason）/supportedFormats（getSupportedPhotoFormats 缓存）；设备壳 host 不测 |
+| `GallerySaveFace` | runtime 接口 | 机库设备接口（ensurePermission/isGranted/saveToGallery/supportedFormats；EngineParts.gallery 消费面，可选+可 null 双兜底惯例） |
+| `GallerySaveOutcome` | runtime 接口 | 图库保存结果（ok/galleryUri/reason；ok=true 携资产 URI，失败 reason 如实） |
+| `GalleryPhotoType` | runtime 类型 | 媒体类型二值（'image'\|'video'；网关映射 PhotoType.IMAGE/VIDEO，runtime 零设备枚举直依） |
+
+### runtime/ 纯函数与编排件
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `GallerySessionSnapshot` | runtime 接口 | 接收会话图库两开关快照（autoSave/keepDownloadCopy；beginSession 快照入会话，在途不受中途切换） |
+| `GallerySavePlanItem` | runtime 接口 | 图库保存计划项（kind:'save'\|'pending'\|'skip'＋fileId/fileName/finalPath/photoType/title/keepCopy） |
+| `planGallerySaves` | runtime 纯函数 | 逐 saved 三分档计划（快照图库开关∧MIME image/video∧扩展名支持∧finalPath 非空＝eligible；eligible∧saveAllowed→save／eligible∧¬saveAllowed→pending／¬eligible→skip；硬失败不入 pending） |
+| `sanitizeGalleryTitle` | runtime 纯函数 | PhotoCreationConfig title 净化（非法字符 `\ / : * ? " ' ` < > \| { } [ ]` 剔除＋扩展名剔除＋title+ext 总长钳 255） |
+| `GalleryPermissionState` | runtime 类型 | 权限三态（'granted'\|'not_requested'\|'denied'） |
+| `galleryPermissionState` | runtime 纯函数 | 三态判定（granted 活查询→granted／requested=false∧未授→not_requested／requested=true∧未授→denied） |
+| `GalleryCleanupGate` | runtime 模块 | per-batch 计数闸纯函数（双 sink 落定报告＋清理意向登记＋放行判定；域隔离不串接两 sink） |
+| `BatchCleanupState` / `CleanupIntent` | runtime 接口 | 闸状态（clipboardSettled/gallerySettled/intents）/清理意向（finalPath/galleryUri） |
+| `initialCleanupState` / `withSinkSettled` / `withCleanupIntent` / `cleanupReady` | runtime 纯函数 | 初始态/落定报告（domain:'clipboard'\|'gallery'）/意向登记/放行判定（intents 非空∧双落定） |
+| `GALLERY_CLEANUP_TIMEOUT_MS` | runtime 常量 | 计数闸超时兜底 30000ms（超时按落定计如实打点，防御上限） |
+| `ReceiveDeps.gallerySink` / `gallerySettings` | runtime 接口扩展字段 | 图库写回钩子（onCompleted 入史后 fire-and-forget 异常吞，携 sessionId＋会话快照）/两开关现势 getter（beginSession 快照数据源；可选+可 null） |
+| `IncomingSession.gallerySnapshot` | ReceiveCoordinator 会话字段 | 会话登记时两开关快照（可选；onCompleted 携快照消费，在途不受中途切换） |
+| `galleryAutoSave` / `galleryKeepDownloadCopy` / `galleryPermissionRequested` | SettingsSnapshot 可选字段 | 图库自动保存开关（默认 true）/下载副本保留开关（默认 true，关＝媒体仅图库后置清理）/权限已请求持久标记（默认 false，重启不重弹） |
+| `EngineParts.gallery` | 件注入面扩展 | 机库可选件（可选+可 null 双兜底，存量 fake 构造零改动） |
+| `saveHistoryEntryToGallery` | EngineRuntime 动作 | 历史行手动存图库（SaveButton 兜底，只增不删——仅回补 galleryUri 不清下载副本） |
+| `consumeGalleryPending` | EngineRuntime 编排 | 前台待存清单补存（活查询已授→消费 pending 行→按携带快照值保存＋清理；开关现势关懒清空；硬错误清 pending、权限类保留） |
+| `gallery:saved` / `gallery:pending` | 事件 payload 文法 | 图库保存成功回补/待存登记（TRANSFER_CHANGED，驱动快照 refresh 徽章响应式） |
+| `history:gallerycleaned` | 事件 payload 文法 | 后置清理落定（HISTORY_CHANGED，sourcePath 改写 galleryUri 驱动徽章翻转） |
+
+### core/store 扩展
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `HistoryEntryRecord.galleryUri` | core 接口扩展字段 | 图库资产 URI（file://media/…；''/缺省＝未存；可选） |
+| `HistoryEntryRecord.galleryPending` | core 接口扩展字段 | 待存标记（仅接收完成时登记，存量/迁移行恒 false——D6 存量不回补由数据形态守住；可选） |
+| `HistoryEntryRecord.galleryKeepCopy` | core 接口扩展字段 | 接收时下载副本开关快照（补存清理决策输入，会话退役不丢；可选） |
+| `HistoryEntryRecord.fileId` | core 接口扩展字段 | SavedFileSummary.fileId 透传（DonePage 徽章对位键，多命中取 finishedAtMs 最新；可选） |
+| `updateGalleryStates` / `GalleryStateUpdate` | HistoryStore 方法＋接口 | 图库态最小更新面（galleryUri 回补＋pending 清位同语句，按 source_path 现势＋direction incoming 定位；updateSourcePaths 同构） |
+| `queryGalleryPending` | HistoryStore 方法 | 待存清单查询（gallery_pending=1 行，补存链唯一消费面） |
+| `clearGalleryPending` | HistoryStore 方法 | 待存清单清空（图库开关现势关补存消费时懒清） |
+| `historyColumnType` | StoreSchema 纯函数 | 历史表列迁移类型单源（gallery_pending/gallery_keep_copy→INTEGER，余 TEXT；ALTER 类型随列定义，新装/存量库一致） |
+| gallery 四列 | StoreSchema | `gallery_uri TEXT`/`gallery_pending INTEGER`/`gallery_keep_copy INTEGER`/`file_id TEXT`（DDL/HISTORY_COLUMNS/fromRow/rowValues/columnsToAdd 五处连带） |
+
+### ui/ 徽章与 i18n
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `badgeDomain` 四态扩展 | ui/viewmodel 纯函数 | 落盘域增 'gallery'（file://media/ 前缀命中，判定置公共根前缀之前；存量 public/sandbox/none 三态行为不变） |
+| `galleryBadge` / `GalleryBadgeState` | ui/viewmodel 纯函数＋类型 | 图库域正交徽章三态（'saved' galleryUri 非空／'manual' eligible∧未存兜底按钮态／'none' 非媒体·开关关） |
+| `done_saved_badge_gallery` | i18n 键（三目录） | 完成页图库域 chip「已存入图库」（双落并列） |
+| `done_saved_badge_gallery_only` | i18n 键（三目录） | 完成页 D3 关态单落徽章「已保存到图库」（下载 chip 不出） |
+| `gallery_save_manual` | i18n 键（三目录） | SaveButton 外层说明文案「存入图库」（控件文本用系统默认免 CUSTOMIZE_SAVE_BUTTON） |
+| `gallery_save_failed` | i18n 键（三目录） | 手动保存失败提示 |
+| `gallery_manual_saved_keep_copy` | i18n 键（三目录） | 手动保存成功提示「已存入图库，下载副本仍保留」（只增不删口径） |
+| `settings_gallery_autosave` / `_hint` / `_denied` | i18n 键（三目录） | 设置页图库自动保存开关行名/副行/拒授引导副行 |
+| `settings_gallery_keep_download` / `_hint` | i18n 键（三目录） | 设置页下载副本保留开关行名/副行（关态语义「关闭后图片/视频只存入图库」） |
+| `gallery_permission_reason` | i18n 键（三目录） | module.json5 WRITE_IMAGEVIDEO reason 字符串 |

@@ -51,6 +51,9 @@ export default function historyRecorderTest() {
       expect(records[1].size).assertEqual(20);
       expect(records[1].terminalState).assertEqual('completed');
       expect(records[1].peerFingerprint).assertEqual('fp-sender');
+      // fileId 透传（完成页徽章对位键）
+      expect(records[0].fileId).assertEqual('f1');
+      expect(records[1].fileId).assertEqual('f2');
     });
 
     it('historyEntriesFromIncomingFailure_failedReasonPassthrough', 0, () => {

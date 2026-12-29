@@ -13,6 +13,23 @@ function peerInfo(fingerprint: string, alias: string): DeviceInfo {
  */
 export default function peerRegistryTest() {
   describe('PeerRegistryTest', () => {
+    it('sameAddressMultipleRecords_snapshotInsertionOrder', 0, () => {
+      // 同地址多记录（多设备共址/回显报文/对端换身份）：snapshot 保插入序，
+      // 刷新不改序——地址反查首匹配可命中陈旧记录，register 回应钉扎期望
+      // 因此取 announce 自述直传（replyExpectedFingerprint）
+      const registry: PeerRegistry = new PeerRegistry(null, 'own-fp');
+      registry.upsert(peerInfo('fp-stale', 'Echo'), '192.168.123.67');
+      registry.upsert(peerInfo('fp-live', 'Admin'), '192.168.123.67');
+      const snapshot: PeerRecord[] = registry.snapshot();
+      expect(snapshot.length).assertEqual(2);
+      expect(snapshot[0].info.fingerprint).assertEqual('fp-stale');
+      expect(snapshot[1].info.fingerprint).assertEqual('fp-live');
+      // 刷新既有记录不改插入序
+      registry.upsert(peerInfo('fp-live', 'Admin'), '192.168.123.67');
+      expect(registry.snapshot()[0].info.fingerprint).assertEqual('fp-stale');
+      expect(registry.size()).assertEqual(2);
+    });
+
     it('upsert_newPeerCreatesRecord', 0, () => {
       let now: number = 1000;
       const registry: PeerRegistry = new PeerRegistry((): number => now, 'own-fp');
@@ -85,6 +102,46 @@ export default function peerRegistryTest() {
       expect(registry.isTrusted('fp-a')).assertFalse();
       // 未知指纹无信任位
       expect(registry.isTrusted('fp-unknown')).assertFalse();
+    });
+
+    it('remove_existingDeletesRecordWithFlags', 0, () => {
+      const registry: PeerRegistry = new PeerRegistry(null, 'own-fp');
+      registry.upsert(peerInfo('fp-a', 'A'), '192.168.1.2');
+      registry.upsert(peerInfo('fp-b', 'B'), '192.168.1.3');
+      registry.setTrusted('fp-a', true);
+      registry.setFavorite('fp-a', true);
+      // 删除即三清（peer＋信任＋收藏内联记录）：true＋记录消失＋信任位归 false
+      expect(registry.remove('fp-a')).assertTrue();
+      expect(registry.get('fp-a')).assertNull();
+      expect(registry.isTrusted('fp-a')).assertFalse();
+      expect(registry.size()).assertEqual(1);
+      // 邻记录不受扰
+      expect(registry.get('fp-b') !== null).assertTrue();
+      // 再删同指纹 false（幂等无记录）
+      expect(registry.remove('fp-a')).assertFalse();
+    });
+
+    it('remove_unknownReturnsFalse', 0, () => {
+      const registry: PeerRegistry = new PeerRegistry(null, 'own-fp');
+      expect(registry.remove('fp-unknown')).assertFalse();
+      expect(registry.size()).assertEqual(0);
+    });
+
+    it('remove_ownFingerprintFalse', 0, () => {
+      const registry: PeerRegistry = new PeerRegistry(null, 'own-fp');
+      // 本机自滤永不在表：删除本机指纹恒 false（含大小写/空白容错口径）
+      expect(registry.remove('own-fp')).assertFalse();
+      expect(registry.remove(' OWN-FP ')).assertFalse();
+      expect(registry.size()).assertEqual(0);
+    });
+
+    it('remove_normalizeKeyCaseAndWhitespace', 0, () => {
+      const registry: PeerRegistry = new PeerRegistry(null, 'own-fp');
+      registry.upsert(peerInfo('FP-Mixed', 'Mixed'), '192.168.1.2');
+      // 归一键（trim+lowercase）命中：混合大小写＋空白删除成立
+      expect(registry.remove(' fp-mIXed ')).assertTrue();
+      expect(registry.get('fp-mixed')).assertNull();
+      expect(registry.size()).assertEqual(0);
     });
   });
 }

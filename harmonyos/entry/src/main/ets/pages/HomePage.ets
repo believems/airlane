@@ -1,12 +1,19 @@
 /**
- * S01 设备首页（tab=home）：强调型标题头（大标题+副题+刷新钮）→本机身份卡
- * （渐变头像+别名+机型+改名 chip）→快捷操作行 4 钮（多选群发/服务卡片 guide
- * 半模态/系统分享最近接收文件 P5/Web 分享 push S11；单目标发送经设备行点击承载）
- * →在线设备节（计数+设备卡列表：收藏置顶/离线 62% 透明沉底，
- * online 判定=快照投影 PEER_ONLINE_TIMEOUT_MS 单源）→空态卡（重新扫描/手动
- * 添加双 chip）→引擎错误行（容错呈现）→页脚门卫摘要。
- * 多选模式底部浮出 selbar（已选 N 台+取消+发送）；下拉刷新=快照重建（D10）。
- * 手动添加半模态：IP+端口+完整指纹三字段（D7）格式校验→单播 register 探测。
+ * S01 设备首页（tab=home）：强调型标题头（大标题+副题+手动添加钮+刷新钮）
+ * →本机身份卡（渐变头像+别名+机型+改名 chip）→快捷操作行 4 钮（多选群发/
+ * 服务卡片 guide 半模态/系统分享最近接收文件 P5/Web 分享 push S11；单目标
+ * 发送经设备行点击承载）→在线设备节（计数+设备卡列表：收藏置顶/离线 62%
+ * 透明沉底，online 判定=快照投影 PEER_ONLINE_TIMEOUT_MS 单源）→空态卡
+ * （重新扫描/手动添加双 chip，peers 全空时呈现）→引擎错误行（容错呈现）→
+ * 页脚门卫摘要。手动添加入口头部钮任意 peer 状态可达（空态卡双 chip 为
+ * 空态引导形态）。
+ * 多选模式底部浮出 selbar（已选 N 台+取消+发送）；真下拉刷新=主动重扫
+ * （dispatch.rescan announce burst＋已存离线对端单播补探测＋发现事件链，
+ * 转圈有界重入忽略，下拉/空态重扫/头部刷新三入口同源）。
+ * 离线行点击=单点可达性重探（引擎 probePeer seam：成功复通呈现/失败错误
+ * Toast）；手动添加半模态：IP+端口+完整指纹三字段（D7）格式校验→单播
+ * register 探测。设备行左滑删除（在线/离线均可，多选态禁用）→忘记危险确认
+ * →引擎彻底忘记（备注/信任/PIN 三清）→PEERS_CHANGED 刷新行消失。
  * 快照/动作面经宿主注入（AppViewModel+AppDispatch）；Toast 宿主挂装配层。
  */
 import { common } from '@kit.AbilityKit';
@@ -23,6 +30,7 @@ import { ShareOutGateway } from '../netstack/ShareOutGateway';
 import { AccessGate } from '../core/security/AccessPolicy';
 import { DeviceCard } from '../ui/components/DeviceCard';
 import { RenameSheet } from '../ui/components/RenameSheet';
+import { ConfirmDialog } from '../ui/components/ConfirmDialog';
 import { SheetHandle } from '../ui/components/SheetHandle';
 import { TokenColorMode, tokenColor, brandGradientColors,
   RADIUS_CARD, RADIUS_ICON, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
@@ -42,6 +50,8 @@ export struct HomePage {
   }
   /** md/lg 分栏左主栏态：设备行选中高亮联动右栏详情（S01/S08 联动消费面）。 */
   @Param splitMode: boolean = false;
+  /** 悬浮胶囊底避让量（Index 按断点/紧凑态换算注入；lg=0）。 */
+  @Param floatBarInset: number = 0;
   @Local vm: HomeViewModel = new HomeViewModel();
   /** 分栏态当前右栏详情设备指纹（info 点击登记，选中行高亮源）。 */
   @Local activeDetailFp: string = '';
@@ -51,11 +61,56 @@ export struct HomePage {
   @Local manualTried: boolean = false;
   /** 服务卡片 guide 半模态挂起（应用不代系统添加卡片——桌面长按图标添加说明）。 */
   @Local cardGuideVisible: boolean = false;
+  /** 左滑删除确认挂起指纹（''=无；覆盖层分页槽 OR 合成源）。 */
+  @Local forgetConfirmFp: string = '';
 
   aboutToAppear(): void {
     if (this.model.snapshot === null && this.dispatch !== null) {
       this.model.applySnapshot(this.dispatch.getSnapshot());
     }
+    this.syncOverlaySlot();
+  }
+
+  aboutToDisappear(): void {
+    // 页销毁清自身分页槽（OR 语义：只清自身贡献不动他页）
+    this.model.homeOverlayActive = false;
+  }
+
+  /**
+   * 页级覆盖层活跃复合值入 model 分页槽（OR 旗标）：多选 selbar/手动
+   * 添加/改名/guide/忘记确认任一在屏即 true——悬浮胶囊据此隐藏（覆盖层 z 序
+   * 低于胶囊，不隐藏会浮于 scrim 之上）；分页槽语义两覆盖层并存先关不误清。
+   */
+  @Monitor('vm.multiSelect', 'vm.manualVisible', 'vm.renameVisible', 'cardGuideVisible', 'forgetConfirmFp')
+  onOverlayStateChange(): void {
+    this.syncOverlaySlot();
+  }
+
+  private syncOverlaySlot(): void {
+    this.model.homeOverlayActive = this.vm.multiSelect || this.vm.manualVisible ||
+      this.vm.renameVisible || this.cardGuideVisible || this.forgetConfirmFp !== '';
+  }
+
+  /**
+   * 分栏选中高亮现势：快照设备行消失（忘记/对端撤 announce）即清
+   * activeDetailFp——防同指纹再发现时选中高亮复现。
+   */
+  @Monitor('model.snapshot')
+  onSnapshotPeerSetChange(): void {
+    if (this.activeDetailFp === '') {
+      return;
+    }
+    const snapshot = this.model.snapshot;
+    if (snapshot === null) {
+      this.activeDetailFp = '';
+      return;
+    }
+    for (const peer of snapshot.peers) {
+      if (peer.fingerprint === this.activeDetailFp) {
+        return;
+      }
+    }
+    this.activeDetailFp = '';
   }
 
   private peers(): PeerView[] {
@@ -161,20 +216,39 @@ export struct HomePage {
       });
   }
 
-  /** 设备行点击：多选=勾选（离线不可选）；常态=在线进 S04 单目标/离线 Toast。 */
+  /**
+   * 离线设备行实动作：对该 peer 单点可达性重探（既有单播探测 seam，VM 单飞
+   * 重入忽略）——成功复通（快照事件链呈现在线+Toast）；失败明确错误 Toast
+   * （不入库语义在引擎侧，与手动添加分档：备注保留）。
+   */
+  private probeOffline(peer: PeerView): void {
+    this.vm.probePeer(this.dispatch, peer.address, peer.port, peer.fingerprint)
+      .then((outcome: ManualPeerOutcome | null): void => {
+        if (outcome === null) {
+          return;
+        }
+        if (outcome.ok) {
+          this.toast($r('app.string.home_probe_ok'));
+        } else {
+          this.model.enqueueToast(`${this.stringOf($r('app.string.home_probe_failed'))} · ${outcome.errorText}`);
+        }
+      });
+  }
+
+  /** 设备行点击：多选=勾选（离线不可选→重探）；常态=在线进 S04 单目标/离线重探。 */
   private onPeerTap(peer: PeerView): void {
     if (this.vm.multiSelect) {
       if (peer.online) {
         this.vm.toggleSelected(peer.fingerprint);
       } else {
-        this.toast($r('app.string.home_device_offline_toast'));
+        this.probeOffline(peer);
       }
       return;
     }
     if (peer.online) {
       this.pushCompose([peer.fingerprint]);
     } else {
-      this.toast($r('app.string.home_device_offline_toast'));
+      this.probeOffline(peer);
     }
   }
 
@@ -393,6 +467,9 @@ export struct HomePage {
     }
     .width('100%')
     .height('100%')
+    // 多字段半模态键盘避让：底避让抬升整 sheet 至键盘上方（三字段+双钮
+    // 全可见可点；单字段半模态由系统 DEFAULT 避让保焦点字段即可）
+    .padding({ bottom: this.model.keyboardHeightVp })
   }
 
   /** 服务卡片 guide 半模态（桌面长按图标添加说明——应用不代系统添加卡片如实）。 */
@@ -479,6 +556,24 @@ export struct HomePage {
     .backgroundColor(tokenColor('overlayBackground', this.mode))
   }
 
+  /** 左滑删除钮（danger 底白字）：点击弹忘记确认对话框（遮罩点击=取消）。 */
+  @Builder
+  swipeDeleteButton(peer: PeerView) {
+    Row() {
+      Text($r('app.string.home_swipe_delete'))
+        .fontSize(FONT_BODY)
+        .fontColor(Color.White)
+    }
+    .width(80)
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(RADIUS_CARD)
+    .backgroundColor(tokenColor('danger', this.mode))
+    .onClick(() => {
+      this.forgetConfirmFp = peer.fingerprint;
+    })
+  }
+
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
       Refresh({ refreshing: this.vm.refreshing }) {
@@ -497,17 +592,32 @@ export struct HomePage {
               .layoutWeight(1)
               .alignItems(HorizontalAlign.Start)
 
-              Column() {
-                SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                  .fontSize(20)
-                  .fontColor([tokenColor('textSecondary', this.mode)])
+              Row({ space: SPACE_8 }) {
+                Column() {
+                  SymbolGlyph($r('sys.symbol.plus'))
+                    .fontSize(20)
+                    .fontColor([tokenColor('textSecondary', this.mode)])
+                }
+                .width(40)
+                .height(40)
+                .justifyContent(FlexAlign.Center)
+                .accessibilityText($r('app.string.home_empty_manual'))
+                .onClick(() => {
+                  this.vm.openManual();
+                })
+
+                Column() {
+                  SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                    .fontSize(20)
+                    .fontColor([tokenColor('textSecondary', this.mode)])
+                }
+                .width(40)
+                .height(40)
+                .justifyContent(FlexAlign.Center)
+                .onClick(() => {
+                  this.vm.refresh(this.model, this.dispatch);
+                })
               }
-              .width(40)
-              .height(40)
-              .justifyContent(FlexAlign.Center)
-              .onClick(() => {
-                this.vm.refresh(this.model, this.dispatch);
-              })
             }
             .width('100%')
 
@@ -632,6 +742,14 @@ export struct HomePage {
                     .width('100%')
                     .alignItems(VerticalAlign.Center)
                   }
+                  // 多选态空选项禁用左滑（防误删）；常态左滑露出删除钮
+                  .swipeAction(this.vm.multiSelect ? {} : {
+                    end: {
+                      builder: (): void => {
+                        this.swipeDeleteButton(peer);
+                      }
+                    }
+                  })
                 }, (peer: PeerView) => `${peer.fingerprint}:${peer.online}:${peer.trusted}:${peer.favorite}:${peer.noteAlias ?? ''}`)
               }
               .width('100%')
@@ -666,7 +784,7 @@ export struct HomePage {
               .fontColor(tokenColor('textTertiary', this.mode))
               .width('100%')
               .textAlign(TextAlign.Center)
-              .margin({ top: SPACE_8, bottom: SPACE_28 })
+              .margin({ top: SPACE_8, bottom: SPACE_28 + this.floatBarInset })
           }
           .width('100%')
           .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, top: SCREEN_MARGIN_TOP })
@@ -710,6 +828,24 @@ export struct HomePage {
 
       if (this.cardGuideVisible) {
         this.cardGuideSheet()
+      }
+
+      if (this.forgetConfirmFp !== '') {
+        ConfirmDialog({
+          title: $r('app.string.confirm_forget_title'),
+          message: $r('app.string.confirm_forget_message'),
+          danger: true,
+          mode: this.mode,
+          onConfirm: (): void => {
+            const fingerprint: string = this.forgetConfirmFp;
+            this.forgetConfirmFp = '';
+            this.vm.forgetPeer(this.dispatch, fingerprint);
+            this.toast($r('app.string.forget_done_toast'));
+          },
+          onCancel: (): void => {
+            this.forgetConfirmFp = '';
+          }
+        })
       }
     }
     .width('100%')

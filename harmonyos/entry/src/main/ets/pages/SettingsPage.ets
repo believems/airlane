@@ -12,7 +12,7 @@
  * （版本/协议版本 LocalSend v2.2 兼容/开源声明 Apache-2.0+THIRD_PARTY_NOTICES——版本行连点 5 次进开发自检台彩蛋入口）
  * →后台策略脚注。开关/右值与持久化设置实时同步（渲染时全量回读快照 settings 面）。
  */
-import { common, bundleManager } from '@kit.AbilityKit';
+import { common, bundleManager, abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
 import { i18n } from '@kit.LocalizationKit';
 import { router } from '@kit.ArkUI';
 import { AppViewModel, AppearanceSetting } from '../ui/AppModels';
@@ -20,7 +20,8 @@ import { AppDispatch } from '../ui/viewmodel/AppDispatch';
 import { SettingsViewModel, trustedPeerViews, nextVersionTapCount, VERSION_TAP_TRIGGER } from '../ui/viewmodel/SettingsViewModel';
 import { AccessGate } from '../core/security/AccessPolicy';
 import { PeerView, SettingsSnapshot, resolvedAlias } from '../runtime/Snapshot';
-import { WebShareToggleOutcome, DownloadDirPickOutcome, DownloadDirState } from '../runtime/EngineRuntime';
+import { WebShareToggleOutcome, DownloadDirState } from '../runtime/EngineRuntime';
+import { AppHost } from '../ui/AppHost';
 import { RenameSheet } from '../ui/components/RenameSheet';
 import { ConfirmDialog } from '../ui/components/ConfirmDialog';
 import { DevicePickerSheet } from '../ui/components/DevicePickerSheet';
@@ -36,6 +37,8 @@ export struct SettingsPage {
   @Param model: AppViewModel = new AppViewModel();
   @Param dispatch: AppDispatch | null = null;
   @Param navStack: NavPathStack | null = null;
+  /** 悬浮胶囊底避让量（Index 按断点/紧凑态换算注入；lg=0）。 */
+  @Param floatBarInset: number = 0;
   /** 色彩模式源＝模型投影（快照 appearance+系统深浅 @Trace 求值期建立依赖）。 */
   private get mode(): TokenColorMode {
     return this.model.effectiveColorMode();
@@ -48,13 +51,16 @@ export struct SettingsPage {
   @Local lastVersionTapAtMs: number = 0;
   /** Web 启停异步忙闸（受控开关视觉态随快照，失败不脱钩）。 */
   @Local webBusy: boolean = false;
-  /** 下载目录选取/重激活异步忙闸。 */
-  @Local dirBusy: boolean = false;
+  /** 完全退出确认对话框显隐（遮罩点击=取消既有语义）。 */
+  @Local exitConfirmVisible: boolean = false;
+  /** 图库权限拒授态（已请求 ∧ 活查询未授→副行引导去系统设置）。 */
+  @Local galleryDenied: boolean = false;
 
   aboutToAppear(): void {
     if (this.model.snapshot === null && this.dispatch !== null) {
       this.model.applySnapshot(this.dispatch.getSnapshot());
     }
+    this.checkGalleryDenied();
     try {
       const info: bundleManager.BundleInfo =
         bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
@@ -62,6 +68,27 @@ export struct SettingsPage {
     } catch (err) {
       this.versionName = '';
     }
+    this.syncOverlaySlot();
+  }
+
+  aboutToDisappear(): void {
+    // 页销毁清自身分页槽（OR 语义：只清自身贡献不动他页）
+    this.model.settingsOverlayActive = false;
+  }
+
+  /**
+   * 页级覆盖层活跃复合值入 model 分页槽（OR 旗标）：改名/开源声明/
+   * 目标选择器/Web 关确认/口令关确认任一在屏即 true——悬浮胶囊据此隐藏。
+   */
+  @Monitor('vm.renameVisible', 'vm.licenseVisible', 'vm.pickerTarget',
+    'vm.webOffConfirmVisible', 'vm.pinOffConfirmVisible')
+  onOverlayStateChange(): void {
+    this.syncOverlaySlot();
+  }
+
+  private syncOverlaySlot(): void {
+    this.model.settingsOverlayActive = this.vm.renameVisible || this.vm.licenseVisible ||
+      this.vm.pickerTarget !== '' || this.vm.webOffConfirmVisible || this.vm.pinOffConfirmVisible;
   }
 
   private stringOf(res: Resource): string {
@@ -71,6 +98,34 @@ export struct SettingsPage {
 
   private toast(res: Resource): void {
     this.model.enqueueToast(this.stringOf(res));
+  }
+
+  /** 图库拒授态判定（已请求标记 ∧ checkAccessToken 活查询未授→引导副行）。 */
+  private checkGalleryDenied(): void {
+    const requested: boolean = this.vm.settings(this.model).galleryPermissionRequested ?? false;
+    if (!requested) {
+      this.galleryDenied = false;
+      return;
+    }
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const atManager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
+    const perm: Permissions = 'ohos.permission.WRITE_IMAGEVIDEO';
+    atManager.checkAccessToken(context.applicationInfo.accessTokenId, perm)
+      .then((status: abilityAccessCtrl.GrantStatus): void => {
+        this.galleryDenied = status !== abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+      }).catch((): void => {
+        this.galleryDenied = false;
+      });
+  }
+
+  /** 拒授引导：跳系统应用权限设置页（requestPermissionOnSetting 官方路径）。 */
+  private openGalleryPermissionSettings(): void {
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const atManager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
+    const perm: Permissions = 'ohos.permission.WRITE_IMAGEVIDEO';
+    atManager.requestPermissionOnSetting(context, [perm]).catch((): void => {
+      // 引导跳转异常容错（用户可手动经系统设置开启）
+    });
   }
 
   /** 版本行点击：计数演进，第 3/4 次倒数 Toast，第 5 次清零进开发自检台（超窗自然重置）。 */
@@ -199,6 +254,25 @@ export struct SettingsPage {
   }
 
   /** Web 分享关闭落定（危险确认后停监听释放端口）。 */
+  /**
+   * 完全退出编排单源：AppHost dispose（引擎停+长时任务释放+实况窗收尾+
+   * 常驻通知撤销——既有收尾面全量复用）→UIAbility terminateSelf 退进程；
+   * dispose 异常容错（进程退出路径不因停机面单点异常而滞留）。失败 Toast
+   * 呈现（退出滞留明示）。
+   */
+  private fullExit(): void {
+    this.exitConfirmVisible = false;
+    const host: AppHost | null = AppHost.current();
+    if (host !== null) {
+      host.dispose();
+    }
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    context.terminateSelf().catch((err: Error): void => {
+      this.model.enqueueToast(localeStringFormat(context,
+        $r('app.string.settings_exit_failed'), err.message));
+    });
+  }
+
   private confirmWebOff(): void {
     this.vm.webOffConfirmVisible = false;
     const dispatch: AppDispatch | null = this.dispatch;
@@ -236,7 +310,7 @@ export struct SettingsPage {
     this.vm.pinOffConfirmVisible = true;
   }
 
-  /** 授权目录现势（快照读取为刷新锚：config:downloaddir 事件驱动重读）。 */
+  /** 落地目录行激活态现势（快照读取为刷新锚：config:downloaddir 事件驱动重读）。 */
   private dirState(): DownloadDirState {
     const anchor = this.model.snapshot;
     const dispatch: AppDispatch | null = this.dispatch;
@@ -247,54 +321,24 @@ export struct SettingsPage {
     return dispatch !== null ? dispatch.downloadDirState() : empty;
   }
 
-  /** 下载目录行右值：沙箱兜底文案/授权目录名（未激活附「待激活」如实）。 */
+  /**
+   * 落地目录行右值：停机坪子目录名（存档 URI 末段实名；未取到存档的待激活态
+   * 按平台固定包名目录形态如实呈现——D1 包名目录）。
+   */
   private dirValueText(): string {
     const state: DownloadDirState = this.dirState();
-    if (state.uri === '') {
-      return this.stringOf($r('app.string.settings_download_dir_current'));
-    }
-    const segments: string[] = state.uri.split('/');
-    let name: string = segments.length > 0 ? segments[segments.length - 1] : state.uri;
-    try {
-      name = decodeURIComponent(name);
-    } catch (err) {
-      // URI 段解码失败原样呈现
-    }
-    if (name === '') {
-      name = state.uri;
-    }
-    return state.active ? name :
-      `${name} · ${this.stringOf($r('app.string.settings_download_dir_reactivate'))}`;
-  }
-
-  /**
-   * 下载目录行点击：已存 URI 未激活（重启失效态）→重激活；否则→选取
-   * （DocumentViewPicker 授权激活成功 Toast/激活失败回沙箱提示 D5 甲兜底文案；
-   * 取消静默）。异步忙闸防重复触发，忙态副行回显驱动渲染重读激活态。
-   */
-  private tapDownloadDir(): void {
-    const dispatch: AppDispatch | null = this.dispatch;
-    if (dispatch === null || this.dirBusy) {
-      return;
-    }
-    const state: DownloadDirState = dispatch.downloadDirState();
-    this.dirBusy = true;
-    if (state.uri !== '' && !state.active) {
-      dispatch.refreshDownloadDirActivation().then((active: boolean): void => {
-        this.dirBusy = false;
-        this.toast(active ? $r('app.string.settings_download_dir_activated') :
-          $r('app.string.settings_download_dir_fallback'));
-      });
-      return;
-    }
-    dispatch.pickDownloadDir().then((outcome: DownloadDirPickOutcome): void => {
-      this.dirBusy = false;
-      if (outcome.ok) {
-        this.toast($r('app.string.settings_download_dir_activated'));
-      } else if (outcome.uri !== '') {
-        this.toast($r('app.string.settings_download_dir_fallback'));
+    if (state.uri !== '') {
+      const segments: string[] = state.uri.split('/');
+      let name: string = segments.length > 0 ? segments[segments.length - 1] : state.uri;
+      try {
+        name = decodeURIComponent(name);
+      } catch (err) {
+        // URI 段解码失败原样呈现
       }
-    });
+      return name !== '' ? name : state.uri;
+    }
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    return context.applicationInfo.name;
   }
 
   private pushPage(name: string): void {
@@ -366,7 +410,7 @@ export struct SettingsPage {
   }
 
   @Builder
-  valueRow(icon: Resource, iconTint: string, title: Resource, valueFn: () => string, onTap: () => void) {
+  valueRow(icon: Resource, iconTint: string, title: Resource, valueFn: () => string, onTap?: () => void) {
     Row({ space: SPACE_12 }) {
       Column() {
         SymbolGlyph(icon)
@@ -389,14 +433,18 @@ export struct SettingsPage {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: '45%' })
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(14)
-        .fontColor([tokenColor('textTertiary', this.mode)])
+      if (onTap !== undefined) {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([tokenColor('textTertiary', this.mode)])
+      }
     }
     .width('100%')
     .padding({ top: ROW_PADDING_V, bottom: ROW_PADDING_V, left: ROW_PADDING_H, right: ROW_PADDING_H })
-    .onClick(() => {
-      onTap();
+    .onClick((): void => {
+      if (onTap !== undefined) {
+        onTap();
+      }
     })
   }
 
@@ -668,13 +716,41 @@ export struct SettingsPage {
               })
             Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
             this.valueRow($r('sys.symbol.externaldrive'), tokenColor('brand', this.mode),
-              $r('app.string.settings_download_dir'), (): string => this.dirValueText(),
-              (): void => {
-                this.tapDownloadDir();
+              $r('app.string.settings_landing_dir'), (): string => this.dirValueText())
+            Text(this.dirState().active ? $r('app.string.settings_landing_dir_active') :
+              $r('app.string.settings_landing_dir_pending'))
+              .fontSize(FONT_SUBTITLE)
+              .fontColor(tokenColor('textTertiary', this.mode))
+              .width('100%')
+              .padding({ left: ROW_PADDING_H, right: ROW_PADDING_H, top: SPACE_4, bottom: ROW_PADDING_V })
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.toggleRow($r('sys.symbol.picture_fill'), $r('app.string.settings_gallery_autosave'),
+              (): boolean => this.vm.settings(this.model).galleryAutoSave ?? true,
+              (value: boolean): void => {
+                this.vm.setGalleryAutoSave(this.model, this.dispatch, value);
               })
-            Text(this.dirBusy ? $r('app.string.settings_download_dir_busy') :
-              (this.dirState().uri !== '' ? $r('app.string.settings_download_dir_hint') :
-                $r('app.string.settings_download_dir_pick_hint')))
+            Text($r('app.string.settings_gallery_autosave_hint'))
+              .fontSize(FONT_SUBTITLE)
+              .fontColor(tokenColor('textTertiary', this.mode))
+              .width('100%')
+              .padding({ left: ROW_PADDING_H, right: ROW_PADDING_H, top: SPACE_4, bottom: ROW_PADDING_V })
+            if (this.galleryDenied) {
+              Text($r('app.string.settings_gallery_autosave_denied'))
+                .fontSize(FONT_SUBTITLE)
+                .fontColor(tokenColor('danger', this.mode))
+                .width('100%')
+                .padding({ left: ROW_PADDING_H, right: ROW_PADDING_H, bottom: ROW_PADDING_V })
+                .onClick(() => {
+                  this.openGalleryPermissionSettings();
+                })
+            }
+            Divider().color(tokenColor('groupBackground', this.mode)).margin({ left: ROW_PADDING_H })
+            this.toggleRow($r('sys.symbol.arrow_down_circle'), $r('app.string.settings_gallery_keep_download'),
+              (): boolean => this.vm.settings(this.model).galleryKeepDownloadCopy ?? true,
+              (value: boolean): void => {
+                this.vm.setGalleryKeepDownloadCopy(this.model, this.dispatch, value);
+              })
+            Text($r('app.string.settings_gallery_keep_download_hint'))
               .fontSize(FONT_SUBTITLE)
               .fontColor(tokenColor('textTertiary', this.mode))
               .width('100%')
@@ -703,11 +779,28 @@ export struct SettingsPage {
           .borderRadius(RADIUS_CARD)
           .backgroundColor(tokenColor('cardBackground', this.mode))
 
+          Column() {
+            Row() {
+              Text($r('app.string.settings_exit_title'))
+                .fontSize(FONT_BODY)
+                .fontColor(tokenColor('danger', this.mode))
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: ROW_PADDING_H, right: ROW_PADDING_H, top: ROW_PADDING_V, bottom: ROW_PADDING_V })
+            .onClick(() => {
+              this.exitConfirmVisible = true;
+            })
+          }
+          .width('100%')
+          .borderRadius(RADIUS_CARD)
+          .backgroundColor(tokenColor('cardBackground', this.mode))
+
           Text($r('app.string.settings_background_note'))
             .fontSize(FONT_SUBTITLE)
             .fontColor(tokenColor('textTertiary', this.mode))
             .width('100%')
-            .margin({ top: SPACE_16, bottom: SPACE_28 })
+            .margin({ top: SPACE_16, bottom: SPACE_28 + this.floatBarInset })
         }
         .width('100%')
         .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, top: SCREEN_MARGIN_TOP })
@@ -796,6 +889,21 @@ export struct SettingsPage {
           },
           onCancel: (): void => {
             this.vm.pinOffConfirmVisible = false;
+          }
+        })
+      }
+
+      if (this.exitConfirmVisible) {
+        ConfirmDialog({
+          title: $r('app.string.settings_exit_confirm_title'),
+          message: $r('app.string.settings_exit_confirm_message'),
+          danger: true,
+          mode: this.mode,
+          onConfirm: (): void => {
+            this.fullExit();
+          },
+          onCancel: (): void => {
+            this.exitConfirmVisible = false;
           }
         })
       }

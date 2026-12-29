@@ -122,12 +122,14 @@ export class Staging {
 
   async writeChunk(chunk: Uint8Array): Promise<void> {
     this.requireOpen('writeChunk');
-    // 独立拷贝规避 Uint8Array 视图（byteOffset/共享 buffer）直接落盘的越界写
+    // 独立拷贝规避 Uint8Array 视图（byteOffset/共享 buffer）直接落盘的越界写；
+    // 摘要更新同喂 byteOffset-0 拷贝——cryptoFramework md.update 对非零 byteOffset
+    // 视图抛异常（真机 upload 首块即 500 根因），与 fs.write 同保护。
     const buffer: ArrayBuffer = new ArrayBuffer(chunk.byteLength);
     const view: Uint8Array = new Uint8Array(buffer);
     view.set(chunk);
     this.env.fs.write(this.handle, buffer);
-    await this.requireDigest().update(chunk);
+    await this.requireDigest().update(view);
   }
 
   /**

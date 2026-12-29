@@ -3,14 +3,23 @@
  * →逐台批次卡（设备图标+别名+状态行四分支+行内进度三色+动作钮取消/重试）→
  * batch-foot（全部取消／完成回 S01+查看结果进 S07）。逐台取消分档回显 Toast
  * （本地撤销/已发取消请求）；失败重试新会话承接。返回不中断传输。
+ * 「完成」钮全成终态承载 10s 倒计时归零自动回 S01（DoneCountdown reducer 复用，
+ * arming seam：已在屏页面经快照到达终态无新 ON_SHOWN——可见立即开计/不可见候
+ * ON_SHOWN，重入入场即终态同覆盖）；任何触摸/覆盖层弹出/页面不可见即取消不恢复，
+ * 部分成功/失败保留重试与查看结果斟酌时间不计。
  */
 import { common } from '@kit.AbilityKit';
+import { uiObserver } from '@kit.ArkUI';
+import { Callback } from '@kit.BasicServicesKit';
 import { AppViewModel } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
 import { BatchViewModel, BatchRow, BatchSummary } from '../ui/viewmodel/BatchViewModel';
 import { BatchNavParam, DoneNavParam, DoneRetrySeed } from '../ui/viewmodel/NavParams';
 import { PeerView, TransferView } from '../runtime/Snapshot';
 import { CancelOutcome, SendBatchOutcomeKind } from '../core/transfer/OutboundQueue';
+import { DoneCountdownState, DoneCountdownDecision, DoneCountdownEvent, BatchArmingDecision,
+  initialDoneCountdownState, reduceDoneCountdown, armBatchCountdown,
+  DONE_COUNTDOWN_TICK_MS } from '../ui/viewmodel/DoneCountdown';
 import { isRetryableFailure } from '../core/session/RetrySpec';
 import { ProgressTrack } from '../ui/components/ProgressTrack';
 import { TransferBadge } from '../ui/components/TransferBadge';
@@ -32,6 +41,15 @@ export struct BatchPage {
     return this.model.effectiveColorMode();
   }
   @Local vm: BatchViewModel = new BatchViewModel();
+  /** 完成钮倒计时状态（决策全委托 reduceDoneCountdown，整体替换驱动重渲染）。 */
+  @Local cd: DoneCountdownState = initialDoneCountdownState(false);
+  private countdownTimer: number = -1;
+  private batchNavId: string = '';
+  private navObserverCb: Callback<uiObserver.NavDestinationInfo> | null = null;
+  /** 页面可见旗标（navDestinationUpdate 观察者维护；arming 可见立即派 shown 源）。 */
+  private pageShown: boolean = false;
+  /** 终态全成 arming 旗标（快照刷新幂等；取消后不恢复不重 arm）。 */
+  private countdownArmed: boolean = false;
 
   aboutToAppear(): void {
     if (this.param !== null) {
@@ -44,6 +62,20 @@ export struct BatchPage {
     }
     if (this.model.snapshot !== null) {
       this.vm.refresh(this.model.snapshot);
+    }
+    this.navObserverCb = (info: uiObserver.NavDestinationInfo): void => {
+      this.onNavDestinationUpdate(info);
+    };
+    this.getUIContext().getUIObserver().on('navDestinationUpdate', this.navObserverCb);
+    // 重入入场即终态（胶囊/实况窗回链）arming 覆盖
+    this.armCountdown();
+  }
+
+  aboutToDisappear(): void {
+    this.clearCountdownTimer();
+    if (this.navObserverCb !== null) {
+      this.getUIContext().getUIObserver().off('navDestinationUpdate', this.navObserverCb);
+      this.navObserverCb = null;
     }
   }
 
@@ -74,6 +106,97 @@ export struct BatchPage {
     if (this.model.snapshot !== null) {
       this.vm.refresh(this.model.snapshot);
     }
+    this.armCountdown();
+  }
+
+  /**
+   * 覆盖层取消边：接收确认卡/PIN 对话框渲染于 Index 根 Stack 兄弟子树，
+   * 触摸不冒泡进本页——overlay 非 null（交互邀请）即取消倒计时；解除不恢复。
+   */
+  @Monitor('model.overlay')
+  onOverlayChange(): void {
+    if (this.model.overlay !== null) {
+      this.applyDecision('overlay');
+    }
+  }
+
+  /**
+   * 终态全成 arming seam（决策单源 armBatchCountdown）：已在屏页面经快照更新
+   * 到达终态无新 ON_SHOWN——可见立即派 shown 开计，不可见留 armed 候 ON_SHOWN。
+   */
+  private armCountdown(): void {
+    const d: BatchArmingDecision = armBatchCountdown(this.countdownArmed, this.vm.summary().outcome,
+      this.pageShown, this.cd);
+    this.countdownArmed = d.armed;
+    this.cd = d.state;
+    if (d.dispatchShown) {
+      this.applyDecision('shown');
+    }
+  }
+
+  /**
+   * 导航观察者回调：navDestinationId 级归属过滤（同名多实例不串）——自身 id
+   * 懒获取，ON_SHOWN 维护可见旗标＋开计 / ON_HIDDEN 清旗标＋取消（含前后台语义）。
+   */
+  private onNavDestinationUpdate(info: uiObserver.NavDestinationInfo): void {
+    if (this.batchNavId === '') {
+      const own: uiObserver.NavDestinationInfo | undefined = this.queryNavDestinationInfo();
+      if (own === undefined) {
+        return;
+      }
+      this.batchNavId = own.navDestinationId;
+    }
+    if (info.navDestinationId !== this.batchNavId) {
+      return;
+    }
+    if (info.state === uiObserver.NavDestinationState.ON_SHOWN) {
+      this.pageShown = true;
+      this.applyDecision('shown');
+    } else if (info.state === uiObserver.NavDestinationState.ON_HIDDEN) {
+      this.pageShown = false;
+      this.applyDecision('hidden');
+    }
+  }
+
+  /** reducer 决策应用：次态整体替换＋按旗标执行定时器/导航副作用。 */
+  private applyDecision(event: DoneCountdownEvent): void {
+    const d: DoneCountdownDecision = reduceDoneCountdown(this.cd, event);
+    this.cd = d.state;
+    if (d.startTimer) {
+      this.countdownTimer = setInterval((): void => {
+        this.applyDecision('tick');
+      }, DONE_COUNTDOWN_TICK_MS);
+    }
+    if (d.stopTimer) {
+      this.clearCountdownTimer();
+    }
+    if (d.finish) {
+      this.finish();
+    }
+  }
+
+  /** 手点「完成」与归零 finish 旗标共用唯一出口（清定时器＋清栈回 S01）。 */
+  private finish(): void {
+    this.clearCountdownTimer();
+    if (this.navStack !== null) {
+      this.navStack.clear();
+    }
+  }
+
+  private clearCountdownTimer(): void {
+    if (this.countdownTimer >= 0) {
+      clearInterval(this.countdownTimer);
+      this.countdownTimer = -1;
+    }
+  }
+
+  /** 完成钮文案：计数中占位符串（done_done_countdown 三语复用），其余态静态 batch_done。 */
+  private doneButtonLabel(): Resource | string {
+    if (this.cd.phase === 'counting' && this.cd.seconds > 0) {
+      const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      return localeStringFormat(context, $r('app.string.done_done_countdown'), this.cd.seconds);
+    }
+    return $r('app.string.batch_done');
   }
 
   private stringOf(res: Resource): string {
@@ -391,7 +514,7 @@ export struct BatchPage {
             .onClick(() => {
               this.viewResult();
             })
-          Button($r('app.string.batch_done'))
+          Button(this.doneButtonLabel())
             .layoutWeight(1)
             .height(44)
             .borderRadius(RADIUS_BUTTON)
@@ -399,9 +522,7 @@ export struct BatchPage {
             .fontColor(Color.White)
             .fontSize(FONT_BODY)
             .onClick(() => {
-              if (this.navStack !== null) {
-                this.navStack.clear();
-              }
+              this.finish();
             })
         }
       }
@@ -414,5 +535,10 @@ export struct BatchPage {
     .height('100%')
     .padding({ left: SCREEN_MARGIN_H, right: SCREEN_MARGIN_H, top: SCREEN_MARGIN_TOP })
     .backgroundColor(tokenColor('pageBackground', this.mode))
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) {
+        this.applyDecision('touch');
+      }
+    })
   }
 }

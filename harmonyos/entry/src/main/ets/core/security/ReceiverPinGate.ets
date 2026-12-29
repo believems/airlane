@@ -1,7 +1,7 @@
 /**
  * 接收 PIN 门与入站拒绝判序（B 稿 §8.1/§7，protocol.md PIN 验证口径）：
- * 校验点在 prepare-upload 入口（?pin=，错误/缺失 401）；指纹 403 先于
- * PIN 401 先于访问策略。PIN 值永不入日志/事件/错误消息。
+ * 校验点在 prepare-upload 入口（?pin=，错误/缺失 401）；payload 指纹空 403 先于
+ * PIN 401 先于访问策略（payload 身份 fail-closed）。PIN 值永不入日志/事件/错误消息。
  */
 
 export interface PinCheckInputs {
@@ -29,11 +29,11 @@ export function checkReceiverPin(inputs: PinCheckInputs): boolean {
 }
 
 /**
- * 入站拒绝判序单源（netstack 路由消费）：指纹不符→403 先行
- * （此时不看 pinOk）；指纹符而 PIN 不过→401；两者过→0 放行交门卫。
+ * 入站拒绝判序单源（netstack 路由消费）：payload 指纹空→403 先行
+ * （此时不看 pinOk，fail-closed）；指纹非空而 PIN 不过→401；两者过→0 放行交门卫。
  */
-export function inboundRejectStatus(fingerprintMatches: boolean, pinOk: boolean): number {
-  if (!fingerprintMatches) {
+export function inboundRejectStatus(fingerprintPresent: boolean, pinOk: boolean): number {
+  if (!fingerprintPresent) {
     return 403;
   }
   if (!pinOk) {

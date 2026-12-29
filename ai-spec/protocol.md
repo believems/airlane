@@ -67,6 +67,21 @@ announce（仅组播 announce 携带，true 才触发对端回应）
 - 对本项目的含义：macOS 发送侧必须在被要求时出示与监听端同一张证书的身份，
   `info.fingerprint` = 该证书 DER 的 SHA-256；身份须持久化，否则重启后指纹
   漂移会被对端当作伪装。
+- HarmonyOS 服务端二档约束（netstack `TLSSocketServer` 平台限制，接收侧偏离
+  上述「TLS 握手层强制客户端证书」事实标准）：`isBidirectionalAuthentication`
+  仅二档——TWO_WAY 按系统预置 CA 验客户端证书链，自签对端必遭 `unknown_ca`
+  拒；NONE（false）不索取客户端证书。无「强制呈现＋免链校验」中间档
+  （`skipRemoteValidation` 服务端 TLS 1.2 路径不消费，真机＋模拟器实证），
+  `ca` 仅预置信任锚、首触对端证书不可知。故 HarmonyOS 接收侧取 NONE 档
+  （macOS 母本 `peer_authentication_required(false)` 同语义），身份钉扎退应用层
+  payload 自述指纹（`register`/`prepare-upload` 空指纹 fail-closed 403，非空放行），
+  不做证书指纹比对。出向经 `TLSSocket` `skipRemoteValidation`＋握手后
+  `getRemoteCertificate` DER SHA-256 指纹自比钉扎（零 CA＝macOS SessionDelegate
+  语义），`message`/`close`/`error` 事件订阅于 `bind` 成功后注册（d.ts 契约）。
+  不取 `@ohos.net.http`：自定义 `remoteValidation` 回调与 `CURLOPT_SSL_VERIFYHOST=2`
+  并存（netstack `http_exec.cpp` `SetServerSSLCertOption` 非 skip 档强制主机名校验），
+  无 SAN 自签证书主机名必败、无分离控制选项。
+  发送侧出示证书义务不变；接收侧证书强制为平台约束下的显式偏离（BOSS 2026-12-26 采纳）。
 
 出处（核实日期 2026-12-09）：官方仓库 `localsend/localsend` main 的
 `packages/core/src/http/client/mod.rs`、`packages/core/src/http/server/mod.rs`、

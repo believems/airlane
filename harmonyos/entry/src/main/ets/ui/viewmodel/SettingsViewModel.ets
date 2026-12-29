@@ -100,10 +100,33 @@ export class SettingsViewModel {
       screenshotRules: base.screenshotRules ?? [],
       webShare: base.webShare ?? false,
       webShareToken: base.webShareToken ?? '',
-      downloadDirUri: base.downloadDirUri ?? '',
-      appearance: base.appearance ?? 'system'
+      publicDownloadUri: base.publicDownloadUri ?? '',
+      appearance: base.appearance ?? 'system',
+      galleryAutoSave: base.galleryAutoSave ?? true,
+      galleryKeepDownloadCopy: base.galleryKeepDownloadCopy ?? true,
+      galleryPermissionRequested: base.galleryPermissionRequested ?? false
     };
     return next;
+  }
+
+  /** 图库自动保存开关持久（D5；beginSession 快照消费，在途不受中途切换）。 */
+  setGalleryAutoSave(model: AppViewModel, dispatch: AppDispatch | null, value: boolean): void {
+    if (dispatch === null) {
+      return;
+    }
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    next.galleryAutoSave = value;
+    dispatch.saveSettings(next);
+  }
+
+  /** 下载副本保留开关持久（D3；关＝媒体图库成功后后置清理，仅入图库）。 */
+  setGalleryKeepDownloadCopy(model: AppViewModel, dispatch: AppDispatch | null, value: boolean): void {
+    if (dispatch === null) {
+      return;
+    }
+    const next: SettingsSnapshot = this.fullSettings(this.settings(model));
+    next.galleryKeepDownloadCopy = value;
+    dispatch.saveSettings(next);
   }
 
   /**

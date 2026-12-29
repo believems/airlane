@@ -4,8 +4,9 @@ import { EventKind, EngineEvent, EventHub, HEARTBEAT_PERIOD_SECS,
 
 /**
  * EventHub 单测：引擎级全局单调序号（emit 每发 +1）、heartbeat 10s 周期门
- * （首 tick 立即发、9999ms 不发、10000ms 发）、订阅/退订分发、消费侧乱序
- * 丢弃判定（acceptsEvent）、心跳与业务事件共用同一序号流。
+ * （首 tick 立即发、9999ms 不发、10000ms 发）、订阅/退订分发、逐订阅者异常
+ * 隔离（单订阅者抛出不炸发布与后续订阅者）、消费侧乱序丢弃判定（acceptsEvent）、
+ * 心跳与业务事件共用同一序号流。
  * 引擎级序号与 TransferMachine 会话内序号两层独立（阶段 2 不交互）。
  */
 export default function eventHubTest() {
@@ -111,6 +112,31 @@ export default function eventHubTest() {
       expect(events[1].kind).assertEqual(EventKind.HEARTBEAT);
       expect(events[2].sequence).assertEqual(3);
       expect(hub.lastSequence()).assertEqual(3);
+    });
+
+    it('emit_subscriberThrowIsolated', 0, () => {
+      // 逐订阅者隔离：首个订阅者回调抛异常不炸发布路径、不阻断后续订阅者
+      // 与下一次发布；序号已递增不回退
+      const hub: EventHub = new EventHub(null);
+      const second: EngineEvent[] = [];
+      let throwCount: number = 0;
+      hub.subscribe((_event: EngineEvent): void => {
+        throwCount += 1;
+        throw new Error('subscriber_boom');
+      });
+      hub.subscribe((event: EngineEvent): void => {
+        second.push(event);
+      });
+      hub.emit(EventKind.TRANSFER_CHANGED, 'a');
+      // 抛异常订阅者之后（快照序）的第二订阅者仍收当次事件
+      expect(second.length).assertEqual(1);
+      expect(second[0].payload).assertEqual('a');
+      expect(hub.lastSequence()).assertEqual(1);
+      hub.emit(EventKind.CONFIG_CHANGED, 'b');
+      expect(second.length).assertEqual(2);
+      expect(second[1].payload).assertEqual('b');
+      expect(throwCount).assertEqual(2);
+      expect(hub.lastSequence()).assertEqual(2);
     });
   });
 }

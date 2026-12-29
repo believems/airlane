@@ -31,7 +31,8 @@ export function historyEntriesFromIncoming(request: IncomingRequest, saved: Save
       terminalState: 'completed',
       reason: '',
       sourcePath: file.finalPath,
-      fileType: fileType
+      fileType: fileType,
+      fileId: file.fileId
     };
     records.push(record);
   }

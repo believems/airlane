@@ -7,11 +7,15 @@
  * 条目承载指纹全集供预载枚举）。PIN 值永不入日志/事件/UI 状态。asset 设备
  * API 运行挂模拟器/真机，host 单测经注入 fake asset 面钉缓存同步语义；
  * backend=null 纯内存形态（host/emulator 兜底）。
+ * 对端域指纹键口径统一（对齐 registry 归一）：save/load/delete 与预载缓存键
+ * 同走 normalizeKey——任意大小写指纹形态的写入/删除互达（asset 别名携归一键，
+ * 预载对存量条目同归一入缓存）。
  */
 import { asset } from '@kit.AssetStoreKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { PinStore } from '../core/security/PeerPinMemory';
 import { encodeUtf8, decodeUtf8 } from '../core/Text';
+import { normalizeKey } from '../core/discovery/PeerRegistry';
 
 /**
  * asset 持久面注入契约（设备侧 assetPinBackend() 工厂承载真实 asset API，
@@ -47,7 +51,8 @@ export class AssetPinStore implements PinStore {
       for (const fingerprint of fingerprints) {
         const pin: string | null = await backend.loadPin(fingerprint);
         if (pin !== null) {
-          this.peerCache.set(fingerprint, pin);
+          // 预载条目统一归一键入缓存（原样键别名条目同归一命中后续 load/delete）
+          this.peerCache.set(normalizeKey(fingerprint), pin);
         }
       }
       this.ownPinCache = await backend.loadOwnPin();
@@ -57,25 +62,27 @@ export class AssetPinStore implements PinStore {
   }
 
   load(fingerprint: string): string | null {
-    const value: string | undefined = this.peerCache.get(fingerprint);
+    const value: string | undefined = this.peerCache.get(normalizeKey(fingerprint));
     return value === undefined ? null : value;
   }
 
   save(fingerprint: string, pin: string): void {
-    this.peerCache.set(fingerprint, pin);
+    const key: string = normalizeKey(fingerprint);
+    this.peerCache.set(key, pin);
     const backend: PinAssetBackend | null = this.backend;
     if (backend !== null) {
-      backend.savePin(fingerprint, pin).catch((): void => {
+      backend.savePin(key, pin).catch((): void => {
         // 落库异常静默兜底（缓存真值面已生效，不炸同步调用路径）
       });
     }
   }
 
   delete(fingerprint: string): void {
-    this.peerCache.delete(fingerprint);
+    const key: string = normalizeKey(fingerprint);
+    this.peerCache.delete(key);
     const backend: PinAssetBackend | null = this.backend;
     if (backend !== null) {
-      backend.removePin(fingerprint).catch((): void => {
+      backend.removePin(key).catch((): void => {
         // 落库异常静默兜底（缓存真值面已失效）
       });
     }

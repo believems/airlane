@@ -4,7 +4,6 @@ import { RouteSecurityInputs, routePrepareUploadSecurity, PreparedResponse, buil
 import { AuthorizationDecision, AuthorizationResult, AcceptedFile } from '../main/ets/policy/IncomingTransferHandler';
 import { PrepareUploadRequest, makeFileMetadata, parsePrepareUploadResponse } from '../main/ets/core/transfer/ProtocolMessages';
 import { DeviceInfo, makeOwnDeviceInfo, deviceInfoToJson } from '../main/ets/core/discovery/DeviceInfo';
-import { fingerprintsMatch } from '../main/ets/core/identity/Fingerprint';
 import { inboundRejectStatus } from '../main/ets/core/security/ReceiverPinGate';
 
 /**
@@ -26,12 +25,12 @@ export default function prepareUploadRoutingTest() {
     it('routePrepareUploadSecurity_ordering403First', 0, () => {
       // 指纹不符 + PIN 错→403（403 先于 401，此时不看 pinOk）
       const inputs: RouteSecurityInputs = {
-        fingerprintMatches: false, pinOk: false, parsedRequest: validRequest(), bodyBytes: 100
+        fingerprintPresent: false, pinOk: false, parsedRequest: validRequest(), bodyBytes: 100
       };
       expect(routePrepareUploadSecurity(inputs)).assertEqual(403);
       // 指纹不符 + PIN 对→仍 403
       const pinOkInputs: RouteSecurityInputs = {
-        fingerprintMatches: false, pinOk: true, parsedRequest: validRequest(), bodyBytes: 100
+        fingerprintPresent: false, pinOk: true, parsedRequest: validRequest(), bodyBytes: 100
       };
       expect(routePrepareUploadSecurity(pinOkInputs)).assertEqual(403);
     });
@@ -39,12 +38,12 @@ export default function prepareUploadRoutingTest() {
     it('401WhenPinWrong', 0, () => {
       // 指纹符 + PIN 错→401
       const inputs: RouteSecurityInputs = {
-        fingerprintMatches: true, pinOk: false, parsedRequest: validRequest(), bodyBytes: 100
+        fingerprintPresent: true, pinOk: false, parsedRequest: validRequest(), bodyBytes: 100
       };
       expect(routePrepareUploadSecurity(inputs)).assertEqual(401);
       // 指纹符 + PIN 对→0 放行交门卫
       const pass: RouteSecurityInputs = {
-        fingerprintMatches: true, pinOk: true, parsedRequest: validRequest(), bodyBytes: 100
+        fingerprintPresent: true, pinOk: true, parsedRequest: validRequest(), bodyBytes: 100
       };
       expect(routePrepareUploadSecurity(pass)).assertEqual(0);
     });
@@ -52,7 +51,7 @@ export default function prepareUploadRoutingTest() {
     it('badBody400', 0, () => {
       // 解析失败（parsedRequest null）→400
       const inputs: RouteSecurityInputs = {
-        fingerprintMatches: true, pinOk: true, parsedRequest: null, bodyBytes: 100
+        fingerprintPresent: true, pinOk: true, parsedRequest: null, bodyBytes: 100
       };
       expect(routePrepareUploadSecurity(inputs)).assertEqual(400);
     });
@@ -60,13 +59,13 @@ export default function prepareUploadRoutingTest() {
     it('bodyOverLimit400', 0, () => {
       // body 超 1GiB→400（状态码族无 413，族内归 400）
       const inputs: RouteSecurityInputs = {
-        fingerprintMatches: true, pinOk: true, parsedRequest: validRequest(),
+        fingerprintPresent: true, pinOk: true, parsedRequest: validRequest(),
         bodyBytes: HTTP_BODY_LIMIT_BYTES + 1
       };
       expect(routePrepareUploadSecurity(inputs)).assertEqual(400);
       // 恰等于上限不算超限→放行
       const atLimit: RouteSecurityInputs = {
-        fingerprintMatches: true, pinOk: true, parsedRequest: validRequest(),
+        fingerprintPresent: true, pinOk: true, parsedRequest: validRequest(),
         bodyBytes: HTTP_BODY_LIMIT_BYTES
       };
       expect(routePrepareUploadSecurity(atLimit)).assertEqual(0);
@@ -92,9 +91,9 @@ export default function prepareUploadRoutingTest() {
       await waiting;
       expect(settled).assertTrue();
       expect(resolved).assertEqual('abcd1234');
-      // resolve 后指纹匹配（trim+lowercase 容错）→判序放行交门卫
+      // payload 身份：resolve 后指纹非空→判序放行交门卫
       const inputs: RouteSecurityInputs = {
-        fingerprintMatches: fingerprintsMatch(resolved, 'ABCD1234'),
+        fingerprintPresent: resolved.trim() !== '',
         pinOk: true, parsedRequest: validRequest(), bodyBytes: 100
       };
       expect(routePrepareUploadSecurity(inputs)).assertEqual(0);
@@ -105,8 +104,9 @@ export default function prepareUploadRoutingTest() {
       const never: Promise<string> = new Promise<string>((): void => {});
       const fp: string = await awaitFingerprintFailClosed(never, 20);
       expect(fp).assertEqual('');
+      // payload 身份：空指纹 fail-closed→恒 403
       const inputs: RouteSecurityInputs = {
-        fingerprintMatches: fingerprintsMatch(fp, 'abcd1234'),
+        fingerprintPresent: fp.trim() !== '',
         pinOk: true, parsedRequest: validRequest(), bodyBytes: 100
       };
       expect(routePrepareUploadSecurity(inputs)).assertEqual(403);
@@ -189,7 +189,7 @@ export default function prepareUploadRoutingTest() {
       const combos: boolean[][] = [[false, false], [false, true], [true, false], [true, true]];
       for (const c of combos) {
         const inputs: RouteSecurityInputs = {
-          fingerprintMatches: c[0], pinOk: c[1], parsedRequest: validRequest(), bodyBytes: 100
+          fingerprintPresent: c[0], pinOk: c[1], parsedRequest: validRequest(), bodyBytes: 100
         };
         expect(routePrepareUploadSecurity(inputs)).assertEqual(inboundRejectStatus(c[0], c[1]));
       }

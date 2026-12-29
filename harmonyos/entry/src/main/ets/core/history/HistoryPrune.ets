@@ -21,6 +21,14 @@ export interface HistoryEntryRecord {
   sourcePath?: string;
   /** 文件类型（透传 FileMetadata.fileType，如 'text/plain'/'image/png'；''=未知）——重试规格重建消费。 */
   fileType?: string;
+  /** 图库资产 URI（file://media/…；''/缺省＝未存）——揭示优先相册定位与徽章数据源。 */
+  galleryUri?: string;
+  /** 待存标记（仅接收完成时登记，存量/迁移行恒 false——存量不回补由数据形态守住）——补存链唯一消费面。 */
+  galleryPending?: boolean;
+  /** 接收时下载副本开关快照（补存清理决策输入，会话退役不丢）——后置清理消费。 */
+  galleryKeepCopy?: boolean;
+  /** SavedFileSummary.fileId 透传（完成页徽章对位键，多命中取 finishedAtMs 最新）。 */
+  fileId?: string;
 }
 
 export function pruneRecent(entries: HistoryEntryRecord[], limit: number): HistoryEntryRecord[] {

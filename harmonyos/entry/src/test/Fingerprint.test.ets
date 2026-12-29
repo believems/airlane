@@ -52,5 +52,19 @@ export default function fingerprintTest() {
       expect(fingerprintsMatch('ab', '')).assertFalse();
       expect(fingerprintsMatch('  ', '')).assertFalse();
     });
+
+    it('fingerprintsMatch_liveCrossCaseVector', 0, () => {
+      // 真机互操作向量：Win 身份证书 SHA-256 大写自述 vs 设备侧 bytesToHex
+      // 小写计算，同一证书必匹配（大小写非失配源）
+      const upper: string = 'A9025B2E6592230A59E22457EF15881574BD93614C31CCA69CADE8D794935391';
+      const lower: string = 'a9025b2e6592230a59e22457ef15881574bd93614c31cca69cade8d794935391';
+      expect(fingerprintsMatch(upper, lower)).assertTrue();
+      expect(fingerprintsMatch(` ${upper} `, lower)).assertTrue();
+      // 同地址异证书（陈旧记录指纹）必失配
+      expect(fingerprintsMatch('aaf74d0f00000000000000000000000000000000000000000000000000000000', lower)).assertFalse();
+      // 非 hex 随机指纹（HTTP 模式）原样比对不剥字符
+      expect(fingerprintsMatch('preview-mobile', 'preview-mobile')).assertTrue();
+      expect(fingerprintsMatch('Preview-Mobile', 'preview-mobile')).assertTrue();
+    });
   });
 }

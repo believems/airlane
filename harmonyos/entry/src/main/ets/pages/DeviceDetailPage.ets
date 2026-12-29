@@ -1,6 +1,7 @@
 /**
  * S08 设备详情：nav-head→detail-hero（64vp 大图标+别名+在线态·机型，离线图标
- * 沉底）→「发送文件」主按钮（离线禁用→S04 单目标）→属性组（备注名行→RenameSheet
+ * 沉底）→「发送文件」主按钮（离线禁用→S04 单目标）→「忘记设备」危险钮（危险
+ * 确认→引擎三清＋pop 回 S01，分栏右栏态 peer()=null 安全回落）→属性组（备注名行→RenameSheet
  * 对端场景留空清除/收藏 Toggle 即切/信任 Toggle 关=危险确认「PIN 记忆保留」/
  * 对端 PIN 两态行 D8：已记住=绿锁+「已记住 PIN·不显示 PIN 值」+清除钮/未知=灰锁）
  * →连接信息组（kv 等宽：地址 ip:port/协议 HTTPS·LocalSend v2/设备类型/指纹完整
@@ -290,6 +291,18 @@ export struct DeviceDetailPage {
                 .textAlign(TextAlign.Center)
             }
 
+            // 忘记设备危险钮（彻底忘记：备注/信任/PIN 三清，危险确认防误触）
+            Button($r('app.string.detail_forget'))
+              .width('100%')
+              .height(44)
+              .borderRadius(RADIUS_BUTTON)
+              .backgroundColor(tokenColor('dangerSoft', this.mode))
+              .fontColor(tokenColor('danger', this.mode))
+              .fontSize(FONT_BODY)
+              .onClick(() => {
+                this.vm.requestForget();
+              })
+
             // 属性组
             this.groupTitle($r('app.string.detail_group_attrs'))
             Column() {
@@ -537,6 +550,26 @@ export struct DeviceDetailPage {
           },
           onCancel: (): void => {
             this.vm.cancelUntrust();
+          }
+        })
+      }
+
+      if (this.vm.forgetConfirmVisible) {
+        ConfirmDialog({
+          title: $r('app.string.confirm_forget_title'),
+          message: $r('app.string.confirm_forget_message'),
+          danger: true,
+          mode: this.mode,
+          onConfirm: (): void => {
+            this.vm.forgetPeer(this.dispatch, this.fingerprint);
+            this.toast($r('app.string.forget_done_toast'));
+            // 设备已删回列表（分栏右栏态无栈页可 pop，peer()=null 安全回落呈现）
+            if (this.navStack !== null && !this.paneMode) {
+              this.navStack.pop();
+            }
+          },
+          onCancel: (): void => {
+            this.vm.cancelForget();
           }
         })
       }

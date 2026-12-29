@@ -61,8 +61,48 @@
       "value": "监视新增截图以跨设备同步"
     },
     {
-      "name": "poc_file_persist_reason",
-      "value": "持久保存接收目录授权以便续传"
+      "name": "gallery_permission_reason",
+      "value": "将接收的图片/视频保存到系统图库"
+    },
+    {
+      "name": "done_saved_badge_gallery",
+      "value": "已存入图库"
+    },
+    {
+      "name": "done_saved_badge_gallery_only",
+      "value": "已保存到图库"
+    },
+    {
+      "name": "gallery_save_manual",
+      "value": "存入图库"
+    },
+    {
+      "name": "gallery_save_failed",
+      "value": "存入图库失败"
+    },
+    {
+      "name": "gallery_manual_saved_keep_copy",
+      "value": "已存入图库，下载副本仍保留"
+    },
+    {
+      "name": "settings_gallery_autosave",
+      "value": "收到图片/视频自动存入图库"
+    },
+    {
+      "name": "settings_gallery_autosave_hint",
+      "value": "接收完成后自动将图片/视频存入系统图库"
+    },
+    {
+      "name": "settings_gallery_autosave_denied",
+      "value": "图库权限未授权，请在系统设置中开启"
+    },
+    {
+      "name": "settings_gallery_keep_download",
+      "value": "收到图片/视频时同时保存到下载目录"
+    },
+    {
+      "name": "settings_gallery_keep_download_hint",
+      "value": "关闭后图片/视频只存入图库（保存成功后清理下载副本）"
     },
     {
       "name": "share_extension_label",
@@ -241,6 +281,14 @@
       "value": "取消后该设备不再受信任，其 PIN 记忆将保留。"
     },
     {
+      "name": "confirm_forget_title",
+      "value": "忘记设备？"
+    },
+    {
+      "name": "confirm_forget_message",
+      "value": "将清除该设备的备注、信任与 PIN 记忆，再次发现需重新信任。"
+    },
+    {
       "name": "rename_self_title",
       "value": "修改设备名"
     },
@@ -377,16 +425,24 @@
       "value": "添加失败"
     },
     {
+      "name": "home_probe_ok",
+      "value": "设备已可达"
+    },
+    {
+      "name": "home_probe_failed",
+      "value": "探测失败"
+    },
+    {
+      "name": "home_swipe_delete",
+      "value": "忘记"
+    },
+    {
       "name": "home_selbar_count",
       "value": "已选 %d 台"
     },
     {
       "name": "home_selbar_send",
       "value": "发送"
-    },
-    {
-      "name": "home_device_offline_toast",
-      "value": "设备离线 · 上线后可发送"
     },
     {
       "name": "home_footer_gate",
@@ -609,8 +665,12 @@
       "value": "%d 个文件"
     },
     {
-      "name": "done_saved_badge",
-      "value": "已保存到 Download/AirLane"
+      "name": "done_saved_badge_sandbox",
+      "value": "已保存到应用目录"
+    },
+    {
+      "name": "downloaddir_fallback_toast",
+      "value": "下载目录不可写，文件已保存到应用目录"
     },
     {
       "name": "done_renamed_title",
@@ -631,6 +691,10 @@
     {
       "name": "done_done",
       "value": "完成"
+    },
+    {
+      "name": "done_done_countdown",
+      "value": "完成 (%ds)"
     },
     {
       "name": "history_clear",
@@ -869,6 +933,22 @@
       "value": "前台使用期全程监听；传输期实况窗持续更新；空闲后台不承诺常收，依赖通知点按唤起。"
     },
     {
+      "name": "settings_exit_title",
+      "value": "完全退出"
+    },
+    {
+      "name": "settings_exit_confirm_title",
+      "value": "完全退出"
+    },
+    {
+      "name": "settings_exit_confirm_message",
+      "value": "退出将停止发现与传输服务，未完成的传输将中断。"
+    },
+    {
+      "name": "settings_exit_failed",
+      "value": "退出失败：%s"
+    },
+    {
       "name": "pin_title",
       "value": "设置接收 PIN"
     },
@@ -967,6 +1047,10 @@
     {
       "name": "detail_offline_hint",
       "value": "设备离线 · 上线后可发送"
+    },
+    {
+      "name": "detail_forget",
+      "value": "忘记设备"
     },
     {
       "name": "detail_group_attrs",
@@ -1115,6 +1199,10 @@
     {
       "name": "peer_pin_cancel_toast",
       "value": "已取消发送"
+    },
+    {
+      "name": "forget_done_toast",
+      "value": "已忘记设备"
     },
     {
       "name": "compose_tab_clipboard",
@@ -1421,38 +1509,6 @@
       "value": "未选择"
     },
     {
-      "name": "settings_download_dir",
-      "value": "下载目录"
-    },
-    {
-      "name": "settings_download_dir_current",
-      "value": "沙箱 Download/AirLane"
-    },
-    {
-      "name": "settings_download_dir_reactivate",
-      "value": "待激活"
-    },
-    {
-      "name": "settings_download_dir_hint",
-      "value": "目录授权已持久化 · 重启后需激活 · 点按重新授权"
-    },
-    {
-      "name": "settings_download_dir_pick_hint",
-      "value": "当前为沙箱目录 · 点按选取授权目录"
-    },
-    {
-      "name": "settings_download_dir_busy",
-      "value": "授权处理中…"
-    },
-    {
-      "name": "settings_download_dir_activated",
-      "value": "目录授权已激活"
-    },
-    {
-      "name": "settings_download_dir_fallback",
-      "value": "授权激活失败，已回退沙箱目录兜底（文件不丢失）"
-    },
-    {
       "name": "clipboard_badge_written",
       "value": "已写入剪贴板"
     },
@@ -1499,6 +1555,22 @@
     {
       "name": "history_screenshot_excluded",
       "value": "截图监视 · 命中排除规则"
+    },
+    {
+      "name": "done_saved_badge_public",
+      "value": "已保存到系统下载目录"
+    },
+    {
+      "name": "settings_landing_dir",
+      "value": "落地目录"
+    },
+    {
+      "name": "settings_landing_dir_active",
+      "value": "已激活 · 接收文件落系统下载目录"
+    },
+    {
+      "name": "settings_landing_dir_pending",
+      "value": "待前台激活"
     }
   ]
 }

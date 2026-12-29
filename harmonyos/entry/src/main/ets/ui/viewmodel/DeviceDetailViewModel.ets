@@ -38,6 +38,8 @@ export class DeviceDetailViewModel {
   @Trace renameVisible: boolean = false;
   /** 取消信任危险确认挂起（单设备页布尔态即可）。 */
   @Trace untrustConfirmVisible: boolean = false;
+  /** 忘记设备危险确认挂起（遮罩点击=取消安全默认）。 */
+  @Trace forgetConfirmVisible: boolean = false;
 
   /** 目标设备视图（快照 peers 面查找；未发现回落 null）。 */
   peer(model: AppViewModel, fingerprint: string): PeerView | null {
@@ -89,6 +91,23 @@ export class DeviceDetailViewModel {
 
   cancelUntrust(): void {
     this.untrustConfirmVisible = false;
+  }
+
+  /** 忘记设备危险确认挂起。 */
+  requestForget(): void {
+    this.forgetConfirmVisible = true;
+  }
+
+  cancelForget(): void {
+    this.forgetConfirmVisible = false;
+  }
+
+  /** 忘记设备（彻底忘记）：确认关闭＋转发引擎三清；pop 回列表由页面承担。 */
+  forgetPeer(dispatch: AppDispatch | null, fingerprint: string): void {
+    this.forgetConfirmVisible = false;
+    if (dispatch !== null) {
+      dispatch.forgetPeer(fingerprint);
+    }
   }
 
   /** 备注名保存（本地显示层；留空清除恢复对端别名；manual 连接参数承袭）。 */

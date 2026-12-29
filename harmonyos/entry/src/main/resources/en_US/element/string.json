@@ -61,8 +61,48 @@
       "value": "Watch new screenshots for cross-device sync"
     },
     {
-      "name": "poc_file_persist_reason",
-      "value": "Persist folder grant for resume"
+      "name": "gallery_permission_reason",
+      "value": "Save received photos and videos to the system Gallery"
+    },
+    {
+      "name": "done_saved_badge_gallery",
+      "value": "Saved to Gallery"
+    },
+    {
+      "name": "done_saved_badge_gallery_only",
+      "value": "Saved to Gallery"
+    },
+    {
+      "name": "gallery_save_manual",
+      "value": "Save to Gallery"
+    },
+    {
+      "name": "gallery_save_failed",
+      "value": "Failed to save to Gallery"
+    },
+    {
+      "name": "gallery_manual_saved_keep_copy",
+      "value": "Saved to Gallery; the Download copy is kept"
+    },
+    {
+      "name": "settings_gallery_autosave",
+      "value": "Auto-save received photos/videos to Gallery"
+    },
+    {
+      "name": "settings_gallery_autosave_hint",
+      "value": "Automatically save received photos/videos to the system Gallery"
+    },
+    {
+      "name": "settings_gallery_autosave_denied",
+      "value": "Gallery permission not granted; enable it in system Settings"
+    },
+    {
+      "name": "settings_gallery_keep_download",
+      "value": "Also keep a Download copy of received photos/videos"
+    },
+    {
+      "name": "settings_gallery_keep_download_hint",
+      "value": "When off, photos/videos go to Gallery only (Download copy removed after saving)"
     },
     {
       "name": "share_extension_label",
@@ -241,6 +281,14 @@
       "value": "This device will no longer be trusted. Its remembered PIN will be kept."
     },
     {
+      "name": "confirm_forget_title",
+      "value": "Forget Device?"
+    },
+    {
+      "name": "confirm_forget_message",
+      "value": "This removes the device's note name, trust, and remembered PIN. If discovered again, it must be trusted again."
+    },
+    {
       "name": "rename_self_title",
       "value": "Change device name"
     },
@@ -377,16 +425,24 @@
       "value": "Add failed"
     },
     {
+      "name": "home_probe_ok",
+      "value": "Device is reachable"
+    },
+    {
+      "name": "home_probe_failed",
+      "value": "Probe failed"
+    },
+    {
+      "name": "home_swipe_delete",
+      "value": "Forget"
+    },
+    {
       "name": "home_selbar_count",
       "value": "%d selected"
     },
     {
       "name": "home_selbar_send",
       "value": "Send"
-    },
-    {
-      "name": "home_device_offline_toast",
-      "value": "Device offline · available when online"
     },
     {
       "name": "home_footer_gate",
@@ -609,8 +665,12 @@
       "value": "%d files"
     },
     {
-      "name": "done_saved_badge",
-      "value": "Saved to Download/AirLane"
+      "name": "done_saved_badge_sandbox",
+      "value": "Saved to app directory"
+    },
+    {
+      "name": "downloaddir_fallback_toast",
+      "value": "Download folder isn't writable; files are saved to the app directory"
     },
     {
       "name": "done_renamed_title",
@@ -631,6 +691,10 @@
     {
       "name": "done_done",
       "value": "Done"
+    },
+    {
+      "name": "done_done_countdown",
+      "value": "Done (%ds)"
     },
     {
       "name": "history_clear",
@@ -869,6 +933,22 @@
       "value": "Listening while the app is in use; the live view keeps updating during transfers. Idle background reception is not guaranteed — tap a notification to wake the app."
     },
     {
+      "name": "settings_exit_title",
+      "value": "Full exit"
+    },
+    {
+      "name": "settings_exit_confirm_title",
+      "value": "Full exit"
+    },
+    {
+      "name": "settings_exit_confirm_message",
+      "value": "Exit stops discovery and transfer services. Unfinished transfers will be interrupted."
+    },
+    {
+      "name": "settings_exit_failed",
+      "value": "Exit failed: %s"
+    },
+    {
       "name": "pin_title",
       "value": "Set receive PIN"
     },
@@ -967,6 +1047,10 @@
     {
       "name": "detail_offline_hint",
       "value": "Device offline · Send when back online"
+    },
+    {
+      "name": "detail_forget",
+      "value": "Forget Device"
     },
     {
       "name": "detail_group_attrs",
@@ -1115,6 +1199,10 @@
     {
       "name": "peer_pin_cancel_toast",
       "value": "Send cancelled"
+    },
+    {
+      "name": "forget_done_toast",
+      "value": "Device forgotten"
     },
     {
       "name": "compose_tab_clipboard",
@@ -1421,38 +1509,6 @@
       "value": "Not selected"
     },
     {
-      "name": "settings_download_dir",
-      "value": "Download directory"
-    },
-    {
-      "name": "settings_download_dir_current",
-      "value": "Sandbox Download/AirLane"
-    },
-    {
-      "name": "settings_download_dir_reactivate",
-      "value": "Needs activation"
-    },
-    {
-      "name": "settings_download_dir_hint",
-      "value": "Directory authorization is persisted · activation required after restart · tap to re-authorize"
-    },
-    {
-      "name": "settings_download_dir_pick_hint",
-      "value": "Using the sandbox directory · tap to pick an authorized directory"
-    },
-    {
-      "name": "settings_download_dir_busy",
-      "value": "Authorizing…"
-    },
-    {
-      "name": "settings_download_dir_activated",
-      "value": "Directory authorization activated"
-    },
-    {
-      "name": "settings_download_dir_fallback",
-      "value": "Activation failed; fell back to the sandbox directory (files are not lost)"
-    },
-    {
       "name": "clipboard_badge_written",
       "value": "Written to clipboard"
     },
@@ -1499,6 +1555,22 @@
     {
       "name": "history_screenshot_excluded",
       "value": "Screenshot watch · matched an exclusion rule"
+    },
+    {
+      "name": "done_saved_badge_public",
+      "value": "Saved to system Download folder"
+    },
+    {
+      "name": "settings_landing_dir",
+      "value": "Landing folder"
+    },
+    {
+      "name": "settings_landing_dir_active",
+      "value": "Active — received files land in the system Download folder"
+    },
+    {
+      "name": "settings_landing_dir_pending",
+      "value": "Pending — activates on next foreground"
     }
   ]
 }
