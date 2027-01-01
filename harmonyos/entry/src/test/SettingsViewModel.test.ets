@@ -1,6 +1,19 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { PeerView } from '../main/ets/runtime/Snapshot';
-import { pinInputError, trustedPeerViews, nextVersionTapCount, VERSION_TAP_WINDOW_MS, VERSION_TAP_TRIGGER } from '../main/ets/ui/viewmodel/SettingsViewModel';
+import { PeerView, SettingsSnapshot, mergeSnapshot } from '../main/ets/runtime/Snapshot';
+import { AppViewModel } from '../main/ets/ui/AppModels';
+import { EngineRuntime, EngineParts, EngineHooks, DecisionResolver } from '../main/ets/runtime/EngineRuntime';
+import { SessionPinSlot, PinPromptOutcome } from '../main/ets/runtime/OutboundCoordinator';
+import { OutboundExecutor, OutboundSpec, OutboundResult } from '../main/ets/core/transfer/OutboundQueue';
+import { EventHub } from '../main/ets/core/session/EventHub';
+import { PeerRegistry } from '../main/ets/core/discovery/PeerRegistry';
+import { HistoryStore } from '../main/ets/store/HistoryStore';
+import { PeerStore } from '../main/ets/store/PeerStore';
+import { SettingsStore, defaultSettings } from '../main/ets/store/SettingsStore';
+import { AssetPinStore } from '../main/ets/store/AssetPinStore';
+import { IncomingRequest } from '../main/ets/policy/IncomingTransferHandler';
+import { SettingsViewModel, pinInputError, trustedPeerViews, nextVersionTapCount, pickerClearOffered,
+  targetDeviceNameOf, VERSION_TAP_WINDOW_MS, VERSION_TAP_TRIGGER } from '../main/ets/ui/viewmodel/SettingsViewModel';
+import { HistoryEntryRecord } from '../main/ets/core/history/HistoryPrune';
 
 function peer(fingerprint: string, trusted: boolean): PeerView {
   const view: PeerView = {
@@ -18,6 +31,102 @@ function peer(fingerprint: string, trusted: boolean): PeerView {
     manual: false
   };
   return view;
+}
+
+/** 占位出站执行器（设置面单测零出站消费）。 */
+class UnusedExecutor implements OutboundExecutor {
+  async start(_spec: OutboundSpec, sessionId: string): Promise<OutboundResult> {
+    const result: OutboundResult = { sessionId: sessionId, success: false, failureCode: 'unused' };
+    return result;
+  }
+
+  async cancelInFlight(_sessionId: string): Promise<void> {
+  }
+}
+
+/** 占位本次 PIN 临时面（设置面单测零 PIN 消费）。 */
+class UnusedSessionPin implements SessionPinSlot {
+  hold(_fingerprint: string, _pin: string): void {
+  }
+
+  resolve(_fingerprint: string): string | null {
+    return null;
+  }
+
+  release(_fingerprint: string): void {
+  }
+}
+
+/** 最小引擎件（引擎不 start——零网络零心跳，仅满足构造签名）。 */
+function minimalParts(): EngineParts {
+  const parts: EngineParts = {
+    identity: { certPem: 'cert-pem', keyPem: 'key-pem', fingerprintHex: 'fp-own' },
+    announcerStart: (): Promise<void> => Promise.resolve(),
+    serverStart: (_resolver: DecisionResolver,
+      _established: (sessionId: string, request: IncomingRequest) => void,
+      _declined: (request: IncomingRequest, reason: string) => void): Promise<void> => Promise.resolve(),
+    executor: new UnusedExecutor(),
+    registry: new PeerRegistry(null, 'fp-own'),
+    hub: new EventHub(null),
+    history: new HistoryStore(null),
+    notes: new PeerStore(null),
+    settings: new SettingsStore(null),
+    pinStore: new AssetPinStore(null),
+    sessionPin: new UnusedSessionPin()
+  };
+  return parts;
+}
+
+function minimalHooks(): EngineHooks {
+  const hooks: EngineHooks = {
+    incomingDecide: (_request: IncomingRequest): Promise<boolean | null> => Promise.resolve(true),
+    pinPrompt: (_targetAlias: string, _targetFingerprint: string): Promise<PinPromptOutcome | null> =>
+      Promise.resolve(null)
+  };
+  return hooks;
+}
+
+/**
+ * 间谍 dispatch：saveSettings 只记录收到的设置快照（不持久不发事件）——
+ * 设置写入的回读断言源；调用次数以 saveCalls 为准。
+ */
+class SpyDispatch extends EngineRuntime {
+  saved: SettingsSnapshot = defaultSettings();
+  saveCalls: number = 0;
+
+  constructor() {
+    super(minimalParts(), minimalHooks(), null);
+  }
+
+  saveSettings(snapshot: SettingsSnapshot): void {
+    this.saved = snapshot;
+    this.saveCalls += 1;
+  }
+}
+
+/** 目标清除用例的写前设置档：剪贴板目标 fp-a（文本同步关）/截图目标 fp-b/别名非默认。 */
+function targetedSettings(): SettingsSnapshot {
+  const settings: SettingsSnapshot = defaultSettings();
+  settings.clipboardTarget = 'fp-a';
+  settings.clipboardTextSync = false;
+  settings.screenshotTarget = 'fp-b';
+  settings.alias = '本机别名';
+  return settings;
+}
+
+/** 历史终态记录（目标名称回溯解析用例：指纹/别名/完成时刻可指定）。 */
+function historyRecord(fingerprint: string, alias: string, finishedAtMs: number): HistoryEntryRecord {
+  const record: HistoryEntryRecord = {
+    direction: 'incoming',
+    peerFingerprint: fingerprint,
+    peerAlias: alias,
+    fileName: 'f.txt',
+    size: 1,
+    finishedAtMs: finishedAtMs,
+    terminalState: 'completed',
+    reason: ''
+  };
+  return record;
 }
 
 export default function settingsViewModelTest() {
@@ -92,6 +201,82 @@ export default function settingsViewModelTest() {
       // 常量钉值：窗口 1000ms、触发 5 次
       expect(VERSION_TAP_WINDOW_MS).assertEqual(1000);
       expect(VERSION_TAP_TRIGGER).assertEqual(5);
+    });
+
+    it('pickerClearOffered_onlyWhenTargetSet', 0, () => {
+      // 清除入口显示条件：未选择（''）无物可清不提供；已设目标指纹才提供
+      expect(pickerClearOffered('')).assertFalse();
+      expect(pickerClearOffered('fp-a')).assertTrue();
+    });
+
+    it('setClipboardTarget_clearWritesEmptyAndKeepsOtherFields', 0, () => {
+      // 已设剪贴板目标→清除：写入目标为空、其余域持久值原样、面板挂起态关闭
+      const model: AppViewModel = new AppViewModel();
+      model.applySnapshot(mergeSnapshot(1, [], [], null, [], targetedSettings(), ''));
+      const spy: SpyDispatch = new SpyDispatch();
+      const vm: SettingsViewModel = new SettingsViewModel();
+      vm.pickerTarget = 'clipboard';
+      vm.setClipboardTarget(model, spy, '');
+      expect(spy.saveCalls).assertEqual(1);
+      expect(spy.saved.clipboardTarget).assertEqual('');
+      expect(spy.saved.clipboardTextSync).assertFalse();
+      expect(spy.saved.screenshotTarget).assertEqual('fp-b');
+      expect(spy.saved.alias).assertEqual('本机别名');
+      expect(vm.pickerTarget).assertEqual('');
+      // 引擎发快照→模型回读：目标设备行读到「未选择」态（''）
+      model.applySnapshot(mergeSnapshot(2, [], [], null, [], spy.saved, ''));
+      expect(vm.settings(model).clipboardTarget).assertEqual('');
+    });
+
+    it('setScreenshotTarget_clearWritesEmptyAndKeepsClipboardTarget', 0, () => {
+      // 截图目标清除同形：截图目标置空、剪贴板目标不受牵连、面板挂起态关闭
+      const model: AppViewModel = new AppViewModel();
+      model.applySnapshot(mergeSnapshot(1, [], [], null, [], targetedSettings(), ''));
+      const spy: SpyDispatch = new SpyDispatch();
+      const vm: SettingsViewModel = new SettingsViewModel();
+      vm.pickerTarget = 'screenshot';
+      vm.setScreenshotTarget(model, spy, '');
+      expect(spy.saveCalls).assertEqual(1);
+      expect(spy.saved.screenshotTarget).assertEqual('');
+      expect(spy.saved.clipboardTarget).assertEqual('fp-a');
+      expect(vm.pickerTarget).assertEqual('');
+    });
+
+    it('targetDeviceNameOf_registryHitResolvesNoteAliasFirst', 0, () => {
+      // 目标在设备表现册：解析名称（备注名优先），现册形态（无离线后缀）
+      const noted: PeerView = peer('aabbccdd', true);
+      noted.noteAlias = '小T的电脑';
+      const name = targetDeviceNameOf('aabbccdd', [peer('00112233', false), noted], []);
+      expect(name.alias).assertEqual('小T的电脑');
+      expect(name.fromRegistry).assertTrue();
+    });
+
+    it('targetDeviceNameOf_fingerprintMatchCaseInsensitive', 0, () => {
+      // 指纹比对归一口径：对端 hex 大小写形态互达（现册与历史回溯同判）
+      const upper = targetDeviceNameOf('AABBCCDD', [peer('aabbccdd', false)], []);
+      expect(upper.alias).assertEqual('aabbccdd');
+      const fromHistory = targetDeviceNameOf('AABBCCDD', [], [historyRecord('aabbccdd', '客厅手机', 1)]);
+      expect(fromHistory.alias).assertEqual('客厅手机');
+    });
+
+    it('targetDeviceNameOf_historyFallbackResolvesLatestAlias', 0, () => {
+      // 目标不在册（重启后注册表空）：持久历史按指纹取最新记录的 peerAlias
+      const history: HistoryEntryRecord[] = [
+        historyRecord('aabbccdd', '客厅手机', 100),
+        historyRecord('aabbccdd', '小T的电脑', 200),
+        historyRecord('00112233', '别家设备', 300)
+      ];
+      const name = targetDeviceNameOf('aabbccdd', [], history);
+      expect(name.alias).assertEqual('小T的电脑');
+      expect(name.fromRegistry).assertFalse();
+    });
+
+    it('targetDeviceNameOf_unresolvableReturnsEmptyForPrefixFallback', 0, () => {
+      // 册与历史均无该指纹：''＝解析不到（页面回落指纹前 8 位呈现，不谎报）
+      const name = targetDeviceNameOf('11223344', [peer('aabbccdd', false)], [historyRecord('aabbccdd', 'x', 1)]);
+      expect(name.alias).assertEqual('');
+      expect(name.fromRegistry).assertFalse();
+      expect(targetDeviceNameOf('', [], []).alias).assertEqual('');
     });
   });
 }

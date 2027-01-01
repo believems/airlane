@@ -48,12 +48,15 @@ import tokenTest from './Token.test';
 import appearanceTest from './Appearance.test';
 import identityIssuanceTest from './IdentityIssuance.test';
 import identityVaultTest from './IdentityVault.test';
-import chunkedFramingTest from './ChunkedFraming.test';
-import httpResponseReaderTest from './HttpResponseReader.test';
 import doneCountdownTest from './DoneCountdown.test';
+import failureTextTest from './FailureText.test';
 import liveViewTrackerTest from './LiveViewTracker.test';
 import publicDownloadTest from './PublicDownload.test';
 import gallerySaveTest from './GallerySave.test';
+import transportBridgeTest from './TransportBridge.test';
+import transportGlueTest from './TransportGlue.test';
+import nativeOutboundClientTest from './NativeOutboundClient.test';
+import chunkReadTest from './ChunkRead.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -106,10 +109,13 @@ export default function testsuite() {
   appearanceTest();
   identityIssuanceTest();
   identityVaultTest();
-  chunkedFramingTest();
-  httpResponseReaderTest();
   doneCountdownTest();
+  failureTextTest();
   liveViewTrackerTest();
   publicDownloadTest();
   gallerySaveTest();
+  transportBridgeTest();
+  transportGlueTest();
+  nativeOutboundClientTest();
+  chunkReadTest();
 }

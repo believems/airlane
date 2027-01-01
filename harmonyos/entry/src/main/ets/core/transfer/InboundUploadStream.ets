@@ -1,14 +1,13 @@
 /**
- * 入站 upload 流式落盘编排（core 逻辑层，零设备 API 直依）：逐块喂入
- * Staging.writeChunk（增量摘要复用），按定长完成收尾，超定长/超总量上限拒收
- * 并清理 .part；settlement 经注入回调呈报（completed/oversize/error）；
+ * 入站 upload 流式落盘编排（core 逻辑层，零设备 API 直依，Web 分享域承载）：
+ * 逐块喂入 Staging.writeChunk（增量摘要复用），按定长完成收尾，超定长/超总量
+ * 上限拒收并清理 .part；settlement 经注入回调呈报（completed/oversize/error）；
  * 增量进度经可选链内回调呈报已写字节（百分比换算单源 uploadProgressPercent，
  * 呈报频次为 ≥5% 步进闸 progressStepReached——每 chunk 呈报不设）。
- * feed 链停摆检测锚 lastActivityAtMs（链内写盘推进刷新）：netstack 尾损竞态
- * 形态下收包派发停、written 冻结于定长前——锚冻结 ≥UPLOAD_STALL_FAIL_FAST_MS
- * 即停摆（读死写活），服务器侧写回 5xx fail-fast 消费（HttpServerSubset）。
  * 文件系统/摘要经 StagingEnv 注入——host 内存假实现可验，设备真实现
  * netstack/DeviceStagingEnv 同构。真 fs/大文件运行回归挂真机。
+ * LocalSend TLS 通道的入站落盘与停摆/空闲/断连终态归 C++ 传输底座（host 单测
+ * 钉边界）。
  */
 import { Staging, StagingEnv, StagingResult } from './Staging';
 
@@ -34,23 +33,6 @@ export function uploadProgressPercent(written: number, expectedSize: number): nu
 export const UPLOAD_PROGRESS_STEP_PERCENT = 5;
 
 /**
- * upload 停摆快速失败阈值：链内最后推进后 15s 无进展即停摆确诊（读死写活
- * 形态——收包 message 派发停、conn.send 写回仍活）。15s 阈值＝快速层，
- * 300s 空闲回收（INBOUND_SESSION_IDLE_TIMEOUT_SECS）保留保底层。
- */
-export const UPLOAD_STALL_FAIL_FAST_MS = 15000;
-
-/**
- * 停摆判定单源：链内最后活动距今 ≥15s 即停摆（host 可验）。锚为 feed 链
- * 写盘推进刷新的 lastActivityAtMs——慢速传输链内持续推进即刷新不触发
- * （不误杀慢传）；仅收包停＋written 冻结于定长前才触发（服务器侧
- * uploadStallFailFastDue 复合守卫消费）。
- */
-export function uploadFeedStalled(lastActivityAtMs: number, nowMs: number): boolean {
-  return nowMs - lastActivityAtMs >= UPLOAD_STALL_FAIL_FAST_MS;
-}
-
-/**
  * 步进呈报判定单源：percent 距上次呈报 ≥ 步进值即呈报（host 可验）；100% 收尾
  * 呈报不经此闸（settleUpload 既有恒发）。首写即达步进（小文件百分比跳变）照报。
  */
@@ -67,8 +49,6 @@ export class InboundUploadStream {
   private written: number = 0;
   private settled: boolean = false;
   private lastReportedPercent: number = 0;
-  /** feed 链最后活动时刻（构造即起点，链内写盘推进刷新）：停摆检测锚。 */
-  private lastActivityAtMs: number = Date.now();
   private onSettled: (result: UploadStreamResult) => void;
   private onProgress: ((written: number) => void) | null;
 
@@ -111,9 +91,6 @@ export class InboundUploadStream {
         }
         await this.staging.writeChunk(chunk);
         this.written += chunk.length;
-        // 链内推进即活动：写盘完成刷新停摆锚（慢盘逐块仍在推进＝活，不误杀；
-        // 空块跳写不刷新＝无进展不计活动）
-        this.lastActivityAtMs = Date.now();
         if (this.onProgress !== null && this.expectedSize > 0) {
           const percent: number = uploadProgressPercent(this.written, this.expectedSize);
           if (progressStepReached(this.lastReportedPercent, percent)) {
@@ -136,17 +113,6 @@ export class InboundUploadStream {
 
   bytesWritten(): number {
     return this.written;
-  }
-
-  /** 申报定长（CL 头区值/chunked 元数据 size）：停摆检测收尾窗判定（written
-   * 已达定长＝fsync/摘要收尾窗，非停摆）消费。 */
-  expectedBytes(): number {
-    return this.expectedSize;
-  }
-
-  /** feed 链最后活动时刻（停摆检测锚，uploadFeedStalled 消费）。 */
-  lastActivityAt(): number {
-    return this.lastActivityAtMs;
   }
 
   /** 连接中途断开/错误：清 .part 残件，实例归收尾态（不再喂入）。 */

@@ -1,6 +1,7 @@
 /**
  * S05 批次传输 ViewModel：逐台状态投影（活跃 TransferView→进行态；终态经历史
- * 镜像按指纹+发起时刻匹配）+速度计算（进度差/时间窗纯函数）+取消分档/重试编排。
+ * 镜像按指纹+发起时刻匹配）+速度计算（进度差/时间窗纯函数＋步进间保持读数的
+ * 跟踪器 ProgressSpeedTracker）+取消分档/重试编排。
  * 判定逻辑落本文件纯函数（host 可验）；装饰类仅持 @Trace 行状态。返回不中断
  * 传输（后台流由引擎承担，状态栏胶囊归装配层）。
  */
@@ -41,6 +42,51 @@ export function progressSpeedBps(prevPercent: number, prevMs: number, currPercen
   }
   const deltaBytes: number = (currPercent - prevPercent) / 100 * totalBytes;
   return deltaBytes / (dtMs / 1000);
+}
+
+/** 保持界倍率：进度未变时沿用上次读数的时限＝最近一次步进间隔 × 本倍率。 */
+export const SPEED_HOLD_FACTOR: number = 2;
+
+/** 保持界下限（毫秒）：步进间隔极短（高速链路）时停滞仍需可见的最短沿用时限。 */
+export const SPEED_HOLD_MIN_MS: number = 5000;
+
+/**
+ * 速度跟踪（界面速度呈现单源）：速度按「最近两次进度变化」经 progressSpeedBps
+ * 测得；进度未变的刷新在保持界内沿用上次读数。进度按步进上报（入站 5%、出站
+ * 整数百分点），快照却随任何状态变化刷新——逐刷新差值会让读数在两次上报之间
+ * 掉 0。超保持界仍无新进度→0（真实停滞可见）；进度回退→以本样本重建基线；
+ * 同一毫秒内连到的步进并入下一拍测量（不冲掉读数）。
+ */
+export class ProgressSpeedTracker {
+  private stepPercent: number = -1;
+  private stepMs: number = 0;
+  private stepIntervalMs: number = 0;
+  private speedBps: number = 0;
+
+  /** 喂入一次刷新的进度与时刻，返回应呈现的速度（字节/秒）。 */
+  push(percent: number, ms: number, totalBytes: number): number {
+    if (this.stepPercent < 0 || percent < this.stepPercent) {
+      this.stepPercent = percent;
+      this.stepMs = ms;
+      this.stepIntervalMs = 0;
+      this.speedBps = 0;
+      return 0;
+    }
+    if (percent > this.stepPercent) {
+      if (ms > this.stepMs) {
+        this.speedBps = progressSpeedBps(this.stepPercent, this.stepMs, percent, ms, totalBytes);
+        this.stepIntervalMs = ms - this.stepMs;
+        this.stepMs = ms;
+        this.stepPercent = percent;
+      }
+      return this.speedBps;
+    }
+    const holdMs: number = Math.max(SPEED_HOLD_MIN_MS, SPEED_HOLD_FACTOR * this.stepIntervalMs);
+    if (ms - this.stepMs > holdMs) {
+      return 0;
+    }
+    return this.speedBps;
+  }
 }
 
 /** 活跃传输视图→进行态分支：queued=排队；其余（preparing/transferring/paused）=发送中。 */
@@ -90,23 +136,18 @@ export function latestTerminalRecord(history: HistoryEntryRecord[], fingerprint:
   return latest;
 }
 
-interface SpeedSample {
-  percent: number;
-  ms: number;
-}
-
 @ObservedV2
 export class BatchViewModel {
   @Trace rows: BatchRow[] = [];
   private totalBytes: number = 0;
   private startedAtMs: number = 0;
-  private samples: Map<string, SpeedSample> = new Map();
+  private trackers: Map<string, ProgressSpeedTracker> = new Map();
 
   /** 导航参数初始化（S04 发送登记会话种子+总字节+发起时刻）。 */
   init(param: BatchNavParam): void {
     this.totalBytes = param.totalBytes;
     this.startedAtMs = param.startedAtMs;
-    this.samples.clear();
+    this.trackers.clear();
     this.rows = param.sessions.map((seed: BatchSessionSeed): BatchRow => {
       const row: BatchRow = {
         sessionId: seed.sessionId,
@@ -137,12 +178,12 @@ export class BatchViewModel {
       }
       if (active !== null) {
         const view: TransferView = active;
-        const prev: SpeedSample | undefined = this.samples.get(row.sessionId);
-        let speed: number = 0;
-        if (prev !== undefined) {
-          speed = progressSpeedBps(prev.percent, prev.ms, view.sessionProgress, now, this.totalBytes);
+        let tracker: ProgressSpeedTracker | undefined = this.trackers.get(row.sessionId);
+        if (tracker === undefined) {
+          tracker = new ProgressSpeedTracker();
+          this.trackers.set(row.sessionId, tracker);
         }
-        this.samples.set(row.sessionId, { percent: view.sessionProgress, ms: now });
+        const speed: number = tracker.push(view.sessionProgress, now, this.totalBytes);
         const next: BatchRow = {
           sessionId: row.sessionId,
           fingerprint: row.fingerprint,
@@ -156,6 +197,7 @@ export class BatchViewModel {
       }
       const record: HistoryEntryRecord | null = latestTerminalRecord(snapshot.history, row.fingerprint, this.startedAtMs);
       if (record !== null) {
+        this.trackers.delete(row.sessionId);
         const next: BatchRow = {
           sessionId: row.sessionId,
           fingerprint: row.fingerprint,
@@ -182,7 +224,7 @@ export class BatchViewModel {
     if (newId === null) {
       return null;
     }
-    this.samples.delete(sessionId);
+    this.trackers.delete(sessionId);
     this.rows = this.rows.map((row: BatchRow): BatchRow => {
       if (row.sessionId !== sessionId) {
         return row;

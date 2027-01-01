@@ -180,7 +180,7 @@ entry/src/main/cpp/
 ```
 
 - **`libairlanetrans.so`**：NAPI 壳＋trans_net＋trans_core，静态链 vendored libcrypto.a＋libssl.a，零运行时三方动态库依赖（承袭 airlanecert 自包含形态）；航空隐喻定名「跑道」，技术标识 `airlanetrans`（入 NAMING.md 宪，实施首任务）；
-- **`libairlanetrans_core.a`**：trans_core 独立静态库目标，host 工具链（开发机 clang）可编译，承载纯逻辑单测（§8.1）——与 airlanecert 分立、不并库：签发域与传输域生命周期/评审面独立，并库使 cert 域承担传输域编译面波动（BD3）；
+- **`libairlanetrans_core.a`**：trans_core 独立静态库目标，host 工具链（MSVC 与 clang 双工具链均可——开发机 MSVC 构建跑 ctest，协调席 Mac clang 已复跑验证）可编译，承载纯逻辑单测（§8.1）——与 airlanecert 分立、不并库：签发域与传输域生命周期/评审面独立，并库使 cert 域承担传输域编译面波动（BD3）；
 - HAP 打包走既有 `externalNativeOptions`（`entry/build-profile.json5` abiFilters 双 abi），`types/libairlanetrans/index.d.ts`＋oh-package 依赖登记照 airlanecert 先例；ArkTS 侧唯一 import 落点 `netstack/TransportBridgeFFI.ets`（对应 CertSignerFFI 先例）。
 
 ### 4.2 线程模型（BD7）
@@ -236,21 +236,21 @@ TLS 会话需要 libssl（SSL_CTX/SSL_accept/SSL_connect）。现有归档只取
 
 - 一条 TSF 多路复用全部事件（少通道＝少生命周期管理面）；**全事件 NonBlocking 投递**（零 CallBlocking——主线程卡顿不反压 C++ 工作线程；必达语义靠有界队列＋背压承载，不靠同步阻塞投递），ArkTS 主线程统一回调分发；
 - 队列容量纪律（**有界容量＋背压**，无无限累积路径）：**request 事件**（控制面请求上抛）队列上限 256——投满即背压暂停 accept（摘监听就绪位，OS backlog 自限后续连接排队，不丢已收请求），ArkTS 消费出队后恢复 accept；对端狂发控制面请求的积压上限即 256 条（每条正文受下述 64KB 限幅，最坏量级 ≤16MB），OOM 面消除；**终态/错误/出站 outcome 事件**＝本机驱动的收口事件（产率受 64 连接/8 并发 upload 限额钳制，消费即出队，稳态积压为零，与 request 同队列计数分级）；**可合并事件**（uploadProgress）容量 256，满则丢弃（进度语义=最新值快照，丢旧无损——终态 100% 恒发收口）；**日志事件**容量 64 满即丢（诊断尽力而为）；
-- **bodyText 限幅**：request 事件的 bodyText 超 64KB 不上抛全量正文——正文留 staging 临时文件（stagingRoot 下控制面临时位），事件改携 `bodyTextFile`（临时文件路径）＋`bodyTruncated` 标记，ArkTS 消费侧按需读文件；常规控制面 payload（register/prepare 元数据）为 KB 级，限幅界超常态的攻击/异常形态；
+- **bodyText 限幅（截断即拒，fail-closed）**：request 事件的 bodyText 超 64KB 不上抛全量正文——事件携 `bodyTruncated` 标记＋`bodyTextFile`（stagingRoot 下控制面临时位路径），消费面不读该临时文件（超限请求按空正文处置——解析失败自然 400），临时文件随响应写回/连接收口清理（staging 目录零堆积）；常规控制面 payload（register/prepare 元数据）为 KB 级，限幅界超常态的攻击/异常形态；
 - 事件结构统一 `{ kind: string, ...fields }` 普通对象（全 string/number/boolean 字段，零共享 buffer）。
 
 ### 5.2 事件类型表（C++→ArkTS）
 
 | kind | 字段 | 语义（对齐现状锚） |
 |---|---|---|
-| `log` | line | 诊断日志（C++ 投递前完成脱敏——`sanitizeLogPath` 语义平移 C++ 实现，路径打点先遮蔽再投递；PIN 值不入任何日志/事件） |
-| `request` | reqId, method, path, submittedPin, bodyText, bodyTextFile, bodyTruncated, remoteAddress | 控制面请求整块上抛（body 已收拢＋UTF-8 解码）。**path＝原始未脱敏值**——ArkTS 侧路由与请求日志行（requestLogLine）原封消费，日志脱敏在打点侧完成（log 事件行同口径）；**submittedPin＝C++ 原生提取 raw query 的 pin 值**（extractPin 解析语义平移 C++，仅作字段供给——PIN 401 判定责任单源留 ArkTS，§6.4）；bodyText 超 64KB 留临时文件改携 bodyTextFile＋bodyTruncated（§5.1 限幅） |
+| `log` | line | 诊断日志（仅携会话异常文本与握手失败信息，不携请求路径；请求路径的日志脱敏由 ArkTS 打点侧 requestLogLine 经 sanitizeLogPath 完成，与 request 事件行同口径；PIN 值不入任何日志，仅出现在 request 事件的 submittedPin 字段供 ArkTS 判定——不入任何其他事件） |
+| `request` | reqId, method, path, submittedPin, bodyText, bodyTextFile, bodyTruncated, remoteAddress | 控制面请求整块上抛（body 已收拢＋UTF-8 解码）。**path＝原始未脱敏值**——ArkTS 侧路由与请求日志行（requestLogLine）原封消费，日志脱敏在打点侧完成（log 事件行同口径）；**submittedPin＝C++ 原生提取 raw query 的 pin 值**（extractPin 解析语义平移 C++，仅作字段供给——PIN 值只出现在本字段供 ArkTS 判定，不入任何日志/其他事件；PIN 401 判定责任单源留 ArkTS，§6.4）；bodyText 超 64KB 留临时文件改携 bodyTextFile＋bodyTruncated（§5.1 限幅——截断即拒，消费面不读临时文件） |
 | `uploadProgress` | sessionId, fileId, percent | ≥5% 步进闸＋99 钳（C++ 平移 `progressStepReached`/`uploadProgressPercent` 语义） |
 | `uploadSettled` | sessionId, fileId, outcome(completed/oversize/error), statusCode, reason, finalPath, size, sha256Hex, sha256Matched, renamed | 终态必达；outcome→状态码/reason 映射＝`uploadFailureNotice` 单源语义（completed+符=204 不通知失败、不符=422 sha256_mismatch、oversize=400、error=500 透传 reason；`upload_stalled`/`connection_lost`/`settle_error` 归 error 族） |
 | `sessionIdleTimeout` | sessionId | 300s 回收终态（onFailed(session_idle_timeout) 消费） |
 | `decisionTimeout` | sessionId, request | 60s 决策超时（ArkTS 未回传决策时 C++ 单源收口 403＋declined 通知）——见 5.3 注 |
 | `outboundOutcome` | reqId, ok, statusCode, responseText, bodyText, errorText, timedOut, fingerprintHex, fingerprintMatches | 出站 exchange 结果（对齐 `ExchangeOutcome` 形态——interface 迁独立件 `core/transfer/ExchangeOutcome.ets`，§6.1 迁址清单） |
-| `exchangeFlowCredit` | reqId | 兜底桥喂档信用窗空出通知（§5.4——C++ 消费完窗内块后投递，ArkTS 收到即续推 chunkProvide） |
+| `exchangeFlowCredit` | reqId | 兜底桥喂档信用窗空出通知（§5.4——C++ 每写出一个 chunk 即投递一次，ArkTS 收到即续推 chunkProvide） |
 | `serverFatal` | errorText | acceptor 致命判死（引擎 error 态＋可重启路径） |
 
 ### 5.3 ArkTS→C++：控制面方法表（全部同步 napi 调用，主线程发起）
@@ -258,11 +258,11 @@ TLS 会话需要 libssl（SSL_CTX/SSL_accept/SSL_connect）。现有归档只取
 | 方法 | 签名 | 语义 |
 |---|---|---|
 | `startServer` | (config: {certPem, keyPem, port, staging 根不受此层}) → void | TLS 服务端起监听（listen 失败 reject） |
-| `stopServer` | () → void | **五步停止序列**：①停 acceptor（close 监听 fd，摘三分类循环）→②关全部活跃连接 fd（阻塞 read/write 即刻 unblock 返回，会话线程走出阻塞点）→③join 全部工作线程（acceptor/会话/出站池/idle，全部退净）→④排空 TSF（队列内剩余事件全部投递送达——在途会话的 connection_lost 终态产生于 ②-③、送达由本步保证）→⑤释放（TSF release＋会话/令牌表清空）；停机序在停止期间保持全事件 NonBlocking 投递口径（§5.1） |
+| `stopServer` | () → void | **五步停止序列**：①停 acceptor（close 监听 fd，摘三分类循环）→②关全部活跃连接 fd（阻塞 read/write 即刻 unblock 返回，会话线程走出阻塞点；在途 upload 流先中止清残件）→③只 join acceptor 与 idle 回收线程（会话/出站线程为 detach 形态，靠②的强制关唤醒自退）→④排空以 500ms 封顶（未及投递的残留事件由泵线程持续投递——必达不破）→⑤释放（会话/令牌表清空；TSF 保持注册态供二次 startServer 复用）；停止期在途 upload 的读唤醒为超时（EAGAIN）形态时静默退出，为断连/错误（EOF/EIO）形态时按断连终态判定收口（表内即在途即发 connection_lost，经④与泵线程送达）；停机序在停止期间保持全事件 NonBlocking 投递口径（§5.1） |
 | `respondControl` | (reqId, statusCode, contentType, body) → void | 控制面响应回写（响应写失败＝连接已关，静默容错同 `respond` 守卫语义） |
 | `registerSession` | (sessionId, files: [{fileId, fileName, sha256, size, token}], stagingDir) → void | 会话/令牌表登记（prepare 200 后；stagingDir=引擎 stagingRoot 现势） |
 | `cancelSession` | (sessionId) → void | 摘表＋在途 upload 连接按取消语义处置 |
-| `updatePinGate` | (enabled) → void | **PIN 配置变更通知（仅通知语义，签名收窄为 enabled 单参）**：设置变更时推送；运行时 401 判定责任单源在 ArkTS 安全门（request 事件 submittedPin 字段供给，§6.4），C++ 不持有判定逻辑；enabled 仅供 C++ 诊断日志上下文（PIN 门开/关计数），PIN 值零跨层（不入任何日志/事件/方法参数） |
+| `updatePinGate` | (enabled) → void | **PIN 配置变更通知（仅通知语义，签名收窄为 enabled 单参——参数接收即弃，C++ 零持有）**：设置变更时推送；运行时 401 判定责任单源在 ArkTS 安全门（request 事件 submittedPin 字段供给，§6.4），C++ 不持有判定逻辑与开关状态；PIN 值零跨层（不入任何日志/事件/方法参数） |
 | `exchange` | (reqId, spec: {address, port, certPem, keyPem, expectedFingerprint, requestText, timeoutMs}) → void | 出站文本 exchange（connect→指纹自比→发送→收拢→outcome 事件）；register 单播探测复用本方法（requestText＝register 请求 JSON，AppHost setRegisterProbe 注入闭包拼装，§3.2——任务 7 接线） |
 | `exchangeUpload` | (reqId, spec 同上＋{headerText, sourcePath, size}) → void | 出站文件上传 exchange（源 fd 直读流送） |
 | `exchangeUploadChunked` | (reqId, spec 同上＋{headerText, size}) → void | 兜底桥喂档（§5.4） |
@@ -277,7 +277,7 @@ TLS 会话需要 libssl（SSL_CTX/SSL_accept/SSL_connect）。现有归档只取
 ### 5.4 出站读源两档（BD6）
 
 - **主档：fd 直读。** ArkTS 在 exchangeUpload 前把 fileSources 逐项归一为真实路径（沙箱路径直用；`file://` URI 经 `fileUri.FileUri(uri).path` 解析——停机坪网关同先例）。C++ `open(2)` 直读：`pread` 读满定长或 EOF 短读即错（`streamUploadBody` 短读守卫语义平移）。
-- **兜底档：桥喂。** 路径不可解析或 native open 失败（EACCES 等）的源（媒体库 URI 形态），走 `exchangeUploadChunked`：数据供给由 ArkTS 主动 `chunkProvide` 推送。**反压双向契约**：`chunkProvide` 返回 boolean——true＝受理入窗／false＝信用窗满拒绝（ArkTS 立即停推）；C++ 消费腾空信用窗（2×1MiB）后投递 `exchangeFlowCredit` 事件（§5.2）告知可续推。无反向请求数据事件——「窗满即拒＋空出即通知」＝推拉折中形态（防 ArkTS 卡顿时供块堆积，也防 C++ 空窗干等超时）。此档吞吐受 ArkTS 循环钳制，仅覆盖小众源形态（截图直发等），主流量（沙箱/下载目录源）恒走主档。
+- **兜底档：桥喂。** 路径不可解析或 native open 失败（EACCES 等）的源（媒体库 URI 形态），走 `exchangeUploadChunked`：数据供给由 ArkTS 主动 `chunkProvide` 推送。**反压双向契约**：`chunkProvide` 返回 boolean——true＝受理入窗／false＝信用窗满拒绝（ArkTS 立即停推）；C++ 每写出一个 chunk 即投递一次 `exchangeFlowCredit` 事件（§5.2）告知可续推。无反向请求数据事件——「窗满即拒＋写出即通知」＝推拉折中形态（防 ArkTS 卡顿时供块堆积，也防 C++ 空窗干等超时）。此档吞吐受 ArkTS 循环钳制，仅覆盖小众源形态（截图直发等），主流量（沙箱/下载目录源）恒走主档。
 
 ### 5.5 .d.ts 契约（ArkTS 消费面）
 
@@ -300,7 +300,7 @@ TLS 会话需要 libssl（SSL_CTX/SSL_accept/SSL_connect）。现有归档只取
 | body 上限 1GiB＋CL 非法 400 | HttpWire.ets:18/:277-279 | limits.h 同值＋头区解析同判定 |
 | upload 失败通知单源（204/422/400/500＋reason 族） | HttpServerSubset.ets:204-220 | settle 路径同映射（uploadSettled 事件＋native 直写响应同状态码） |
 | settle 异常断路（终态必达） | HttpServerSubset.ets:723-771 | C++ settle 整体 try/catch 同构：异常→摘表＋error/settle_error＋500 必写 |
-| 断连终态（未收尾＋会话在表→failed(connection_lost)，幂等防二次） | HttpServerSubset.ets:227-230/:420-436 | read EOF/RST/error→同四守卫判定（settled 位置位先于写回，同幂等序） |
+| 断连终态（未收尾＋会话在表→failed(connection_lost)，幂等防二次） | HttpServerSubset.ets:227-230/:420-436 | read EOF/RST/error→同三条件判定（`!uploadSettled && uploadSessionId !== '' && sessionPresent`，HttpServerSubset.ets:227-230 实现口径；settled 位置位先于写回，同幂等序） |
 | 空块跳写保完成判定（零长 body 空喂即收尾） | InboundUploadStream.ets:84-99 | staging 写前同判定 |
 | sha256 不符不删仅标记（422） | Staging.ets:148 | staging 同语义（比对失败留终件＋sha256Matched=false） |
 | 冲突改名「stem (N).ext」＋10000 探测上限 | Staging.ets:59-73 | 同算法平移 |
@@ -314,7 +314,7 @@ TLS 会话需要 libssl（SSL_CTX/SSL_accept/SSL_connect）。现有归档只取
 | upload 进度 99 钳＋≥5% 步进＋100 收尾恒发 | InboundUploadStream.ets:23-39 | 写盘后同判定发 uploadProgress（TransferMachine 100ms 节流留 ArkTS 双闸） |
 | 每会话文件逐个串行上传＋失败即断 | TlsOutboundClient.ets:268-275 | ArkTS 编排逐文件发起 exchangeUpload（零改动） |
 | 取消语义（幂等摘表/迟到 cancel 静默） | HttpServerSubset.ets:820-830 | cancelSession 摘表幂等；对端迟到 cancel 路由到 ArkTS→已摘表 no-op |
-| ExchangeOutcome 事件契约（outcome 结构体形态：ok/statusCode/responseText/bodyText/errorText/timedOut/fingerprintHex/fingerprintMatches） | TlsOutboundClient.ets:89（interface 定义） | outboundOutcome 事件字段与之同构；interface 迁独立件 `core/transfer/ExchangeOutcome.ets`（netstack 退役不牵连编排面 import），消费面改指见下方迁址清单 |
+| ExchangeOutcome 事件契约（outcome 结构体形态：ok/statusCode/responseText/bodyText/errorText/timedOut/fingerprintHex/fingerprintMatches） | TlsOutboundClient.ets:177（interface 定义） | outboundOutcome 事件字段与之同构；interface 迁独立件 `core/transfer/ExchangeOutcome.ets`（netstack 退役不牵连编排面 import），消费面改指见下方迁址清单 |
 
 **纯函数迁址清单（HttpServerSubset 导出面逐符号归宿，拆除批前置物）**
 
@@ -330,10 +330,10 @@ HttpServerSubset.ets 全部 10 个导出符号（a414a6e 基线）逐个归宿�
 | `declinedReasonForAuthorization`（:152） | **HttpWire.ets**（拒绝入史判定纯函数，TransportGlue 消费） | ServerGate.test |
 | `INBOUND_SESSION_IDLE_TIMEOUT_SECS`（:52） | **C++ limits.h 单源**（300s 钉值；ArkTS 常量退役） | ServerGate.test（边界用例随迁 C++ 单测等价钉值） |
 | `inboundSessionExpired`（:164） | **C++**（idle 扫描判定语义平移，§6.1；ArkTS 版退役） | ServerGate.test（边界用例随迁 C++ 单测） |
-| `connectionLostNeedsFailure`（:227-230） | **C++**（read EOF/RST 四守卫判定语义平移，§6.1；ArkTS 版退役） | ServerGate.test（矩阵用例随迁 C++ 单测） |
+| `connectionLostNeedsFailure`（:227-230） | **C++**（read EOF/RST 三条件判定语义平移——`!uploadSettled && uploadSessionId !== '' && sessionPresent`，「四守卫」专指 `uploadStallFailFastDue` 勿混用，§6.1；ArkTS 版退役） | ServerGate.test（矩阵用例随迁 C++ 单测） |
 | `HttpServerSubset` 类（:232） | **退役**（C++ 底座＋TransportGlue 承接，§7.2 阶段 5） | — |
 
-**ExchangeOutcome 迁址**：interface 迁独立件 `harmonyos/entry/src/main/ets/core/transfer/ExchangeOutcome.ets`（编排域类型，netstack 退役不牵连消费方）；消费面 import 改指四方（a414a6e 基线全量核查）：TlsOutboundClient.ets:89（定义迁出后自身 import）、EngineRuntime.ets:48、AppHost.ets:66、PocDiscovery.ets:14（评审意见列三方，全量核查补 PocDiscovery——同族全修口径）。
+**ExchangeOutcome 迁址**：interface 迁独立件 `harmonyos/entry/src/main/ets/core/transfer/ExchangeOutcome.ets`（编排域类型，netstack 退役不牵连消费方）；消费面 import 改指四方（a414a6e 基线全量核查）：TlsOutboundClient.ets:177（定义迁出后自身 import）、EngineRuntime.ets:48、AppHost.ets:77、PocDiscovery.ets:14（评审意见列三方，全量核查补 PocDiscovery——同族全修口径）。
 
 迁址纪律：HttpWire 归宿六符号均为零 kit 依赖纯函数/interface（HttpWire 本体现状即零 kit import，host 可测面不破；AuthorizationResult 类型为纯 interface import 不破纯度）；迁址批先行于 HttpServerSubset/TlsOutboundClient 删除（§11 任务表依赖序）；ServerGate.test import 面随迁同步改指。
 
@@ -395,7 +395,7 @@ HttpServerSubset.ets 全部 10 个导出符号（a414a6e 基线）逐个归宿�
 
 ### 8.1 C++ 纯逻辑 host 单测（trans_core）
 
-- 形态：CMake 测试目标 `airlanetrans_tests`（host 工具链编译 trans_core＋注入式文件/摘要假件），`ctest` 运行于开发机；
+- 形态：CMake 测试目标 `airlanetrans_tests`（host 工具链编译 trans_core＋注入式文件/摘要假件——MSVC 与 clang 双工具链均可：开发机 MSVC（cl＋DevEco cmake/ninja）构建跑 ctest，协调席 Mac clang 已复跑验证），`ctest` 运行于开发机；
 - 覆盖：HTTP 帧解析（头区跨包/CL 完整性/chunked 相位矩阵/malformed fail-closed/上限守卫——对齐 ChunkedFraming.test/HttpResponseReader.test 的 22＋用例语义）、staging（.part 生命周期/sha256 比对/冲突改名/残件清理/短读守卫）、事件队列（必达不丢/可合并丢旧/容量上限）、限额与超时判定（15s 边界/300s 边界/三分类矩阵/64/8 限额）；
 - 设备面验证两形态（trans_net 不再整体黑箱）：
   - **trans_net 接口化 host 可测**：POSIX socket 调用面（socket/bind/listen/accept/connect/read/write/close/setsockopt）抽为 `NetSyscall` 接口层依赖注入，host 单测以 mock syscall 返回序列驱动 listener/session/outbound 的逻辑分支（accept 三分类退避矩阵/五步停止序列时序/超时触发判定/错误分族路由）——设备面控制逻辑在 host 可测；

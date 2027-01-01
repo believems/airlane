@@ -1,6 +1,5 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { InboundUploadStream, UploadStreamResult, uploadProgressPercent,
-  uploadFeedStalled, UPLOAD_STALL_FAIL_FAST_MS } from '../main/ets/core/transfer/InboundUploadStream';
+import { InboundUploadStream, UploadStreamResult, uploadProgressPercent } from '../main/ets/core/transfer/InboundUploadStream';
 import { StagingDigest, StagingEnv, StagingFs } from '../main/ets/core/transfer/Staging';
 
 /**
@@ -107,15 +106,6 @@ class MemoryEnv implements StagingEnv {
   createDigest(): StagingDigest {
     return new MemoryDigest();
   }
-}
-
-/** 真实时钟延时（毫秒级）：链内锚刷新用例的时钟推进保证。 */
-function waitMs(ms: number): Promise<void> {
-  return new Promise<void>((resolve: () => void): void => {
-    setTimeout((): void => {
-      resolve();
-    }, ms);
-  });
 }
 
 /**
@@ -335,61 +325,5 @@ export default function inboundUploadStreamTest() {
       expect(env.fs.writeCalls).assertEqual(2);
     });
 
-    it('uploadFeedStalled_fifteenSecondBoundary', 0, () => {
-      // 钉值 15000（15s 快速失败阈值；300s 空闲回收为保底层不在本函数面）
-      expect(UPLOAD_STALL_FAIL_FAST_MS).assertEqual(15000);
-      // 14999ms 未停摆 / 15000ms 恰停摆（>= 边界）
-      expect(uploadFeedStalled(1000, 15999)).assertFalse();
-      expect(uploadFeedStalled(1000, 16000)).assertTrue();
-      // 非零锚点同型：now-锚差值判定
-      expect(uploadFeedStalled(5000, 19999)).assertFalse();
-      expect(uploadFeedStalled(5000, 20000)).assertTrue();
-      // 慢传刷新语义：锚持续推进（now-锚差恒小于阈值）任一时刻不判停摆——
-      // 绝对时刻多晚无所谓，判定只看差值
-      expect(uploadFeedStalled(999000, 999000 + UPLOAD_STALL_FAIL_FAST_MS - 1)).assertFalse();
-      expect(uploadFeedStalled(999000, 999000 + UPLOAD_STALL_FAIL_FAST_MS)).assertTrue();
-    });
-
-    it('stallAnchor_refreshesOnChainProgressOnly', 0, async () => {
-      // 锚＝链内写盘推进刷新：实块推进锚严格增大（真实延时保证时钟推进）；
-      // 空块跳写不刷新（锚严格不变＝无进展不计活动）；expectedBytes 暴露定长
-      const env: MemoryEnv = new MemoryEnv();
-      const results: UploadStreamResult[] = [];
-      const stream: InboundUploadStream = new InboundUploadStream(env, '/dir', 'a.bin', null, 6, 1024,
-        (r: UploadStreamResult): void => { results.push(r); });
-      expect(stream.expectedBytes()).assertEqual(6);
-      const anchor0: number = stream.lastActivityAt();
-      await stream.feed(new Uint8Array(0));
-      expect(stream.lastActivityAt()).assertEqual(anchor0);
-      await waitMs(3);
-      await stream.feed(new Uint8Array([1, 2, 3]));
-      expect(stream.lastActivityAt() > anchor0).assertTrue();
-      const anchor1: number = stream.lastActivityAt();
-      await waitMs(3);
-      await stream.feed(new Uint8Array([4, 5, 6]));
-      expect(stream.lastActivityAt() > anchor1).assertTrue();
-      expect(results.length).assertEqual(1);
-      expect(results[0].outcome).assertEqual('completed');
-      expect(stream.bytesWritten()).assertEqual(6);
-    });
-
-    it('stallAnchor_slowStreamNeverStalledWhileProgressing', 0, async () => {
-      // 正常流零扰动（慢传形态）：分批喂入（批间真实延时＝慢速推进），每批
-      // 落盘后锚刷新——任意喂入后即刻判定未停摆；收满后 written==expected
-      // （服务器侧收尾窗守卫素材：fsync/摘要收尾非停摆，ServerGate 矩阵钉）
-      const env: MemoryEnv = new MemoryEnv();
-      const results: UploadStreamResult[] = [];
-      const stream: InboundUploadStream = new InboundUploadStream(env, '/dir', 'slow.bin', null, 12, 1024,
-        (r: UploadStreamResult): void => { results.push(r); });
-      for (let i: number = 0; i < 4; i++) {
-        await waitMs(3);
-        await stream.feed(new Uint8Array(3));
-        expect(uploadFeedStalled(stream.lastActivityAt(), Date.now())).assertFalse();
-      }
-      expect(results.length).assertEqual(1);
-      expect(results[0].outcome).assertEqual('completed');
-      expect(stream.bytesWritten()).assertEqual(12);
-      expect(stream.bytesWritten() >= stream.expectedBytes()).assertTrue();
-    });
   });
 }

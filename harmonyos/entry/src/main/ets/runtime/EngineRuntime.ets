@@ -45,7 +45,7 @@ import { AssetPinStore } from '../store/AssetPinStore';
 import { PeerNote } from '../store/StoreSchema';
 import { AppSnapshot, PeerView, TransferView, BatchView, SettingsSnapshot, mergeSnapshot,
   staleSnapshot, transferViewFromMachine, resolvedAlias, PEER_ONLINE_TIMEOUT_MS } from './Snapshot';
-import { ExchangeOutcome } from '../netstack/TlsOutboundClient';
+import { ExchangeOutcome } from '../core/transfer/ExchangeOutcome';
 import { WebShareControlFace } from '../netstack/WebShareServer';
 import { RevealFace, RevealOutcome, RevealTarget } from '../netstack/RevealGateway';
 import { PublicDirFace, PublicDirOutcome } from '../netstack/PublicDownloadGateway';
@@ -217,6 +217,16 @@ export class EngineRuntime {
   }
 
   /**
+   * 运行期致命错误呈现（传输 acceptor 致命判死等）：runtimeError 追加＋
+   * error 态＋事件驱动快照刷新（S01 空态+引擎错误行同呈现面，可走重启路径）。
+   */
+  markRuntimeError(message: string): void {
+    this.failStart(message);
+    this.statusValue = 'error';
+    this.parts.hub.emit(EventKind.CONFIG_CHANGED, 'engine:fatal');
+  }
+
+  /**
    * 全量快照重建（UI 单请求数据面）：sequence=hub.lastSequence 引擎级单源；
    * 活跃投影过滤终态机器；history/settings 取内存镜像（同步真值面）。
    */
@@ -279,7 +289,7 @@ export class EngineRuntime {
     return this.stagingRootValue;
   }
 
-  /** 手动添加 register 探测注入（设备侧=TlsOutboundClient.register，host fake）。 */
+  /** 手动添加 register 探测注入（设备侧=传输底座出站 register，host fake）。 */
   setRegisterProbe(probe: (address: string, port: number, own: DeviceInfo,
     expectedFingerprint: string) => Promise<ExchangeOutcome>): void {
     this.registerProbe = probe;
@@ -855,7 +865,7 @@ export class EngineRuntime {
    * Web 通道授权编排（C2 修复核心——门卫四档评估先行，与 TLS 通道同链路）：
    * ①coordinator.authorize（evaluateAccess 四档单源，与 TLS 同函数同语义）——
    * REJECT 直返（入史由 WebShareServer deps.declined 统一，服务器单点入史与
-   * HttpServerSubset establishSession 同构）；ACCEPT/ACCEPT_PARTIAL 直返（零 UI 桥，
+   * TLS 通道决策拒绝入史同构）；ACCEPT/ACCEPT_PARTIAL 直返（零 UI 桥，
    * FULL_ACCESS 直放行）；②仅 AWAIT_DECISION→coordinator.pendingDecision（UI 决策桥
    * Ask 档）。编排不绕过 evaluateAccess、不无条件挂 UI 桥——OFF 档浏览器上传直
    * REJECT 403、TRUSTED_ONLY 未信任 Web 合成对端 REJECT 403（拒绝/白名单档不失效）。
@@ -1341,7 +1351,7 @@ export class EngineRuntime {
     }
   }
 
-  /** 持久态装载：设置/备注镜像/历史两方向镜像/PIN 预载（启动一次性）。 */
+  /** 持久态装载：设置/备注镜像/手动对端回填/历史两方向镜像/PIN 预载（启动一次性）。 */
   private async loadPersistentState(): Promise<void> {
     this.settingsValue = await this.parts.settings.load();
     const notes: PeerNote[] = await this.parts.notes.queryNotes();
@@ -1349,10 +1359,39 @@ export class EngineRuntime {
       // 镜像键归一（存量原样键行同归一入镜像，投影/删除互达）
       this.notesMirror.set(normalizeKey(note.fingerprint), note);
     }
+    this.seedManualPeers(notes);
     const incoming: HistoryEntryRecord[] = await this.parts.history.queryRecent('incoming', HISTORY_LIMIT_PER_DIRECTION);
     const outgoing: HistoryEntryRecord[] = await this.parts.history.queryRecent('outgoing', HISTORY_LIMIT_PER_DIRECTION);
     this.historyMirror = incoming.concat(outgoing);
     await this.parts.pinStore.preload();
+  }
+
+  /**
+   * 手动添加对端的列表重建：注册表是进程内存表，重启后只剩备注落库份——启动时
+   * 把 manual 备注以离线形态回填注册表（连接参数取备注落库值；名称＝备注别名，
+   * 缺省「地址:端口」），随后由 rescan 的离线重探以对端实报信息刷新名称与在线态。
+   * 在表记录不覆盖（重探已回填者保留实报信息）；manual 位仍由备注投影，忘记即删。
+   */
+  private seedManualPeers(notes: PeerNote[]): void {
+    for (const note of notes) {
+      if (!note.manual || note.address === '' || note.port <= 0) {
+        continue;
+      }
+      const alias: string = note.noteAlias !== null && note.noteAlias !== '' ?
+        note.noteAlias : `${note.address}:${note.port}`;
+      const info: DeviceInfo = {
+        alias: alias,
+        version: '',
+        deviceModel: '',
+        deviceType: '',
+        fingerprint: note.fingerprint,
+        port: note.port,
+        protocol: 'https',
+        download: false,
+        announce: false
+      };
+      this.parts.registry.seedOffline(info, note.address);
+    }
   }
 
   /** 协调器装配：门卫档查询+信任合成/入史编排/PIN 弹窗桥直通/临时面共享/剪贴板写回钩。 */

@@ -368,7 +368,7 @@ export default function stagingTest() {
 
     it('writeChunk_byteOffsetView_digestGetsZeroOffsetCopy', 0, async () => {
       // 真机 upload 首块即 500 根因保锚：喂入 byteOffset≠0 视图（subarray 形态，
-      // 同 HttpServerSubset leftover=full.subarray(headerEnd)），digest 必收
+      // 如头区解析后 leftover=full.subarray(headerEnd)），digest 必收
       // byteOffset-0 拷贝且内容一致（cryptoFramework md.update 非零 byteOffset 抛异常）。
       const env: RecordingOffsetEnv = new RecordingOffsetEnv();
       const staging: Staging = new Staging(env);

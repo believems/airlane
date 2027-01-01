@@ -2,7 +2,8 @@
  * preferences 设置快照库（非秘密设置：门卫档/三通知开关/本机别名/语言＋
  * 剪贴板/截图/Web 分享/下载目录/外观五域）：
  * 键值全量快照写，损坏恢复语义——null/坏 JSON/非对象载荷回退默认档，合法
- * 部分覆盖其余默认。SettingsSnapshot 定义单源在 runtime/Snapshot（快照模型
+ * 部分覆盖其余默认，未知键一律忽略（装载不因持久化侧的多余内容报错）。
+ * SettingsSnapshot 定义单源在 runtime/Snapshot（快照模型
  * settings 面），本模块 re-export 供持久化消费侧单点引入。prefs=null 内存态
  * （host/emulator 兜底，load 返回当前内存值，初始默认档）。
  */
@@ -13,6 +14,9 @@ import { AppearanceSetting, SettingsSnapshot } from '../runtime/Snapshot';
 export { SettingsSnapshot };
 
 const SETTINGS_KEY = 'airlane_settings';
+
+/** preferences 存储名（装配侧共用单源）。 */
+export const SETTINGS_STORE_NAME = 'airlane-settings';
 
 /**
  * 默认档：gate=ASK（每次询问）、三通知开、alias 回退名「我的鸿蒙设备」、

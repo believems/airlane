@@ -1,0 +1,3 @@
+# 构建产物目录（host 单测/ASan 收口轮；不入库）
+build-host/
+build-host-asan/

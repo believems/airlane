@@ -7,8 +7,8 @@
  * 请求解析口径（I6）：非 upload 路由收完整请求（header+Content-Length 定长 body
  * 全量缓冲）后经 HttpWire.parseHttpRequest 一次成型（其为全请求解析器，body
  * 不完整恒 null，不可作流式驱动器）；upload 路由自行解析请求行+content-length
- * 头，body 分片流式喂 InboundUploadStream.feed 不全量缓冲（HttpServerSubset
- * handleMessage 同形态）；chunked→400（页面 JS ArrayBuffer 上传恒 Content-Length）。
+ * 头，body 分片流式喂 InboundUploadStream.feed 不全量缓冲；chunked→400
+ * （页面 JS ArrayBuffer 上传恒 Content-Length）。
  * 非流式响应经 buildHttpResponse；下载为文件流自构响应头+分块 send（长超时支持
  * 浏览器分钟级下载，B 稿 §8.3）。
  *
@@ -38,8 +38,8 @@ import { InboundUploadStream, UploadStreamResult } from '../core/transfer/Inboun
 import { StagingResult } from '../core/transfer/Staging';
 import { DeviceStagingEnv } from './DeviceStagingEnv';
 import { HttpRequestParts, parseHttpRequest, buildHttpResponse, contentLengthAcceptable,
-  HTTP_BODY_LIMIT_BYTES, errorTextOf } from './HttpWire';
-import { awaitDecisionOutcome, uploadFailureNotice, UploadFailureNotice } from './HttpServerSubset';
+  HTTP_BODY_LIMIT_BYTES, errorTextOf, awaitDecisionOutcome, uploadFailureNotice,
+  UploadFailureNotice } from './HttpWire';
 import { INCOMING_DECISION_TIMEOUT_SECS, retryFailureReason } from '../core/session/RetrySpec';
 import { encodeUtf8, decodeUtf8 } from '../core/Text';
 

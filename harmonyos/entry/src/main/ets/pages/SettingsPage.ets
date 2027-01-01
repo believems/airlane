@@ -2,7 +2,8 @@
  * S03 设置（tab=settings）：强调型大标题头→分组卡序列——接收门卫（radio-row
  * 四档单选即点即切+Toast 回显）/安全（接收 PIN 行右值已开启·未设置→S12；信任
  * 设备管理行右值 N 台受信任·M 台已记 PIN→S09）/剪贴板同步（双开关+目标设备
- * 行——目标语义=收向写回配对对端 P1，single 受信任单选半模态）/截图监视（开关
+ * 行——目标语义=收向写回配对对端 P1，single 受信任单选半模态，已设目标时面板
+ * 提供清除入口回「未选择」）/截图监视（开关
  * +目标设备行+排除规则入口→S10）/Web 分享（启停开关 toggleWebShare+Toast 回显，
  * 关走危险确认；口令开关开=令牌空时重生成，关走危险确认免口令后果明示；分享
  * 链接与二维码入口→S11）/通知（三开关独立持久）/外观（跟随系统/浅色/深色三档
@@ -17,9 +18,11 @@ import { i18n } from '@kit.LocalizationKit';
 import { router } from '@kit.ArkUI';
 import { AppViewModel, AppearanceSetting } from '../ui/AppModels';
 import { AppDispatch } from '../ui/viewmodel/AppDispatch';
-import { SettingsViewModel, trustedPeerViews, nextVersionTapCount, VERSION_TAP_TRIGGER } from '../ui/viewmodel/SettingsViewModel';
+import { SettingsViewModel, trustedPeerViews, nextVersionTapCount, targetDeviceNameOf,
+  TargetDeviceName, VERSION_TAP_TRIGGER } from '../ui/viewmodel/SettingsViewModel';
 import { AccessGate } from '../core/security/AccessPolicy';
-import { PeerView, SettingsSnapshot, resolvedAlias } from '../runtime/Snapshot';
+import { PeerView, SettingsSnapshot } from '../runtime/Snapshot';
+import { HistoryEntryRecord } from '../core/history/HistoryPrune';
 import { WebShareToggleOutcome, DownloadDirState } from '../runtime/EngineRuntime';
 import { AppHost } from '../ui/AppHost';
 import { RenameSheet } from '../ui/components/RenameSheet';
@@ -205,22 +208,45 @@ export struct SettingsPage {
   }
 
   /**
-   * 目标设备行右值：未选择（''）→「未选择」；在表→resolvedAlias（备注名优先）；
-   * 已选但不在表（重启后注册表空等）→指纹前 8 位如实呈现（持久值不谎报未选）。
+   * 目标设备行右值（解析单源 targetDeviceNameOf，剪贴板/截图两行共用）：未选择
+   * （''）→「未选择」；现册→resolvedAlias（备注名优先）；不在册（重启后注册表
+   * 空等）→持久历史按指纹回溯名称＋「离线」标识（对端暂不可见如实）；历史亦无
+   * 记录→指纹前 8 位如实呈现（持久值不谎报未选）。
    */
   private targetAliasOf(fingerprint: string): string {
     if (fingerprint === '') {
       return this.stringOf($r('app.string.settings_target_unselected'));
     }
     const snapshot = this.model.snapshot;
-    if (snapshot !== null) {
-      for (const peer of snapshot.peers) {
-        if (peer.fingerprint === fingerprint) {
-          return resolvedAlias(peer);
-        }
-      }
+    const peers: PeerView[] = snapshot !== null ? snapshot.peers : [];
+    const history: HistoryEntryRecord[] = snapshot !== null ? snapshot.history : [];
+    const name: TargetDeviceName = targetDeviceNameOf(fingerprint, peers, history);
+    if (name.alias !== '') {
+      return name.fromRegistry ? name.alias :
+        `${name.alias} · ${this.stringOf($r('app.string.device_offline'))}`;
     }
     return `${fingerprint.slice(0, 8)}…`;
+  }
+
+  /**
+   * 目标选择器挂起域对应的当前目标指纹（clipboard→clipboardTarget/
+   * screenshot→screenshotTarget）：选择器据此决定是否提供清除入口。
+   */
+  private pickerCurrentTarget(): string {
+    const settings: SettingsSnapshot = this.vm.settings(this.model);
+    return this.vm.pickerTarget === 'clipboard' ? (settings.clipboardTarget ?? '') : (settings.screenshotTarget ?? '');
+  }
+
+  /**
+   * 目标选择器落定：按挂起域写入对应目标并关闭面板（fingerprint ''=清除回
+   * 「未选择」）；单选确定与清除入口共用，落定路径单源。
+   */
+  private applyPickerTarget(fingerprint: string): void {
+    if (this.vm.pickerTarget === 'clipboard') {
+      this.vm.setClipboardTarget(this.model, this.dispatch, fingerprint);
+    } else {
+      this.vm.setScreenshotTarget(this.model, this.dispatch, fingerprint);
+    }
   }
 
   private webShareOn(): boolean {
@@ -846,14 +872,14 @@ export struct SettingsPage {
           pickerMode: 'single',
           peers: this.model.snapshot !== null ? this.model.snapshot.peers : [],
           pinnedFingerprints: this.dispatch !== null ? this.dispatch.listPinnedFingerprints() : [],
+          currentTarget: this.pickerCurrentTarget(),
           mode: this.mode,
           onConfirm: (fingerprints: string[]): void => {
-            const fingerprint: string = fingerprints.length > 0 ? fingerprints[0] : '';
-            if (this.vm.pickerTarget === 'clipboard') {
-              this.vm.setClipboardTarget(this.model, this.dispatch, fingerprint);
-            } else {
-              this.vm.setScreenshotTarget(this.model, this.dispatch, fingerprint);
-            }
+            this.applyPickerTarget(fingerprints.length > 0 ? fingerprints[0] : '');
+            this.toast($r('app.string.settings_saved'));
+          },
+          onClear: (): void => {
+            this.applyPickerTarget('');
             this.toast($r('app.string.settings_saved'));
           },
           onCancel: (): void => {

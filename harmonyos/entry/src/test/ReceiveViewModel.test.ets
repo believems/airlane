@@ -1,15 +1,36 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { basenameOf, renamedPairsFromSaved, incomingTerminalFromHistory,
-  requestTotalBytes, receiveWaitExpired, RECEIVE_INIT_WAIT_MS } from '../main/ets/ui/viewmodel/ReceiveViewModel';
+  requestTotalBytes, receiveWaitExpired, RECEIVE_INIT_WAIT_MS, ReceiveViewModel } from '../main/ets/ui/viewmodel/ReceiveViewModel';
 import { SavedFileSummary, IncomingRequest } from '../main/ets/policy/IncomingTransferHandler';
 import { HistoryEntryRecord } from '../main/ets/core/history/HistoryPrune';
 import { makeFileMetadata } from '../main/ets/core/transfer/ProtocolMessages';
+import { AppSnapshot, TransferView, mergeSnapshot } from '../main/ets/runtime/Snapshot';
+import { defaultSettings } from '../main/ets/store/SettingsStore';
 
 function saved(fileName: string, finalPath: string): SavedFileSummary {
   const s: SavedFileSummary = {
     fileId: 'f1', fileName: fileName, finalPath: finalPath, size: 10, sha256Hex: ''
   };
   return s;
+}
+
+function incomingView(sessionId: string, percent: number): TransferView {
+  const view: TransferView = {
+    sessionId: sessionId, direction: 'incoming', peerAlias: 'a', peerFingerprint: 'fp',
+    state: 'transferring', sessionProgress: percent, fileCount: 1, files: [], failureReason: ''
+  };
+  return view;
+}
+
+function snapshotWith(active: TransferView[]): AppSnapshot {
+  return mergeSnapshot(1, [], active, null, [], defaultSettings(), '');
+}
+
+/** 宏任务边界等待（两次刷新跨越真实毫秒，速度测量窗 >0）。 */
+function sleepMs(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 function record(fp: string, direction: 'incoming' | 'outgoing', finishedAtMs: number,
@@ -98,6 +119,30 @@ export default function receiveViewModelTest() {
       }
       // 终态匹配即不判过期（走正常终态路由而非死页兜底）
       expect(receiveWaitExpired(1000, 999999, false, matched !== null)).assertFalse();
+    });
+
+    it('receiveViewModel_speedHoldsBetweenProgressSteps', 0, async () => {
+      // 快照在两次进度上报之间刷新（百分比未变）→速度沿用上次读数，不掉 0
+      const request: IncomingRequest = {
+        sender: {
+          alias: 'X', version: '2.2', deviceModel: 'M', deviceType: 'mobile',
+          fingerprint: 'fp', port: 53317, protocol: 'https', download: false, announce: false
+        },
+        remoteAddress: '192.168.1.1',
+        files: [makeFileMetadata('a', 'a.bin', 1000, 'application/octet-stream', null, null)],
+        submittedPin: null
+      };
+      const vm: ReceiveViewModel = new ReceiveViewModel();
+      vm.init('s1', request);
+      vm.refresh(snapshotWith([incomingView('s1', 0)]));
+      await sleepMs(10);
+      vm.refresh(snapshotWith([incomingView('s1', 50)]));
+      const measured: number = vm.speedBps;
+      expect(measured > 0).assertTrue();
+      vm.refresh(snapshotWith([incomingView('s1', 50)]));
+      vm.refresh(snapshotWith([incomingView('s1', 50)]));
+      expect(vm.speedBps).assertEqual(measured);
+      vm.dispose();
     });
   });
 }

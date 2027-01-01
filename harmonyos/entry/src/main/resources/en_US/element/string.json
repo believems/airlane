@@ -349,6 +349,10 @@
       "value": "OK"
     },
     {
+      "name": "picker_clear",
+      "value": "Clear selected target"
+    },
+    {
       "name": "reject_bubble_title",
       "value": "Receive request rejected"
     },
@@ -659,6 +663,10 @@
     {
       "name": "done_failed_title",
       "value": "Transfer failed"
+    },
+    {
+      "name": "done_fail_settle_error",
+      "value": "Couldn't save the received file. Check storage space or the save folder and try again"
     },
     {
       "name": "done_file_count",

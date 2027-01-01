@@ -26,7 +26,7 @@ import { PinPromptPolicy } from '../main/ets/core/session/RetrySpec';
 import { HistoryEntryRecord } from '../main/ets/core/history/HistoryPrune';
 import { TransferMachine, TransferSessionState } from '../main/ets/core/session/TransferMachine';
 import { AccessGate } from '../main/ets/core/security/AccessPolicy';
-import { ExchangeOutcome } from '../main/ets/netstack/TlsOutboundClient';
+import { ExchangeOutcome } from '../main/ets/core/transfer/ExchangeOutcome';
 import { SettingsSnapshot } from '../main/ets/runtime/Snapshot';
 import { ClipboardTextImport } from '../main/ets/runtime/ClipboardSync';
 import { ScreenshotHit, ScreenshotWatchFace } from '../main/ets/netstack/ScreenshotWatcher';
@@ -185,12 +185,13 @@ class EngineFixture {
   snapshots: AppSnapshot[] = [];
   runtime: EngineRuntime;
 
-  constructor() {
+  /** 备注存储可由调用方注入（跨运行时共用＝模拟重启后备注落库份仍在）。 */
+  constructor(notes: PeerStore | null = null) {
     this.clock = new FakeClock();
     this.hub = new EventHub((): number => this.clock.nowMs);
     this.registry = new PeerRegistry((): number => this.clock.nowMs, 'fp-own');
     this.history = new RecordingHistoryStore();
-    this.notes = new PeerStore(null);
+    this.notes = notes !== null ? notes : new PeerStore(null);
     this.settings = new SettingsStore(null);
     this.pinStore = new RecordingPinStore();
     this.sessionPin = new FakeSessionPin();
@@ -1011,6 +1012,27 @@ export default function engineRuntimeTest() {
       fixture.runtime.stop();
     });
 
+    it('markRuntimeError_presentsEngineErrorStateAndRefreshes', 0, async () => {
+      const fixture: EngineFixture = new EngineFixture();
+      await fixture.runtime.start();
+      expect(fixture.runtime.status()).assertEqual('running');
+      fixture.runtime.onSnapshot((snapshot: AppSnapshot): void => {
+        fixture.snapshots.push(snapshot);
+      });
+      // 运行期致命错误（acceptor 致命判死注入面）：error 态＋runtimeError 呈现
+      // ＋快照刷新分发（S01 引擎错误行同呈现面）
+      fixture.runtime.markRuntimeError('acceptor 致命判死: errno 9');
+      await flush();
+      expect(fixture.runtime.status()).assertEqual('error');
+      const snapshot: AppSnapshot = fixture.runtime.getSnapshot();
+      expect(snapshot.runtimeError.indexOf('acceptor 致命判死: errno 9') >= 0).assertTrue();
+      expect(fixture.snapshots.length >= 1).assertTrue();
+      if (fixture.snapshots.length >= 1) {
+        expect(fixture.snapshots[fixture.snapshots.length - 1].runtimeError.length > 0).assertTrue();
+      }
+      fixture.runtime.stop();
+    });
+
     it('incomingDecisionFlow_endToEnd', 0, async () => {
       const fixture: EngineFixture = new EngineFixture();
       await fixture.runtime.start();
@@ -1335,6 +1357,90 @@ export default function engineRuntimeTest() {
       }
       expect(errPresent).assertFalse();
       fixture.runtime.stop();
+    });
+
+    it('manualPeer_restartSeedsOffline_thenProbeRefreshes_thenForgetRemoves', 0, async () => {
+      const okBody: (fingerprint: string, alias: string) => string = (fingerprint: string, alias: string): string => {
+        return deviceInfoToJson(makeOwnDeviceInfo(fingerprint, 'ManualModel', false, alias, 53317));
+      };
+      const okOutcome: (fingerprint: string, alias: string) => ExchangeOutcome =
+        (fingerprint: string, alias: string): ExchangeOutcome => {
+          const body: string = okBody(fingerprint, alias);
+          const outcome: ExchangeOutcome = {
+            ok: true, fingerprintHex: fingerprint, fingerprintMatches: true, statusCode: 200,
+            responseText: `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n${body}`,
+            bodyText: body, errorText: '', timedOut: false
+          };
+          return outcome;
+        };
+      const errOutcome: ExchangeOutcome = {
+        ok: false, fingerprintHex: '', fingerprintMatches: false, statusCode: 0,
+        responseText: '', bodyText: '', errorText: 'connect_timeout', timedOut: true
+      };
+      const findPeer: (fixture: EngineFixture, fingerprint: string) => PeerView | null =
+        (fixture: EngineFixture, fingerprint: string): PeerView | null => {
+          for (const view of fixture.runtime.listPeers()) {
+            if (view.fingerprint === fingerprint) {
+              return view;
+            }
+          }
+          return null;
+        };
+      // 首次运行：手动添加成功→manual 备注落库（注册表只在内存）
+      const first: EngineFixture = new EngineFixture();
+      await first.runtime.start();
+      first.runtime.setRegisterProbe((address: string, port: number, own: DeviceInfo,
+        expectedFingerprint: string): Promise<ExchangeOutcome> => {
+        return Promise.resolve(okOutcome(expectedFingerprint, 'ManualPeer'));
+      });
+      expect((await first.runtime.addManualPeer('192.168.1.8', 53317, 'fp-manual')).ok).assertTrue();
+      // 带备注名的手动对端（仅备注落库份）
+      const aliased: PeerNote = { fingerprint: 'fp-aliased', noteAlias: 'MacBook', manual: true, address: '10.0.0.9', port: 53317 };
+      await first.notes.upsertNote(aliased);
+      await flush();
+      first.runtime.stop();
+      // 重启：新运行时共用备注存储；重探不可达→离线在表，名称缺省「地址:端口」或备注名，manual 保留
+      const restarted: EngineFixture = new EngineFixture(first.notes);
+      restarted.runtime.setRegisterProbe((address: string, port: number, own: DeviceInfo,
+        expectedFingerprint: string): Promise<ExchangeOutcome> => {
+        return Promise.resolve(errOutcome);
+      });
+      await restarted.runtime.start();
+      await restarted.runtime.rescan();
+      await flush();
+      const seeded: PeerView | null = findPeer(restarted, 'fp-manual');
+      expect(seeded !== null).assertTrue();
+      expect((seeded as PeerView).online).assertFalse();
+      expect((seeded as PeerView).manual).assertTrue();
+      expect((seeded as PeerView).alias).assertEqual('192.168.1.8:53317');
+      expect((seeded as PeerView).address).assertEqual('192.168.1.8');
+      expect((seeded as PeerView).port).assertEqual(53317);
+      const seededAliased: PeerView | null = findPeer(restarted, 'fp-aliased');
+      expect(seededAliased !== null).assertTrue();
+      expect((seededAliased as PeerView).alias).assertEqual('MacBook');
+      expect((seededAliased as PeerView).online).assertFalse();
+      // 重探成功→名称换为对端实报、在线；manual 位保留
+      restarted.runtime.setRegisterProbe((address: string, port: number, own: DeviceInfo,
+        expectedFingerprint: string): Promise<ExchangeOutcome> => {
+        return Promise.resolve(expectedFingerprint === 'fp-aliased' ? okOutcome('fp-aliased', 'AliasedPeer') : errOutcome);
+      });
+      await restarted.runtime.rescan();
+      await flush();
+      const refreshed: PeerView | null = findPeer(restarted, 'fp-aliased');
+      expect(refreshed !== null).assertTrue();
+      expect((refreshed as PeerView).alias).assertEqual('AliasedPeer');
+      expect((refreshed as PeerView).online).assertTrue();
+      expect((refreshed as PeerView).manual).assertTrue();
+      // 忘记→列表与备注同删；再次重启不再回填
+      restarted.runtime.forgetPeer('fp-aliased');
+      await flush();
+      expect(findPeer(restarted, 'fp-aliased')).assertNull();
+      restarted.runtime.stop();
+      const third: EngineFixture = new EngineFixture(first.notes);
+      await third.runtime.start();
+      expect(findPeer(third, 'fp-aliased')).assertNull();
+      expect(findPeer(third, 'fp-manual') !== null).assertTrue();
+      third.runtime.stop();
     });
 
     it('retrySessionForHistory_reachability', 0, async () => {

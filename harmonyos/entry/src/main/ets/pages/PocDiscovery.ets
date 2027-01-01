@@ -11,13 +11,16 @@ import { DeviceInfo, TRANSFER_PORT, makeOwnDeviceInfo, deviceInfoToJson } from '
 import { PeerRecord, PeerRegistry } from '../core/discovery/PeerRegistry';
 import { MulticastAnnouncer } from '../netstack/MulticastAnnouncer';
 import { PocIdentity } from '../poc/identity/PocIdentity';
-import { TlsOutboundClient, ExchangeOutcome } from '../netstack/TlsOutboundClient';
 import { CryptoDigestSource, fingerprintOfPem } from '../netstack/CertDigest';
+import { ExchangeOutcome } from '../core/transfer/ExchangeOutcome';
 import { IdentityVault } from '../netstack/IdentityVault';
 import { ProductionCertIssuer } from '../netstack/ProductionCertIssuer';
 import { CertSignerFFI } from '../netstack/CertSignerFFI';
+import { TransportBridgeFFI } from '../netstack/TransportBridgeFFI';
+import { TransportEvent, TransportErrnoMatrixEntry, TransportServerConfig } from '../netstack/TransportBridge';
 import { PocHttpCompareResult, pocRegisterViaHttpModule } from '../poc/tls/PocHttpCompare';
-import { HttpServerSubset } from '../netstack/HttpServerSubset';
+import { NativeServerGlue } from '../netstack/NativeServerGlue';
+import { NativeOutboundClient } from '../netstack/NativeOutboundClient';
 import { IncomingTransferHandler, IncomingRequest, AuthorizationResult, AuthorizationDecision,
   AcceptedFile, SavedFileSummary } from '../policy/IncomingTransferHandler';
 import { generateToken } from '../core/transfer/ProtocolMessages';
@@ -27,7 +30,7 @@ import { bytesToHex } from '../core/identity/Fingerprint';
 import { TransferMachine, TransferSessionState, TransferEventKind } from '../core/session/TransferMachine';
 import { Staging, StagingResult } from '../core/transfer/Staging';
 import { DeviceStagingEnv } from '../netstack/DeviceStagingEnv';
-import { LiveViewTracker } from '../netstack/LiveViewTracker';
+import { LiveViewTracker, deviceLiveViewTracker } from '../netstack/LiveViewTracker';
 import { BackgroundTaskGuard } from '../netstack/BackgroundTaskGuard';
 import { NotifyGateway } from '../netstack/NotifyGateway';
 import { WANT_ROUTE_KEY, AIRLANE_SHARE_TEXT, AIRLANE_SHARE_URIS } from '../ui/viewmodel/NavParams';
@@ -225,6 +228,20 @@ function previewReadChunk(uri: string, offset: number, length: number): Promise<
     return Promise.resolve(buffer.slice(0, read));
   } catch (err) {
     return Promise.reject(err as Error);
+  }
+}
+
+/** 预览出站源路径归一（fd 直读主档）：file:// URI 解析真实路径、直路径直用；
+ * 不可读/不可归一返 null（→桥喂兜底档）。 */
+function previewResolveSourcePath(uri: string): string | null {
+  try {
+    const path: string = uri.startsWith('file://') ? new fileUri.FileUri(uri).path : uri;
+    if (path === '' || !fs.accessSync(path)) {
+      return null;
+    }
+    return path;
+  } catch (err) {
+    return null;
   }
 }
 
@@ -643,7 +660,7 @@ struct PocDiscovery {
   private previewRegistry: PeerRegistry = new PeerRegistry(null, '');
   private previewRegistryNow: number = Date.now();
   private previewHub: EventHub = new EventHub(null);
-  private previewOutbound: TlsOutboundClient | null = null;
+  private previewOutbound: NativeOutboundClient | null = null;
   private previewPinStore: AssetPinStore | null = null;
   private previewEstablished: ((sessionId: string, request: IncomingRequest) => void) | null = null;
   private previewFileSources: Map<string, string> = new Map();
@@ -653,6 +670,9 @@ struct PocDiscovery {
   private previewReceiveProgress: number = 0;
 
   private identity: PocIdentity = new PocIdentity();
+  /** 传输底座桥进程级共享件（onEvent 扇出登记制：页面各消费方共享一份 FFI 实例）。 */
+  private nativeTransportBridge: TransportBridgeFFI | null = null;
+  private nativeTransportEvents: TransportEvent[] = [];
   private identityVault: IdentityVault | null = null;
   private registry: PeerRegistry = new PeerRegistry(null, '');
   private multicast: MulticastAnnouncer = new MulticastAnnouncer(
@@ -662,19 +682,23 @@ struct PocDiscovery {
     (line: string): void => {
       PocLog.append('discovery', line);
     });
-  private tlsServer: HttpServerSubset = new HttpServerSubset();
+  private tlsServer: NativeServerGlue = new NativeServerGlue();
   private incomingHandler: PocIncomingHandler | null = null;
-  private outbound: TlsOutboundClient = new TlsOutboundClient(
-    this.identity,
-    new CryptoDigestSource(),
-    (): DeviceInfo => makeOwnDeviceInfo(this.identity.fingerprintHex, deviceInfo.productModel, false,
-      POC_ALIAS, TRANSFER_PORT),
-    (fingerprint: string): string | null => null,
-    (fileId: string, offset: number, length: number): Promise<ArrayBuffer> => Promise.resolve(new ArrayBuffer(0)),
-    (line: string): void => {
+  // 出站诊断面（自检台 GET /info、POST /register 对照）：传输底座 exchange 直连
+  private outbound: NativeOutboundClient = new NativeOutboundClient({
+    bridge: this.nativeBridge(),
+    identity: this.identity,
+    ownInfo: (): DeviceInfo => makeOwnDeviceInfo(this.identity.fingerprintHex, deviceInfo.productModel,
+      false, POC_ALIAS, TRANSFER_PORT),
+    loadPin: (fingerprint: string): string | null => null,
+    resolveSource: (fileId: string): string | null => null,
+    readFileChunk: (fileId: string, offset: number, length: number): Promise<ArrayBuffer> =>
+      Promise.reject(new Error('file_not_found')),
+    log: (line: string): void => {
       PocLog.append('tls-client', line);
     },
-    null);
+    onUploadProgress: null
+  });
   private webShareServer: WebShareServer = new WebShareServer(pocWebShareDeps());
   private bgTask: BackgroundTaskGuard = new BackgroundTaskGuard((line: string): void => {
     PocLog.append('bgtask', line);
@@ -733,7 +757,7 @@ struct PocDiscovery {
   private async init(): Promise<void> {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.incomingHandler = new PocIncomingHandler(`${context.cacheDir}/poc-incoming`);
-    this.liveView = new LiveViewTracker(context, (line: string): void => {
+    this.liveView = deviceLiveViewTracker(context, (line: string): void => {
       PocLog.append('liveview', line);
     });
     this.notify = new NotifyGateway(context, (line: string): void => {
@@ -793,6 +817,7 @@ struct PocDiscovery {
     try {
       await action();
     } catch (err) {
+      console.error(`poc-action ${label}失败: ${(err as Error).message}`);
       PocLog.append('page', `${label}失败: ${(err as Error).message}`);
     } finally {
       this.busy = false;
@@ -1356,6 +1381,124 @@ struct PocDiscovery {
     return Number.isFinite(parsed) && parsed > 0 && parsed < 65536 ? Math.floor(parsed) : TRANSFER_PORT;
   }
 
+  /** 传输底座桥共享件取用（onEvent 扇出登记制——首次取用创建并登记自检事件监听）。 */
+  private nativeBridge(): TransportBridgeFFI {
+    if (this.nativeTransportBridge === null) {
+      const bridge: TransportBridgeFFI = new TransportBridgeFFI();
+      bridge.onEvent((event: TransportEvent): void => {
+        this.nativeTransportEvents.push(event);
+      });
+      this.nativeTransportBridge = bridge;
+    }
+    return this.nativeTransportBridge;
+  }
+
+  /**
+   * 传输底座（airlanetrans）载入自检：libairlanetrans.so import 载入、
+   * onEvent 单 TSF 注册、setDebugLog(true) 往返一次收 log 事件（桩态即验
+   * 载入与事件通路）。结果经 PocLog 与 hilog 双通道落痕。
+   */
+  private async runNativeTransportSelfCheck(): Promise<void> {
+    const bridge: TransportBridgeFFI = this.nativeBridge();
+    const baseline: number = this.nativeTransportEvents.length;
+    bridge.setDebugLog(true);
+    const deadline: number = Date.now() + 5000;
+    while (this.nativeTransportEvents.length === baseline && Date.now() < deadline) {
+      await new Promise<void>((resolve: () => void) => {
+        setTimeout(resolve, 20);
+      });
+    }
+    let logArrived: boolean = false;
+    for (let i = baseline; i < this.nativeTransportEvents.length; i++) {
+      const event: TransportEvent = this.nativeTransportEvents[i];
+      if (event.kind === 'log') {
+        logArrived = true;
+        PocLog.append('trans', `log 事件: ${event.line}`);
+      }
+    }
+    if (!logArrived) {
+      console.error('airlanetrans-smoke fail: log 事件未到达（TSF 通路未通）');
+      throw new Error('log 事件未到达（TSF 通路未通）');
+    }
+    console.info(`airlanetrans-smoke ok: log 事件往返（累计 ${this.nativeTransportEvents.length} 条）`);
+    PocLog.append('trans', `native 桥载入自检通过（log 事件往返，累计 ${this.nativeTransportEvents.length} 条）`);
+  }
+
+  /**
+   * 传输底座起停往返自检（五步停止序列设备面）：startServer（真监听）→
+   * setDebugLog 往返→stopServer→二次 startServer（TSF 注册复用＋线程/表
+   * 复位）→stopServer；全程 serverFatal 判零（含停止期 Accept 唤醒不判死）。
+   * 证书取身份保险库现势（与生产同 issuer）。
+   */
+  private async runNativeServerLifecycleSelfCheck(): Promise<void> {
+    const bridge: TransportBridgeFFI = this.nativeBridge();
+    const vault: IdentityVault | null = this.identityVault;
+    if (vault === null || vault.certPem === '' || vault.keyPem === '') {
+      console.error('airlanetrans-lifecycle fail: 身份保险库未就绪（certPem/keyPem 缺席）');
+      throw new Error('身份保险库未就绪（certPem/keyPem 缺席）');
+    }
+    const baseline: number = this.nativeTransportEvents.length;
+    // 起停自检专用端口（避开发现+TLS 服务的 53317 占用——自检验证生命周期
+    // 而非协议流量）
+    const config: TransportServerConfig = {
+      certPem: vault.certPem,
+      keyPem: vault.keyPem,
+      port: 45317
+    };
+    await bridge.startServer(config);
+    bridge.setDebugLog(true);
+    const deadline: number = Date.now() + 5000;
+    while (this.nativeTransportEvents.length === baseline && Date.now() < deadline) {
+      await new Promise<void>((resolve: () => void) => {
+        setTimeout(resolve, 20);
+      });
+    }
+    bridge.stopServer();
+    await bridge.startServer(config);
+    bridge.stopServer();
+    let fatalCount: number = 0;
+    let fatalText: string = '';
+    for (let i = baseline; i < this.nativeTransportEvents.length; i++) {
+      const event: TransportEvent = this.nativeTransportEvents[i];
+      if (event.kind === 'serverFatal') {
+        fatalCount += 1;
+        fatalText = event.errorText;
+      }
+    }
+    if (fatalCount > 0) {
+      console.error(`airlanetrans-lifecycle fail: serverFatal ${fatalCount} 次（${fatalText}）`);
+      throw new Error(`serverFatal ${fatalCount} 次: ${fatalText}`);
+    }
+    console.info('airlanetrans-lifecycle ok: 起停往返零 serverFatal');
+    PocLog.append('trans', '起停往返自检通过（二次 startServer，serverFatal=0）');
+  }
+
+  /**
+   * 传输底座 errno 分族矩阵自检（testRunner 设备载体）：ECONNREFUSED/
+   * EPIPE/EACCES/EMFILE 各族经 NetSyscall 传播为 -errno 的设备面回归，任一
+   * 条目不 ok 即自检失败（结果逐条 PocLog 落痕）。
+   */
+  private runNativeErrnoMatrixSelfCheck(): Promise<void> {
+    const bridge: TransportBridgeFFI = this.nativeBridge();
+    const entries: TransportErrnoMatrixEntry[] = bridge.testRunner();
+    let failed: number = 0;
+    for (const entry of entries) {
+      if (!entry.ok) {
+        failed += 1;
+      }
+      const line = `errno 矩阵 ${entry.name}: ${entry.ok ? 'ok' : `失败 ${entry.errorText}`}`;
+      PocLog.append('trans', line);
+      console.info(`airlanetrans-errno entry: ${entry.name} ok=${entry.ok} ${entry.errorText}`);
+    }
+    if (failed > 0) {
+      console.error(`airlanetrans-errno fail: ${failed}/${entries.length} 条目不 ok`);
+      throw new Error(`errno 分族矩阵 ${failed}/${entries.length} 条目不 ok`);
+    }
+    console.info(`airlanetrans-errno ok: ${entries.length} 条全绿`);
+    PocLog.append('trans', `errno 分族矩阵自检通过（${entries.length} 条全绿）`);
+    return Promise.resolve();
+  }
+
   private selectedPeerFingerprint(): string {
     for (const peer of this.peers) {
       if (peer.address === this.host) {
@@ -1383,7 +1526,7 @@ struct PocDiscovery {
     try {
       const result: ExchangeOutcome = await this.outbound.fetchInfo(this.host, this.portValue(),
         this.selectedPeerFingerprint());
-      this.logResult('TLSSocket GET /info', result);
+      this.logResult('底座 GET /info', result);
     } catch (err) {
       PocLog.append('page', `GET /info 异常: ${(err as Error).message}`);
     } finally {
@@ -1401,7 +1544,7 @@ struct PocDiscovery {
         POC_ALIAS, TRANSFER_PORT);
       const result: ExchangeOutcome = await this.outbound.register(this.host, this.portValue(), own,
         this.selectedPeerFingerprint());
-      this.logResult('TLSSocket POST /register', result);
+      this.logResult('底座 POST /register', result);
     } catch (err) {
       PocLog.append('page', `POST /register 异常: ${(err as Error).message}`);
     } finally {
@@ -1469,26 +1612,34 @@ struct PocDiscovery {
     this.previewPinStore = pinStore;
     const sessionPin: PreviewSessionPin = new PreviewSessionPin();
     const sources: Map<string, string> = this.previewFileSources;
-    const outbound: TlsOutboundClient = new TlsOutboundClient(
-      this.identity,
-      new CryptoDigestSource(),
-      (): DeviceInfo => makeOwnDeviceInfo(this.identity.fingerprintHex, deviceInfo.productModel, false,
-        POC_ALIAS, TRANSFER_PORT),
-      (fingerprint: string): string | null => {
+    const outbound: NativeOutboundClient = new NativeOutboundClient({
+      bridge: this.nativeBridge(),
+      identity: this.identity,
+      ownInfo: (): DeviceInfo => makeOwnDeviceInfo(this.identity.fingerprintHex, deviceInfo.productModel,
+        false, POC_ALIAS, TRANSFER_PORT),
+      loadPin: (fingerprint: string): string | null => {
         const temp: string | null = sessionPin.resolve(fingerprint);
         return temp !== null ? temp : pinStore.load(fingerprint);
       },
-      (fileId: string, offset: number, length: number): Promise<ArrayBuffer> => {
+      resolveSource: (fileId: string): string | null => {
+        const uri: string | undefined = sources.get(fileId);
+        if (uri === undefined) {
+          return null;
+        }
+        return previewResolveSourcePath(uri);
+      },
+      readFileChunk: (fileId: string, offset: number, length: number): Promise<ArrayBuffer> => {
         const uri: string | undefined = sources.get(fileId);
         if (uri === undefined) {
           return Promise.reject(new Error('file_not_found'));
         }
         return previewReadChunk(uri, offset, length);
       },
-      (line: string): void => {
+      log: (line: string): void => {
         PocLog.append('preview-engine', line);
       },
-      null);
+      onUploadProgress: null
+    });
     this.previewOutbound = outbound;
     const announcer: MulticastAnnouncer = new MulticastAnnouncer(
       (address: string, port: number, own: DeviceInfo, expectedFingerprint: string): Promise<void> => {
@@ -1552,7 +1703,7 @@ struct PocDiscovery {
   /** 预览组播 register 回应（钉扎期望=announce 自述指纹直传）。 */
   private async previewRegisterToPeer(address: string, port: number, own: DeviceInfo,
     expectedFp: string): Promise<void> {
-    const outbound: TlsOutboundClient | null = this.previewOutbound;
+    const outbound: NativeOutboundClient | null = this.previewOutbound;
     if (outbound === null) {
       return;
     }
@@ -2232,12 +2383,12 @@ struct PocDiscovery {
             .width(90)
         }
         Row({ space: 8 }) {
-          Button('TLSSocket GET /info')
+          Button('底座 GET /info')
             .enabled(!this.busy)
             .onClick(() => {
               this.runFetchInfo();
             })
-          Button('TLSSocket POST /register')
+          Button('底座 POST /register')
             .enabled(!this.busy)
             .onClick(() => {
               this.runRegister();
@@ -2266,6 +2417,31 @@ struct PocDiscovery {
             })
         }
         Text('状态机：事件流+100ms 节流+序号 · staging：cacheDir 同名双件→sha256 复算+冲突重命名')
+          .fontSize(12)
+
+        Divider()
+        Text('传输底座（native 桥）').fontSize(14).fontWeight(FontWeight.Bold)
+        Flex({ wrap: FlexWrap.Wrap }) {
+          Button('native 桥载入自检')
+            .margin({ right: 8, bottom: 8 })
+            .enabled(!this.busy)
+            .onClick(() => {
+              this.runPocAction('native 桥载入自检', (): Promise<void> => this.runNativeTransportSelfCheck());
+            })
+          Button('errno 分族矩阵自检')
+            .margin({ right: 8, bottom: 8 })
+            .enabled(!this.busy)
+            .onClick(() => {
+              this.runPocAction('errno 分族矩阵自检', (): Promise<void> => this.runNativeErrnoMatrixSelfCheck());
+            })
+          Button('起停往返自检')
+            .margin({ bottom: 8 })
+            .enabled(!this.busy)
+            .onClick(() => {
+              this.runPocAction('起停往返自检', (): Promise<void> => this.runNativeServerLifecycleSelfCheck());
+            })
+        }
+        Text('libairlanetrans.so 载入 · onEvent 单 TSF 注册 · setDebugLog 往返收 log 事件 · errno 分族矩阵（ECONNREFUSED/EPIPE/EACCES/EMFILE）')
           .fontSize(12)
 
         Divider()

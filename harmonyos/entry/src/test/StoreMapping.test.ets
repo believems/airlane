@@ -468,6 +468,24 @@ export default function storeMappingTest() {
       expect(defaultSettings().appearance).assertEqual('system');
     });
 
+    it('parseSettings_unknownPersistedKeysIgnored', 0, () => {
+      // 启动装载容忍面：持久化载荷混入本版本不认识的键（含各值形态——
+      // 已移除功能残留的偏好内容）时，装载不报错、不进异常态——未知键一律
+      // 忽略，已知键照常覆盖，其余回落默认。
+      const stale: string = '{"gate":"full_access","legacyTransportStack":"netstack",' +
+        '"removedCount":3,"removedFlag":true,"removedNested":{"a":1}}';
+      const settings: SettingsSnapshot = parseSettings(stale);
+      expect(settings.gate).assertEqual(AccessGate.FULL_ACCESS);
+      expect(settings.alias).assertEqual('我的鸿蒙设备');
+      expect(settings.notifyRequest).assertTrue();
+      expect(settings.language).assertEqual('zh_CN');
+      expect(settings.webShare).assertFalse();
+      // 纯未知键载荷（无任何已知键）→默认档，同样零异常
+      const onlyUnknown: SettingsSnapshot = parseSettings('{"legacyTransportStack":"netstack"}');
+      expect(onlyUnknown.gate).assertEqual(AccessGate.ASK);
+      expect(onlyUnknown.alias).assertEqual('我的鸿蒙设备');
+    });
+
     it('historyInsert_prunesPerDirection', 0, async () => {
       expect(HISTORY_LIMIT_PER_DIRECTION).assertEqual(500);
       const store: HistoryStore = new HistoryStore(null);

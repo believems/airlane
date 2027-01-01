@@ -3,9 +3,9 @@
  * 通知/实况窗/长时任务/胶囊事件链接线。装配链内序：identity 就绪
  * （IdentityVault+ProductionCertIssuer——NDK OpenSSL 签发；加载失败容错——
  * 网络件启动失败由引擎归 error 态）
- * →三库+AssetPinStore（asset 后端）+sessionPin 实例→TlsOutboundClient（loadPin
+ * →三库+AssetPinStore（asset 后端）+sessionPin 实例→NativeOutboundClient（loadPin
  * 临时覆盖优先→持久记忆（N2）/readFileChunk 按活跃会话查询数据源/onUploadProgress
- * 桥接出站协调器）→announcer/server（会话生命周期双钩+决策 sessionId 登记+
+ * 桥接出站协调器——字节层归传输底座）→announcer/server（会话生命周期双钩+决策 sessionId 登记+
  * onCompleted 落盘摘要持有）→EngineRuntime.start（后台启动不阻塞首帧）。
  *
  * UI 决策桥：incomingDecide=ReceiveConfirmSheet 挂起（前台直弹/后台可操作通知，
@@ -46,7 +46,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { relationalStore, preferences } from '@kit.ArkData';
-import { fileIo as fs } from '@kit.CoreFileKit';
+import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { EngineRuntime, EngineParts, EngineHooks, DecisionResolver } from '../runtime/EngineRuntime';
 import { AppSnapshot, TransferView, SettingsSnapshot } from '../runtime/Snapshot';
 import { OutboundCoordinator, SessionPinSlot, PinPromptOutcome } from '../runtime/OutboundCoordinator';
@@ -54,6 +54,7 @@ import { ReceiveCoordinator, rejectBubbleEligible } from '../runtime/ReceiveCoor
 import { IncomingTransferHandler, IncomingRequest, AuthorizationResult,
   SavedFileSummary } from '../policy/IncomingTransferHandler';
 import { OutboundExecutor, OutboundSpec, OutboundResult } from '../core/transfer/OutboundQueue';
+import { ChunkReadFs, readChunkAt } from '../core/transfer/ChunkRead';
 import { PeerRegistry } from '../core/discovery/PeerRegistry';
 import { EventHub, EngineEvent, EventKind, acceptsEvent } from '../core/session/EventHub';
 import { bytesToHex } from '../core/identity/Fingerprint';
@@ -73,11 +74,14 @@ import { IdentityVault } from '../netstack/IdentityVault';
 import { ProductionCertIssuer } from '../netstack/ProductionCertIssuer';
 import { CertSignerFFI } from '../netstack/CertSignerFFI';
 import { MulticastAnnouncer } from '../netstack/MulticastAnnouncer';
-import { HttpServerSubset } from '../netstack/HttpServerSubset';
-import { TlsOutboundClient, ExchangeOutcome } from '../netstack/TlsOutboundClient';
+import { NativeServerGlue } from '../netstack/NativeServerGlue';
+import { NativeOutboundClient } from '../netstack/NativeOutboundClient';
+import { TransportBridgeFFI } from '../netstack/TransportBridgeFFI';
+import { SETTINGS_STORE_NAME } from '../store/SettingsStore';
+import { ExchangeOutcome } from '../core/transfer/ExchangeOutcome';
 import { CryptoDigestSource, fingerprintOfPem } from '../netstack/CertDigest';
 import { NotifyGateway, noticeScenario } from '../netstack/NotifyGateway';
-import { LiveViewTracker } from '../netstack/LiveViewTracker';
+import { LiveViewTracker, deviceLiveViewTracker } from '../netstack/LiveViewTracker';
 import { BackgroundTaskGuard } from '../netstack/BackgroundTaskGuard';
 import { HistoryStore } from '../store/HistoryStore';
 import { PeerStore } from '../store/PeerStore';
@@ -97,7 +101,6 @@ import { tokenColor } from './theme/Token';
 const LOG_DOMAIN = 0x0000;
 const LOG_TAG = 'AirLane';
 const STORE_NAME = 'airlane.db';
-const SETTINGS_STORE_NAME = 'airlane-settings';
 // Web 分享页下载列表上限（P2：stagingRoot 现势 mtime 降序前 20）
 const WEB_DOWNLOAD_LIST_LIMIT = 20;
 // 剪贴板完成态文本预览截断长度（字符）与读取字节上限（限长读避免大文件阻塞）
@@ -179,17 +182,18 @@ class MemorySessionPin implements SessionPinSlot {
 }
 
 /**
- * 出站执行器桥（OutboundExecutor 类实现）：委托 TlsOutboundClient，入窗/离窗
- * 登记活跃会话集（readFileChunk 按会话查询 fileSources 数据源的检索范围）。
+ * 出站执行器桥（OutboundExecutor 类实现）：委托出站客户端
+ * （NativeOutboundClient），入窗/离窗
+ * 登记活跃会话集（读源与路径归一按会话查询 fileSources 数据源的检索范围）。
  */
 class OutboundExecutorBridge implements OutboundExecutor {
-  private clientOf: () => TlsOutboundClient | null;
+  private executorOf: () => OutboundExecutor | null;
   private onEnter: (sessionId: string) => void;
   private onLeave: (sessionId: string) => void;
 
-  constructor(clientOf: () => TlsOutboundClient | null, onEnter: (sessionId: string) => void,
+  constructor(executorOf: () => OutboundExecutor | null, onEnter: (sessionId: string) => void,
     onLeave: (sessionId: string) => void) {
-    this.clientOf = clientOf;
+    this.executorOf = executorOf;
     this.onEnter = onEnter;
     this.onLeave = onLeave;
   }
@@ -197,20 +201,20 @@ class OutboundExecutorBridge implements OutboundExecutor {
   async start(spec: OutboundSpec, sessionId: string): Promise<OutboundResult> {
     this.onEnter(sessionId);
     try {
-      const client: TlsOutboundClient | null = this.clientOf();
-      if (client === null) {
+      const executor: OutboundExecutor | null = this.executorOf();
+      if (executor === null) {
         const unavailable: OutboundResult = { sessionId: sessionId, success: false, failureCode: 'connection_lost' };
         return unavailable;
       }
-      return await client.start(spec, sessionId);
+      return await executor.start(spec, sessionId);
     } finally {
       this.onLeave(sessionId);
     }
   }
 
   cancelInFlight(sessionId: string): Promise<void> {
-    const client: TlsOutboundClient | null = this.clientOf();
-    return client !== null ? client.cancelInFlight(sessionId) : Promise.resolve();
+    const executor: OutboundExecutor | null = this.executorOf();
+    return executor !== null ? executor.cancelInFlight(sessionId) : Promise.resolve();
   }
 }
 
@@ -293,14 +297,27 @@ function readTextFileFs(path: string): Promise<string> {
   }
 }
 
-/** 出站数据源读块（fs 按偏移读；短读由 streamUploadBody 守卫）。 */
+/** 出站数据源读块文件面（fileIo 实现；编排单源 core/transfer/ChunkRead）。 */
+class FileIoChunkReadFs implements ChunkReadFs {
+  openRead(path: string): number {
+    return fs.openSync(path, fs.OpenMode.READ_ONLY).fd;
+  }
+
+  readAt(handle: number, buffer: ArrayBuffer, offset: number, length: number): number {
+    return fs.readSync(handle, buffer, { offset: offset, length: length });
+  }
+
+  close(handle: number): void {
+    fs.closeSync(handle);
+  }
+}
+
+const chunkReadFs: ChunkReadFs = new FileIoChunkReadFs();
+
+/** 出站数据源读块（fs 按偏移读；短读守卫归 ChunkRead.readChunkAt）。 */
 function readChunkFs(uri: string, offset: number, length: number): Promise<ArrayBuffer> {
   try {
-    const file: fs.File = fs.openSync(uri, fs.OpenMode.READ_ONLY);
-    const buffer: ArrayBuffer = new ArrayBuffer(length);
-    const read: number = fs.readSync(file.fd, buffer, { offset: offset, length: length });
-    fs.closeSync(file);
-    return Promise.resolve(buffer.slice(0, read));
+    return Promise.resolve(readChunkAt(chunkReadFs, uri, offset, length));
   } catch (err) {
     return Promise.reject(err as Error);
   }
@@ -324,7 +341,7 @@ export class AppHost {
   private identityVault: IdentityVault;
   private registry: PeerRegistry = new PeerRegistry(null, '');
   private hub: EventHub = new EventHub(null);
-  private server: HttpServerSubset = new HttpServerSubset();
+  private nativeServer: NativeServerGlue = new NativeServerGlue();
   private webShare: WebShareServer | null = null;
   private clipboardPort: ClipboardPort | null = null;
   private screenshotWatcher: ScreenshotWatcher | null = null;
@@ -334,7 +351,7 @@ export class AppHost {
   private stagingRoot: string = '';
   private sessionEstablished: ((sessionId: string, request: IncomingRequest) => void) | null = null;
   private announcer: MulticastAnnouncer;
-  private outbound: TlsOutboundClient | null = null;
+  private nativeOutbound: NativeOutboundClient | null = null;
   private pinStore: AssetPinStore;
   private sessionPin: MemorySessionPin = new MemorySessionPin();
   private notify: NotifyGateway;
@@ -378,7 +395,7 @@ export class AppHost {
     this.notify = new NotifyGateway(context, (line: string): void => {
       this.log(line);
     });
-    this.liveView = new LiveViewTracker(context, (line: string): void => {
+    this.liveView = deviceLiveViewTracker(context, (line: string): void => {
       this.log(line);
     });
     this.bgGuard = new BackgroundTaskGuard((line: string): void => {
@@ -662,31 +679,34 @@ export class AppHost {
     const notes: PeerStore = new PeerStore(rdb);
     const settings: SettingsStore = new SettingsStore(prefs);
     this.formCardStore = new FormCardStore(await this.openFormCardPreferences());
-    this.outbound = new TlsOutboundClient(
-      this.identityVault,
-      new CryptoDigestSource(),
-      (): DeviceInfo => makeOwnDeviceInfo(this.identityVault.fingerprintHex, deviceInfo.productModel,
-        false, this.currentAlias(), TRANSFER_PORT),
-      (fingerprint: string): string | null => {
+    // 出站客户端（传输底座 exchange 三档：fd 直读主档＋桥喂兜底），编排层零感知
+    this.nativeOutbound = new NativeOutboundClient({
+      bridge: new TransportBridgeFFI(),
+      identity: this.identityVault,
+      ownInfo: (): DeviceInfo => makeOwnDeviceInfo(this.identityVault.fingerprintHex,
+        deviceInfo.productModel, false, this.currentAlias(), TRANSFER_PORT),
+      loadPin: (fingerprint: string): string | null => {
         // N2 本次 PIN 临时覆盖优先→持久记忆（出站 PIN 取值唯一口）
         const temp: string | null = this.sessionPin.resolve(fingerprint);
         return temp !== null ? temp : this.pinStore.load(fingerprint);
       },
-      (fileId: string, offset: number, length: number): Promise<ArrayBuffer> => {
+      resolveSource: (fileId: string): string | null => this.resolveSourcePath(fileId),
+      readFileChunk: (fileId: string, offset: number, length: number): Promise<ArrayBuffer> => {
         return this.readChunk(fileId, offset, length);
       },
-      (line: string): void => {
+      log: (line: string): void => {
         this.log(line);
       },
-      (sessionId: string, fileId: string, percent: number): void => {
+      onUploadProgress: (sessionId: string, fileId: string, percent: number): void => {
         const coordinator: OutboundCoordinator | null = this.engine !== null ?
           this.engine.outboundHandler() : null;
         if (coordinator !== null) {
           coordinator.onUploadProgress(sessionId, fileId, percent);
         }
-      });
+      }
+    });
     const executor: OutboundExecutor = new OutboundExecutorBridge(
-      (): TlsOutboundClient | null => this.outbound,
+      (): OutboundExecutor | null => this.nativeOutbound,
       (sessionId: string): void => {
         this.activeOutbound.add(sessionId);
       },
@@ -761,11 +781,7 @@ export class AppHost {
     engine.setStagingRoot(this.stagingRoot);
     engine.setRegisterProbe((address: string, port: number, own: DeviceInfo,
       expectedFingerprint: string): Promise<ExchangeOutcome> => {
-      const client: TlsOutboundClient | null = this.outbound;
-      if (client === null) {
-        return Promise.reject(new Error('outbound_unavailable'));
-      }
-      return client.register(address, port, own, expectedFingerprint);
+      return this.registerViaOutbound(address, port, own, expectedFingerprint);
     });
     // 剪贴板文本内容读取源注入（收向写回编排消费；沙箱落盘文件 UTF-8 读取）
     engine.setClipboardTextReader((path: string): Promise<string> => {
@@ -834,13 +850,14 @@ export class AppHost {
     this.log(`引擎就绪 status=${engine.status()} error=${engine.getSnapshot().runtimeError}`);
   }
 
-  /** 运行收尾：引擎停+长时任务释放+实况窗收尾+常驻通知撤销+挂起计时器清除。 */
+  /** 运行收尾：引擎停+传输底座停止（native 路）+长时任务释放+实况窗收尾+常驻通知撤销+挂起计时器清除。 */
   dispose(): void {
     this.mainWindow = null;
     const engine: EngineRuntime | null = this.engine;
     if (engine !== null) {
       engine.stop();
     }
+    this.nativeServer.stop();
     const webShare: WebShareServer | null = this.webShare;
     if (webShare !== null && webShare.isRunning()) {
       webShare.stop().catch((err: Error): void => {
@@ -927,20 +944,27 @@ export class AppHost {
       const intent: NavIntent = { route: 'receive', sessionId: sessionId };
       this.model.requestNavigation(intent);
     };
-    await this.server.start(this.identityVault, handler, this.registry,
-      (submittedPin: string | null): boolean => engine.pinGate(submittedPin),
-      deviceInfo.productModel,
+    const ownPayload: (fingerprint: string, model: string, announce: boolean) => string =
       (fingerprint: string, model: string, announce: boolean): string => {
         return deviceInfoToJson(makeOwnDeviceInfo(fingerprint, model, announce, this.currentAlias(), TRANSFER_PORT));
-      },
-      (line: string): void => {
-        this.log(line);
-      },
-      bridgedResolver, bridgedEstablished, declined,
+      };
+    const onRegisterReceived: (info: DeviceInfo, remoteAddress: string) => void =
       (info: DeviceInfo, _remoteAddress: string): void => {
         // register RX 事件 seam（仅指纹闸过闸+upsert 同点到达——闸拒/解析拒
         // 不发射）：抬 sequence 驱动快照 refresh；零触 TLS/mTLS 互信逻辑
         this.hub.emit(EventKind.PEERS_CHANGED, `peer:${info.fingerprint}:register`);
+      };
+    await this.nativeServer.start(this.identityVault, handler, this.registry,
+      (submittedPin: string | null): boolean => engine.pinGate(submittedPin),
+      deviceInfo.productModel, ownPayload,
+      (line: string): void => {
+        this.log(line);
+      },
+      bridgedResolver, bridgedEstablished, declined, onRegisterReceived,
+      (errorText: string): void => {
+        // acceptor 致命判死进引擎 error 态（S01 引擎错误行呈现，可走重启路径
+        // ——不只进日志）
+        engine.markRuntimeError(`传输服务异常停止：${errorText}`);
       });
   }
 
@@ -1072,18 +1096,30 @@ export class AppHost {
   /** 组播 register 回应（钉扎期望=announce 自述指纹直传；空值=失配断连 fail-closed）。 */
   private async registerToPeer(address: string, port: number, own: DeviceInfo,
     expectedFp: string): Promise<void> {
-    const client: TlsOutboundClient | null = this.outbound;
-    if (client === null) {
+    let result: ExchangeOutcome;
+    try {
+      result = await this.registerViaOutbound(address, port, own, expectedFp);
+    } catch (err) {
+      // 出站客户端未装配（bootstrap 前）静默容错——同存量 null 客户端语义
       return;
     }
-    const result: ExchangeOutcome = await client.register(address, port, own, expectedFp);
     if (!result.ok) {
       this.log(`回 register 失败 → ${address}:${port}: ${result.errorText}`);
     }
   }
 
+  /** 出站 register 分派（传输底座 exchange 通用方法）。 */
+  private async registerViaOutbound(address: string, port: number, own: DeviceInfo,
+    expectedFp: string): Promise<ExchangeOutcome> {
+    const nativeClient: NativeOutboundClient | null = this.nativeOutbound;
+    if (nativeClient === null) {
+      return Promise.reject(new Error('outbound_unavailable'));
+    }
+    return await nativeClient.register(address, port, own, expectedFp);
+  }
+
   /** 出站数据源查询：活跃会话 fileSources 按 fileId 检索（UUID 全局唯一）。 */
-  private readChunk(fileId: string, offset: number, length: number): Promise<ArrayBuffer> {
+  private lookupSourceUri(fileId: string): string | null {
     const coordinator: OutboundCoordinator | null = this.engine !== null ?
       this.engine.outboundHandler() : null;
     if (coordinator !== null) {
@@ -1092,10 +1128,41 @@ export class AppHost {
         if (sources !== null) {
           const uri: string | undefined = sources[fileId];
           if (uri !== undefined) {
-            return readChunkFs(uri, offset, length);
+            return uri;
           }
         }
       }
+    }
+    return null;
+  }
+
+  /**
+   * 出站源路径归一（fd 直读主档 BD6）：file:// URI 经 fileUri.FileUri(uri).path
+   * 解析真实路径（停机坪网关先例）、沙箱/系统路径直用；可读性探针失败或不可
+   * 归一返 null（→桥喂兜底档——媒体库 URI 形态走 ArkTS 读源）。
+   */
+  private resolveSourcePath(fileId: string): string | null {
+    const uri: string | null = this.lookupSourceUri(fileId);
+    if (uri === null) {
+      return null;
+    }
+    try {
+      const path: string = uri.startsWith('file://') ? new fileUri.FileUri(uri).path : uri;
+      if (path === '' || !fs.accessSync(path)) {
+        return null;
+      }
+      return path;
+    } catch (err) {
+      this.log(`出站源路径归一失败 ${fileId}: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  /** 出站数据源读块（桥喂兜底档数据源）。 */
+  private readChunk(fileId: string, offset: number, length: number): Promise<ArrayBuffer> {
+    const uri: string | null = this.lookupSourceUri(fileId);
+    if (uri !== null) {
+      return readChunkFs(uri, offset, length);
     }
     return Promise.reject(new Error('file_not_found'));
   }

@@ -2,7 +2,8 @@
  * S03/S12/S09 设置族 ViewModel：门卫档即点即切/通知三开关持久/本机改名与语言
  * 切换动作转发/接收 PIN 保存校验（纯函数 host 可验）/信任与 PIN 记忆管理动作/
  * 剪贴板双开关与配对目标/截图开关与目标持久（目标语义=收向写回配对对端 P1/
- * 截图单设备受信任门槛）/Web 启停与口令开关危险确认挂起态/目标选择器挂起态。
+ * 截图单设备受信任门槛）/Web 启停与口令开关危险确认挂起态/目标选择器挂起态与
+ * 清除入口显示条件/目标设备行名称解析单源（现册优先→持久历史回溯）。
  * 设置回读唯一经快照 settings 面（渲染时全量回读）；全量设置写经 fullSettings
  * 产出完整字段（五域扩展字段 ?? 默认档兜底，跨域开关互不冲掉）；PIN 值仅经
  * 掩码输入→dispatch.saveOwnPin 流向 AssetPinStore，不入状态文本/日志
@@ -11,7 +12,9 @@
 import { AppViewModel } from '../AppModels';
 import { AppDispatch } from './AppDispatch';
 import { AccessGate } from '../../core/security/AccessPolicy';
-import { AppSnapshot, AppearanceSetting, PeerView, SettingsSnapshot } from '../../runtime/Snapshot';
+import { AppSnapshot, AppearanceSetting, PeerView, SettingsSnapshot, resolvedAlias } from '../../runtime/Snapshot';
+import { HistoryEntryRecord } from '../../core/history/HistoryPrune';
+import { normalizeKey } from '../../core/discovery/PeerRegistry';
 import { defaultSettings } from '../../store/SettingsStore';
 
 /**
@@ -40,6 +43,58 @@ export function trustedPeerViews(peers: PeerView[]): PeerView[] {
     }
   }
   return trusted;
+}
+
+/**
+ * 目标选择器清除入口显示条件：仅当前已设目标设备（指纹非空）时提供——
+ * 未选择态无物可清，入口不出现；面板与设置页同以此判定，不各自散写。
+ */
+export function pickerClearOffered(currentTarget: string): boolean {
+  return currentTarget !== '';
+}
+
+/** 目标设备名称解析结果：alias=''＝解析不到（调用方回落指纹前缀呈现）。 */
+export interface TargetDeviceName {
+  /** 解析出的设备名称（备注名优先形态）。 */
+  alias: string;
+  /** true＝设备表现册命中（当前可见）；false＝持久历史回溯（对端暂不在册）。 */
+  fromRegistry: boolean;
+}
+
+/**
+ * 目标设备名称解析单源（host 可验，剪贴板/截图两目标行共用）：设备表现册
+ * 命中→resolvedAlias（备注名优先）；不在册（重启后注册表空等）→持久历史按
+ * 指纹取最新记录的 peerAlias；均无→''。指纹比对走 normalizeKey 归一口径
+ * （对端 hex 大小写形态互达）。
+ */
+export function targetDeviceNameOf(fingerprint: string, peers: PeerView[],
+  history: HistoryEntryRecord[]): TargetDeviceName {
+  const key: string = normalizeKey(fingerprint);
+  if (key === '') {
+    const none: TargetDeviceName = { alias: '', fromRegistry: false };
+    return none;
+  }
+  for (const peer of peers) {
+    if (normalizeKey(peer.fingerprint) === key) {
+      const hit: TargetDeviceName = { alias: resolvedAlias(peer), fromRegistry: true };
+      return hit;
+    }
+  }
+  let best: HistoryEntryRecord | null = null;
+  for (const record of history) {
+    if (normalizeKey(record.peerFingerprint) !== key) {
+      continue;
+    }
+    if (best === null || record.finishedAtMs > best.finishedAtMs) {
+      best = record;
+    }
+  }
+  if (best !== null && best.peerAlias !== '') {
+    const fromHistory: TargetDeviceName = { alias: best.peerAlias, fromRegistry: false };
+    return fromHistory;
+  }
+  const unresolved: TargetDeviceName = { alias: '', fromRegistry: false };
+  return unresolved;
 }
 
 /** 版本行连点窗口（相邻间隔 ≤ 此值计同轮，ms）。 */

@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { PeerRecord, PeerRegistry } from '../main/ets/core/discovery/PeerRegistry';
+import { PeerRecord, PeerRegistry, NEVER_SEEN_MS } from '../main/ets/core/discovery/PeerRegistry';
 import { DeviceInfo, makeOwnDeviceInfo } from '../main/ets/core/discovery/DeviceInfo';
 
 function peerInfo(fingerprint: string, alias: string): DeviceInfo {
@@ -142,6 +142,32 @@ export default function peerRegistryTest() {
       expect(registry.remove(' fp-mIXed ')).assertTrue();
       expect(registry.get('fp-mixed')).assertNull();
       expect(registry.size()).assertEqual(0);
+    });
+
+    it('seedOffline_neverSeen_thenKeepsExisting', 0, () => {
+      // 回填记录恒离线（时钟从 0 起算仍离线）、信任/收藏默认 false
+      let now: number = 0;
+      const registry: PeerRegistry = new PeerRegistry((): number => now, 'own-fp');
+      expect(registry.seedOffline(peerInfo('fp-manual', '192.168.1.8:53317'), '192.168.1.8')).assertTrue();
+      const seeded: PeerRecord | null = registry.get('fp-manual');
+      expect(seeded === null).assertFalse();
+      expect((seeded as PeerRecord).lastSeenMs).assertEqual(NEVER_SEEN_MS);
+      expect(now - (seeded as PeerRecord).lastSeenMs <= 60000).assertFalse();
+      expect((seeded as PeerRecord).trusted).assertFalse();
+      expect((seeded as PeerRecord).address).assertEqual('192.168.1.8');
+      // 重复回填不覆盖；重探 upsert 后再回填也不覆盖实报信息与在线态
+      expect(registry.seedOffline(peerInfo('fp-manual', 'stale'), '10.0.0.1')).assertFalse();
+      expect((registry.get('fp-manual') as PeerRecord).info.alias).assertEqual('192.168.1.8:53317');
+      now = 5000;
+      registry.upsert(peerInfo('fp-manual', 'ManualPeer'), '192.168.1.8');
+      expect(registry.seedOffline(peerInfo('fp-manual', 'stale'), '10.0.0.1')).assertFalse();
+      const refreshed: PeerRecord | null = registry.get('fp-manual');
+      expect((refreshed as PeerRecord).info.alias).assertEqual('ManualPeer');
+      expect((refreshed as PeerRecord).lastSeenMs).assertEqual(5000);
+      // 自滤与归一键口径同 upsert
+      expect(registry.seedOffline(peerInfo(' OWN-FP ', 'Self'), '192.168.1.1')).assertFalse();
+      expect(registry.get('own-fp')).assertNull();
+      expect(registry.size()).assertEqual(1);
     });
   });
 }

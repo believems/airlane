@@ -883,6 +883,38 @@ core/identity 契约+形态校验纯函数（host 可验）→netstack 编排件
 | `napi_init.cpp` | cpp 源件 | napi 模块注册+issueIdentity async_work 线程编排（work context 生命周期 Complete 内 delete） |
 | `third_party/openssl/` | vendored 归档目录 | OpenSSL 3.5.10 预编译 libcrypto.a 双 abi+头文件+LICENSE+README（来源 pin/sha256/Configure 命令可复现；Apache-2.0 义务面见 THIRD_PARTY_NOTICES） |
 
+## 鸿蒙域传输底座命名（NDK C++ 传输底座）
+
+传输底座 C++ 下沉全批命名一次入宪，全部为技术标识（英文直白），无航空
+隐喻词（trans/transport/session/outbound 均直白技术语义；airlanetrans 为
+品牌前缀+能力词直白组合，航空隐喻「跑道」仅文档层）。四层分层：C++ 纯
+逻辑（trans_core，host 工具链可编可测，文件/摘要经注入接口）→C++ 设备
+面（trans_net，POSIX socket＋OpenSSL TLS＋线程模型，syscall 与 SSL 调用
+面接口化注入）→napi 壳（TSF 事件队列＋控制面方法导出）→ArkTS 桥接层
+（纯接口/FFI 壳/路由粘合/装配件，host 可测）。数据面字节零过 NAPI
+（upload 收发全程 fd 直读写）；PIN 值零日志零事件零方法参数（request
+事件 submittedPin 字段唯一跨层供给，401 判定责任单源留 ArkTS 安全门）。
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `airlanetrans` | napi 模块名（cpp） | `libairlanetrans.so` 模块标识（品牌前缀+能力词直白；航空隐喻「跑道」仅文档层）——NAPI 壳＋trans_net＋trans_core，静态链 vendored libcrypto.a＋libssl.a（与 airlanecert 同树双目标，域生命周期分立不并库） |
+| `airlanetrans_core` | CMake STATIC 目标 | host 可编纯逻辑静态库 `libairlanetrans_core.a`（trans_core 零 NAPI/零 OHOS 专有头/零真 OpenSSL 依赖，开发机 clang 可编译） |
+| `airlanetrans_tests` | CMake 测试目标（ctest） | C++ host 单测目标（`TRANSPORT_HOST_TESTS=ON` 分支产出；trans_core＋trans_net 逻辑源＋注入式 syscall/文件/摘要假件；自写极简断言 harness 零外部依赖，build-host/build-host-asan 构建产物目录不入库） |
+| `TransportBridge` | netstack 纯接口 | 桥契约（事件类型联合＋控制面方法签名＋配置形态；零 kit import，host 可 import 的 fake 注入面） |
+| `TransportBridgeFFI` | netstack 类 | FFI 薄壳（implements TransportBridge；全仓唯一 `libairlanetrans.so` import 落点，照 CertSignerFFI 先例；设备壳不入 host 测试 import 图） |
+| `TransportGlue` | netstack 粘合层 | 桥事件→既有路由语义粘合（request→五端点路由/指纹闸/PIN 门/决策流；uploadSettled→handler 六方法终态映射；零 kit import，host 可测） |
+| `NativeServerGlue` | netstack 装配件 | 入站 serverStart 装配件（TransportGlue＋TransportBridgeFFI，对齐 HttpServerSubset 的 identity/handler/registry/pinGate/decisionResolver 注入面） |
+| `FakeTransportBridge` | netstack 测试 fake | implements TransportBridge 的脚本化 fake（事件序列注入/调用记录断言面，零 kit import） |
+| `NetSyscall` | cpp 注入接口 | POSIX syscall 契约（socket/bind/listen/accept/connect/read/write/close/setsockopt/poll；host mock 与设备真实现两态） |
+| `TlsEngine` | cpp 注入接口 | SSL 调用面契约（SSL_CTX 构造/握手/读写/peer 证书 DER SHA-256 摘要；host mock 驱动逻辑分支，设备真实现 E2 单档 SSL_VERIFY_NONE＋握手后自比） |
+| `posix_syscalls.cpp` | cpp 源件 | NetSyscall 设备真实现（不进 host 测试目标） |
+| `trans_core/` / `trans_net/` | cpp 目录 | 纯逻辑层（limits/http_framer/staging/event_queue/digest_if/file_io_if）／设备面（net_syscall/posix_syscalls/tls_engine/listener/session/outbound/keepalive） |
+| `napi_glue.cpp` | cpp 源件 | napi 模块注册＋`onEvent` 注册制（单 TSF 全事件 NonBlocking 投递）＋控制面 14 方法导出（12 实义＋`discoveryAnnounce`/`discoveryRecv` 两 BD9 占位）＋60s 决策定时器单源＋request 事件 bodyText 64KB 限幅判定 |
+| `test_runner` | napi 导出函数 | LocalUnit 错误码回归入口（errno 串化与分族矩阵真机执行面） |
+| `types/libairlanetrans/` | napi 类型声明目录 | Index.d.ts（事件九类＋方法表 14 方法声明，与 napi_glue.cpp 注册面一致）＋oh-package.json5（name=libairlanetrans.so types 映射，entry 依赖 file: 接线）——hvigor 模块声明校验面 |
+| `transportStack` | SettingsStore 键 | 传输栈选择开关（`'native'` \| `'netstack'`，默认 native；验证期工程件，设置页不露 UI，矩阵全绿后随拆除批退役） |
+| `test_http_framer` 等 | cpp 测试源件 | host 单测九件：test_http_framer/test_staging/test_event_queue/test_limits/test_listener/test_session/test_outbound/test_stop_sequence/test_decision（NetSyscall/TlsEngine mock 驱动） |
+
 ## 鸿蒙域沉浸玻璃导航批命名（沉浸式＋悬浮胶囊＋真下拉刷新）
 
 沉浸玻璃导航批（消上下白边/悬浮胶囊玻璃导航栏/真下拉刷新＋发现 RX 事件

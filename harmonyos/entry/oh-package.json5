@@ -6,6 +6,7 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "libairlanecert.so": "file:./src/main/cpp/types/libairlanecert"
+    "libairlanecert.so": "file:./src/main/cpp/types/libairlanecert",
+    "libairlanetrans.so": "file:./src/main/cpp/types/libairlanetrans"
   }
 }

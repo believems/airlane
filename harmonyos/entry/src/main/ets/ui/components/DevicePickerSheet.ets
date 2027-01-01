@@ -3,9 +3,12 @@
  * 并行上限 3 台」，仅在线设备，多选）/single（「选择受信任设备 · 自动化仅发往
  * 受信任设备」，仅受信任设备，单选）。列表=device-card 复用（含 PIN 记忆徽标
  * 标注）；行点击=勾选/取消；无可选设备空态引导。ULTRA_THICK 材质+32vp 顶部圆角。
- * 遮罩点击=取消。
+ * 遮罩点击=取消。调用方已设目标（currentTarget 非空）时列表下提供清除入口，
+ * 点击经 onClear 交调用方置空——目标语义归调用方（设置页两目标行共用本面板），
+ * 面板只承担显示条件与转发；「确定」仍要求有选中项，清除是独立动作。
  */
 import { PeerView } from '../../runtime/Snapshot';
+import { pickerClearOffered } from '../viewmodel/SettingsViewModel';
 import { DeviceCard } from './DeviceCard';
 import { SheetHandle } from './SheetHandle';
 import { TokenColorMode, tokenColor,
@@ -19,9 +22,13 @@ export struct DevicePickerSheet {
   @Require @Param peers: PeerView[];
   /** PIN 记忆指纹集（「开启 PIN」标注数据源——值永不显示）。 */
   @Param pinnedFingerprints: string[] = [];
+  /** 调用方当前已设目标设备指纹（''=未选择；非空时面板提供清除入口）。 */
+  @Param currentTarget: string = '';
   @Param mode: TokenColorMode = 'light';
   @Event onConfirm: (fingerprints: string[]) => void = () => {};
   @Event onCancel: () => void = () => {};
+  /** 清除入口点击（已设目标→未选择；置空与持久归调用方）。 */
+  @Event onClear: () => void = () => {};
   @Local selected: string[] = [];
 
   private eligiblePeers(): PeerView[] {
@@ -146,6 +153,24 @@ export struct DevicePickerSheet {
           .width('100%')
           .constraintSize({ maxHeight: 360 })
           .scrollBar(BarState.Auto)
+        }
+
+        if (pickerClearOffered(this.currentTarget)) {
+          Row({ space: SPACE_8 }) {
+            SymbolGlyph($r('sys.symbol.xmark_circle'))
+              .fontSize(18)
+              .fontColor([tokenColor('danger', this.mode)])
+            Text($r('app.string.picker_clear'))
+              .fontSize(FONT_BODY)
+              .fontColor(tokenColor('danger', this.mode))
+          }
+          .width('100%')
+          .height(44)
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            this.selected = [];
+            this.onClear();
+          })
         }
 
         Row({ space: SPACE_12 }) {

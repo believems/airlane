@@ -1,6 +1,6 @@
 /**
- * 生产证书签发编排件（netstack，implements CertIssuer）：signer/别名供给/
- * 指纹计算三注入（对齐 TlsOutboundClient 构造注入先例）。CN=设备别名
+ * 生产证书签发编排件（netstack 设备域，implements CertIssuer）：signer/别名供给/
+ * 指纹计算三注入。CN=设备别名
  * （aliasProvider 供给——vault 槽位名参数不用于 CN，身份恒定防指纹漂移）；
  * 指纹恒经注入 fingerprintOf 以证书实际 DER 复算（与 IdentityVault.load
  * 复算口径双层一致）。signer reject/形态校验抛错/fingerprintOf reject 一律

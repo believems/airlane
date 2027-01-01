@@ -183,7 +183,7 @@ export class OutboundCoordinator {
   }
 
   /**
-   * 出站进度驱动（TlsOutboundClient 第 7 参注入点）：机器懒迁移至 TRANSFERRING
+   * 出站进度驱动（出站客户端 onUploadProgress 回调）：机器懒迁移至 TRANSFERRING
    * +setFileProgress（进度事件经机器回调入引擎）。未知/已终态静默 no-op。
    */
   onUploadProgress(sessionId: string, fileId: string, percent: number): void {

@@ -19,6 +19,9 @@ export function normalizeKey(fingerprint: string): string {
   return fingerprint.trim().toLowerCase();
 }
 
+/** 「从未见到」的 lastSeen 哨兵：任意时钟值下均判离线并进入离线重探。 */
+export const NEVER_SEEN_MS: number = Number.NEGATIVE_INFINITY;
+
 export class PeerRegistry {
   private peers: Map<string, PeerRecord> = new Map();
   private clock: () => number;
@@ -53,6 +56,30 @@ export class PeerRegistry {
       existing.address = address;
       existing.lastSeenMs = this.clock();
     }
+    return true;
+  }
+
+  /**
+   * 离线回填：表中无记录时以「从未见到」形态入表（lastSeenMs＝负无穷→恒离线、
+   * 必入离线重探），信任/收藏默认 false；已有记录（在线或重探已回填）不动。
+   * 手动添加对端的重启重建用——连接参数取自备注落库值，名称由重探实报信息替换。
+   */
+  seedOffline(info: DeviceInfo, address: string): boolean {
+    if (isOwnAnnouncement(info, this.ownFingerprint)) {
+      return false;
+    }
+    const key: string = normalizeKey(info.fingerprint);
+    if (this.peers.has(key)) {
+      return false;
+    }
+    const record: PeerRecord = {
+      info: info,
+      address: address,
+      lastSeenMs: NEVER_SEEN_MS,
+      trusted: false,
+      favorite: false
+    };
+    this.peers.set(key, record);
     return true;
   }
 

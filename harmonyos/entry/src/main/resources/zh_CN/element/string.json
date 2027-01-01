@@ -349,6 +349,10 @@
       "value": "确定"
     },
     {
+      "name": "picker_clear",
+      "value": "清除已选目标"
+    },
+    {
       "name": "reject_bubble_title",
       "value": "已拒绝接收请求"
     },
@@ -659,6 +663,10 @@
     {
       "name": "done_failed_title",
       "value": "传输失败"
+    },
+    {
+      "name": "done_fail_settle_error",
+      "value": "无法保存收到的文件，请检查存储空间或保存目录后重试"
     },
     {
       "name": "done_file_count",

@@ -1,5 +1,5 @@
 /**
- * HTTP/1.1 线格式纯函数层（LocalSend v2.2 传输面，netstack 逻辑下沉件）：
+ * HTTP/1.1 线格式纯函数层（LocalSend v2.2 传输面）：
  * 请求解析（请求行+小写键 headers+Content-Length 定长 body 完整性，不足返回
  * null 等更多分片；无 Content-Length 视 body 空）、响应构造（Content-Length=
  * utf8 字节数+恒 Connection: close）、五端点查询路由、prepare-upload 安全门
@@ -7,10 +7,11 @@
  * upload token 闸。纯函数零设备依赖，host 单测可验。
  */
 import { encodeUtf8 } from '../core/Text';
-import { DeviceInfo } from '../core/discovery/DeviceInfo';
+import { DeviceInfo, TRANSFER_PORT } from '../core/discovery/DeviceInfo';
 import { PrepareUploadRequest, PrepareUploadResponse, prepareUploadResponseToJson } from '../core/transfer/ProtocolMessages';
 import { AuthorizationDecision, AuthorizationResult } from '../policy/IncomingTransferHandler';
 import { inboundRejectStatus } from '../core/security/ReceiverPinGate';
+import { INCOMING_DECISION_TIMEOUT_SECS, retryFailureReason } from '../core/session/RetrySpec';
 
 export const V2_API_PREFIX = '/api/localsend/v2/';
 // body 上限 1GiB（对齐 AirSend http.rs 先例，决策点 D5 甲）；超限归 400
@@ -338,8 +339,8 @@ export function buildRegisterResponse(parsed: DeviceInfo | null, ownInfoPayload:
 /**
  * register 应用层 payload 身份闸判定（macOS 母本语义）：不索取客户端证书，
  * 身份取 register payload 自述指纹，空/纯空白→403 fail-closed（防把缺失当吻合），
- * 非空→0 放行。netstack 服务端无「强制呈现＋免链校验」中间档，证书指纹比对不可行，
- * 钉扎退 payload 自述（protocol.md 注记）；出向 clientCert 呈现保 Win 应用层闸互操作。
+ * 非空→0 放行。服务端 TLS 档不强制呈现客户端证书，身份钉扎取 payload 自述
+ * （protocol.md 注记）；出向 clientCert 呈现保 Win 应用层闸互操作。
  */
 export function registerPayloadRejectStatus(payloadFingerprint: string): number {
   return payloadFingerprint.trim() === '' ? 403 : 0;
@@ -360,3 +361,207 @@ export function uploadTokenValid(sessionId: string, fileId: string, token: strin
   }
   return expected === token;
 }
+
+/**
+ * 请求日志 path 脱敏（PIN 值零外露单源）：遮蔽 pin query 值（大小写不敏感，
+ * 多 pin 全遮蔽），其余 path 原样保留。
+ */
+export function sanitizeLogPath(path: string): string {
+  return path.replace(/([?&])(pin=)[^&]*/gi, '$1$2***');
+}
+
+/**
+ * 请求日志行单源（路由层消费）：path 经 sanitizeLogPath 脱敏，PIN 值永不入
+ * 日志；连接号/方法/路径/body 字节数诊断信息保留。
+ */
+export function requestLogLine(clientId: number, method: string, path: string, bodyBytes: number): string {
+  return `conn#${clientId} ${method} ${sanitizeLogPath(path)}（body ${bodyBytes}B）`;
+}
+
+/**
+ * 拒绝入史判定单源（非 200 分支消费）：仅 REJECT（门卫拒/用户拒绝）产
+ * declined 原因入史；ACCEPT/部分收/AWAIT 与空接受集不产（null）。安全预检
+ * （指纹 403/PIN 401/超限 400）在 request 构造前返回，不经此判定不入史——
+ * 母本 admitUpload 守卫先于 register、finishDeclined 仅用户决策路径同语义。
+ */
+export function declinedReasonForAuthorization(authorization: AuthorizationResult): string | null {
+  if (authorization.decision === AuthorizationDecision.REJECT) {
+    return retryFailureReason(false);
+  }
+  return null;
+}
+
+/** upload 失败通知判定结果形态（uploadFailureNotice 单源产出）。 */
+export interface UploadFailureNotice {
+  statusCode: number;
+  notifyFailed: boolean;
+  reason: string;
+}
+
+/**
+ * AWAIT 决策竞态单源：resolver 与超时 Promise.race，先到者定值。resolver
+ * resolve(null)/超时先到/reject（catch→null，异常不外溢炸请求路径）均归 null
+ * （declined 语义）。超时计时锚=race 起点即本函数调用时刻（不消费机器
+ * enteredAwaitingAtMs）；timeoutMs 由调用方注入（生产=INCOMING_DECISION_TIMEOUT_SECS*1000）。
+ */
+export async function awaitDecisionOutcome(resolver: () => Promise<AuthorizationResult | null>,
+  timeoutMs: number): Promise<AuthorizationResult | null> {
+  let timerId: number = -1;
+  const timeout: Promise<AuthorizationResult | null> = new Promise<AuthorizationResult | null>(
+    (resolve: (value: AuthorizationResult | null) => void): void => {
+      timerId = setTimeout((): void => {
+        resolve(null);
+      }, timeoutMs);
+    });
+  let guarded: Promise<AuthorizationResult | null>;
+  try {
+    guarded = resolver().catch((): AuthorizationResult | null => null);
+  } catch (err) {
+    guarded = Promise.resolve<AuthorizationResult | null>(null);
+  }
+  try {
+    return await Promise.race([guarded, timeout]);
+  } finally {
+    if (timerId >= 0) {
+      clearTimeout(timerId);
+    }
+  }
+}
+
+/**
+ * upload 失败通知判定单源：completed+sha256 不符→422 通知 sha256_mismatch；
+ * completed+符→204 不通知；oversize→400 通知 upload_oversize；error→500 通知
+ * reason=errorText 透传（诊断不丢失）。oversize/error 不看 sha256。失败会话
+ * 一次性终态收尾（通知+摘表），不依赖空闲回收兜底。
+ */
+export function uploadFailureNotice(outcome: 'completed' | 'oversize' | 'error',
+  sha256Matched: boolean, errorText: string): UploadFailureNotice {
+  if (outcome === 'completed') {
+    if (sha256Matched) {
+      const ok: UploadFailureNotice = { statusCode: 204, notifyFailed: false, reason: '' };
+      return ok;
+    }
+    const mismatch: UploadFailureNotice = { statusCode: 422, notifyFailed: true, reason: 'sha256_mismatch' };
+    return mismatch;
+  }
+  if (outcome === 'oversize') {
+    const oversize: UploadFailureNotice = { statusCode: 400, notifyFailed: true, reason: 'upload_oversize' };
+    return oversize;
+  }
+  const error: UploadFailureNotice = { statusCode: 500, notifyFailed: true, reason: errorText };
+  return error;
+}
+
+// ── 出站线格式纯函数（传输底座 exchange 路单源）─
+
+// prepare-upload 响应被接收方人工接受决策持留（门卫「每次询问」浮决策卡候接受，
+// 决策窗 INCOMING_DECISION_TIMEOUT_SECS=60s，期满自动拒绝才回响应）——发送方
+// 响应超时须跨过整个决策窗＋网络裕量，否则先于接收方决策超时致 connection_lost
+// 假败。register/upload/cancel/info 响应即时（无人工闸）仍用
+// OUTBOUND_RESPONSE_TIMEOUT_MS。
+export const PREPARE_UPLOAD_RESPONSE_TIMEOUT_MS = (INCOMING_DECISION_TIMEOUT_SECS + 10) * 1000;
+
+/** 出站即时响应端点（register/upload/cancel/info）响应超时（无人工决策闸）。 */
+export const OUTBOUND_RESPONSE_TIMEOUT_MS = 5000;
+
+/** 出站 upload 二进制 body Content-Type。 */
+export const OUTBOUND_UPLOAD_CONTENT_TYPE = 'application/octet-stream';
+
+/**
+ * 出站端口候选（B 稿 §6 端口表）：[advertised, 53317, 53318, 53319] 去重保序，
+ * advertised 权威直达，不可达才兜底（53318 兼容 AirLane macOS，53319 防误撞
+ * Web 口按响应形态判别）。
+ */
+export function candidateOutboundPorts(advertisedPort: number): number[] {
+  const candidates: number[] = [advertisedPort, TRANSFER_PORT, 53318, 53319];
+  const out: number[] = [];
+  for (const port of candidates) {
+    if (!out.includes(port)) {
+      out.push(port);
+    }
+  }
+  return out;
+}
+
+/**
+ * prepare-upload 路径拼装：pin 非空→?pin=<encodeURIComponent>（PIN 值不出
+ * 日志由调用方保证）；null/空→裸路径。
+ */
+export function prepareUploadPath(pin: string | null): string {
+  const base: string = V2_API_PREFIX + 'prepare-upload';
+  if (pin === null || pin === '') {
+    return base;
+  }
+  return `${base}?pin=${encodeURIComponent(pin)}`;
+}
+
+/**
+ * upload 路径拼装：sessionId 权威＝接收方 prepare-upload 响应回传的远端会话
+ * ID（非发送方本地会话 ID——接收方按远端会话 ID 建会话表，本地 ID 查无→404）；
+ * fileId/token 同源响应，保留字符 encodeURIComponent。
+ */
+export function uploadPath(remoteSessionId: string, fileId: string, token: string): string {
+  return `${V2_API_PREFIX}upload?sessionId=${encodeURIComponent(remoteSessionId)}` +
+    `&fileId=${encodeURIComponent(fileId)}&token=${encodeURIComponent(token)}`;
+}
+
+/**
+ * cancel 路径拼装：sessionId 同 upload 权威＝远端会话 ID（接收方按远端会话
+ * ID 查会话表，本地 ID 查无→404 取消空转）。
+ */
+export function cancelPath(remoteSessionId: string): string {
+  return `${V2_API_PREFIX}cancel?sessionId=${encodeURIComponent(remoteSessionId)}`;
+}
+
+/**
+ * prepare-upload 响应状态分档（语义仅限 prepare-upload 端点，其他端点 204
+ * 各按其义不泛化）：204=剪贴板文本短路完成（AirLane 双端内部优化：单文件
+ * 剪贴板文本带 preview，内容载 preview 完成于 prepare 不上传，对齐母本
+ * V2HttpClient 204→null 成功）；200=正常上传链；401=unauthorized；
+ * 403=declined；其余=server_error。
+ */
+export function prepareUploadStatusLane(statusCode: number): string {
+  if (statusCode === 204) {
+    return 'short_circuit_success';
+  }
+  if (statusCode === 200) {
+    return 'upload';
+  }
+  if (statusCode === 401) {
+    return 'unauthorized';
+  }
+  if (statusCode === 403) {
+    return 'declined';
+  }
+  return 'server_error';
+}
+
+/**
+ * upload 响应状态分档（语义仅限 upload 端点）：2xx 全区间＝成功（母本双端
+ * 同口径——macOS FileSender `200..<300` 区间判成功、Win V2HttpClient
+ * EnsureSuccessStatusCode；接收方落盘成功回 200（Win LocalSendNode 落盘终态、
+ * macOS HTTPTransferServer finishStagedUpload），204 空体成功同归成功档），
+ * 成功返空串；401=unauthorized；403=declined；其余=server_error。
+ */
+export function uploadStatusLane(statusCode: number): string {
+  if (statusCode >= 200 && statusCode < 300) {
+    return '';
+  }
+  if (statusCode === 401) {
+    return 'unauthorized';
+  }
+  if (statusCode === 403) {
+    return 'declined';
+  }
+  return 'server_error';
+}
+
+/**
+ * E2 指纹失配断连单档（显式钉死无容忍档）：失配→true 必断开，匹配→false。
+ */
+export function shouldDisconnectOnFingerprintMismatch(matches: boolean): boolean {
+  return !matches;
+}
+
+// 出站 upload 分块粒度 1MiB（桥喂档逐块推送，避免全量读入拼接的 2-3 倍内存峰值）
+export const UPLOAD_CHUNK_BYTES = 1048576;

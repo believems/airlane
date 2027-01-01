@@ -22,6 +22,7 @@ import { DoneNavParam, BatchNavParam, DoneClipboardInfo } from '../ui/viewmodel/
 import { DoneCountdownState, DoneCountdownDecision, DoneCountdownEvent,
   initialDoneCountdownState, doneCountdownEnabled, reduceDoneCountdown,
   DONE_COUNTDOWN_TICK_MS } from '../ui/viewmodel/DoneCountdown';
+import { failureTextKey } from '../ui/viewmodel/FailureText';
 import { isRetryableFailure } from '../core/session/RetrySpec';
 import { TokenColorMode, tokenColor,
   RADIUS_CARD, RADIUS_BUTTON, SPACE_4, SPACE_8, SPACE_12, SPACE_16,
@@ -308,6 +309,22 @@ export struct DonePage {
     return this.param !== null ? renamedPairsFromSaved(this.param.saved) : [];
   }
 
+  /**
+   * 失败原因呈现（映射单源 failureTextKey）：settle_error→落盘失败提示键
+   * done_fail_settle_error；其余原因原样呈现（透传诊断文本/已本地化超时
+   * 文案）——内部码仍完整保留于日志与历史详情。
+   */
+  private failureReasonText(): string {
+    const param: DoneNavParam | null = this.param;
+    if (param === null) {
+      return '';
+    }
+    if (failureTextKey(param.failureReason) !== '') {
+      return this.stringOf($r('app.string.done_fail_settle_error'));
+    }
+    return param.failureReason;
+  }
+
   private canRetry(): boolean {
     return this.param !== null && !this.completed() && this.param.direction === 'outgoing' &&
       this.param.retry !== null && isRetryableFailure(this.param.failureReason) && this.dispatch !== null;
@@ -421,7 +438,7 @@ export struct DonePage {
             }
 
             if (!this.completed() && this.param !== null && this.param.failureReason !== '') {
-              Text(this.param.failureReason)
+              Text(this.failureReasonText())
                 .fontSize(FONT_SUBTITLE)
                 .fontColor(tokenColor('danger', this.mode))
                 .textAlign(TextAlign.Center)

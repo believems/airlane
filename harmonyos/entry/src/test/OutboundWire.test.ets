@@ -1,10 +1,9 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { candidateOutboundPorts, prepareUploadPath, prepareUploadStatusLane,
-  uploadPath, cancelPath, uploadStatusLane, closeSettleDecision, errorSettleDecision,
-  shouldDisconnectOnFingerprintMismatch, streamUploadBody,
-  PREPARE_UPLOAD_RESPONSE_TIMEOUT_MS } from '../main/ets/netstack/TlsOutboundClient';
 import { INCOMING_DECISION_TIMEOUT_SECS } from '../main/ets/core/session/RetrySpec';
-import { buildHttpRequest, V2_API_PREFIX } from '../main/ets/netstack/HttpWire';
+import { buildHttpRequest, V2_API_PREFIX, candidateOutboundPorts, prepareUploadPath,
+  prepareUploadStatusLane, uploadPath, cancelPath, uploadStatusLane,
+  shouldDisconnectOnFingerprintMismatch,
+  PREPARE_UPLOAD_RESPONSE_TIMEOUT_MS } from '../main/ets/netstack/HttpWire';
 import { PrepareUploadResponse, parsePrepareUploadResponse, acceptedFileIds,
   generateToken } from '../main/ets/core/transfer/ProtocolMessages';
 import { encodeUtf8 } from '../main/ets/core/Text';
@@ -13,10 +12,11 @@ import { encodeUtf8 } from '../main/ets/core/Text';
  * 出站线格式单测：端口候选权威序（advertised 先去重保序）、prepare-upload
  * 路径 ?pin= 拼装（null 裸路径/保留字符 encodeURIComponent）、upload/cancel
  * 路径远端会话 ID 权威（本地/远端相异回归＋响应同源 fileId/token）、upload
- * 响应 2xx 成功档（接收方落盘回 200 不误判）、close/error 事件序 settle 决策
- * （close 先于 message 候宽限窗、收拢后迟到错误不掩成功）、E2 指纹失配断连
+ * 响应 2xx 成功档（接收方落盘回 200 不误判）、E2 指纹失配断连
  * 单档（false→true 必断开，无容忍档）、请求构造（POST 带 body Content-Length=
  * utf8 字节数；GET 无 body 不带 Content-Type/Length）。PIN 一律占位串。
+ * 出站字节层（定长头＋源读流送/短读守卫）归传输底座，对应面钉在 C++ host
+ * 单测（test_outbound 精确尺寸读短守卫族）。
  */
 export default function outboundWireTest() {
   describe('OutboundWireTest', () => {
@@ -66,70 +66,6 @@ export default function outboundWireTest() {
       expect(get).assertContain('Connection: close\r\n');
       expect(get.includes('Content-Type')).assertFalse();
       expect(get.includes('Content-Length')).assertFalse();
-    });
-
-    it('streamUploadBody_sequentialChunks', 0, async () => {
-      // 逐块读+送：offset 递进、末块取余长，总送出字节=文件大小（不全量读入拼接）
-      const data: Uint8Array = new Uint8Array([10, 20, 30, 40, 50]);
-      const reads: string[] = [];
-      const sent: number[] = [];
-      await streamUploadBody(5, 2,
-        (offset: number, length: number): Promise<ArrayBuffer> => {
-          reads.push(`${offset}:${length}`);
-          return Promise.resolve(data.buffer.slice(offset, offset + length));
-        },
-        (chunk: ArrayBuffer): Promise<void> => {
-          sent.push(chunk.byteLength);
-          return Promise.resolve();
-        });
-      expect(reads.length).assertEqual(3);
-      expect(reads[0]).assertEqual('0:2');
-      expect(reads[1]).assertEqual('2:2');
-      expect(reads[2]).assertEqual('4:1');
-      expect(sent.length).assertEqual(3);
-      expect(sent[0] + sent[1] + sent[2]).assertEqual(5);
-    });
-
-    it('streamUploadBody_zeroSizeNoIO', 0, async () => {
-      let reads: number = 0;
-      let sends: number = 0;
-      await streamUploadBody(0, 2,
-        (offset: number, length: number): Promise<ArrayBuffer> => {
-          reads += 1;
-          return Promise.resolve(new ArrayBuffer(0));
-        },
-        (chunk: ArrayBuffer): Promise<void> => {
-          sends += 1;
-          return Promise.resolve();
-        });
-      expect(reads).assertEqual(0);
-      expect(sends).assertEqual(0);
-    });
-
-    it('streamUploadBody_shortReadThrows', 0, async () => {
-      // 短读（offset 未达 size 即 EOF）→抛错防死循环
-      let threw: boolean = false;
-      try {
-        await streamUploadBody(5, 2,
-          (offset: number, length: number): Promise<ArrayBuffer> => Promise.resolve(new ArrayBuffer(0)),
-          (chunk: ArrayBuffer): Promise<void> => Promise.resolve());
-      } catch (err) {
-        threw = true;
-      }
-      expect(threw).assertTrue();
-    });
-
-    it('streamUploadBody_readErrorPropagates', 0, async () => {
-      let threw: boolean = false;
-      try {
-        await streamUploadBody(5, 2,
-          (offset: number, length: number): Promise<ArrayBuffer> => Promise.reject(new Error('io fail')),
-          (chunk: ArrayBuffer): Promise<void> => Promise.resolve());
-      } catch (err) {
-        threw = true;
-        expect((err as Error).message).assertEqual('io fail');
-      }
-      expect(threw).assertTrue();
     });
 
     it('prepareUploadStatusLane_204ShortCircuitSuccess', 0, () => {
@@ -224,20 +160,6 @@ export default function outboundWireTest() {
       expect(uploadStatusLane(199)).assertEqual('server_error');
       expect(uploadStatusLane(300)).assertEqual('server_error');
       expect(uploadStatusLane(0)).assertEqual('server_error');
-    });
-
-    it('closeSettleDecision_graceWhenIncomplete', 0, () => {
-      // close 先于 message 的事件序防护：响应未收拢→grace 候宽限窗（在途字节
-      // 送达即提前 settle），已收拢→immediate 立即 settle。close 即 settle 会把
-      // 已发响应误判「未收到响应」假败（connection_lost 实证回归）
-      expect(closeSettleDecision(false)).assertEqual('grace');
-      expect(closeSettleDecision(true)).assertEqual('immediate');
-    });
-
-    it('errorSettleDecision_salvageWhenComplete', 0, () => {
-      // 响应已收拢后迟到的 socket 错误不掩成功（salvage）；未收拢才 reject
-      expect(errorSettleDecision(true)).assertEqual('salvage');
-      expect(errorSettleDecision(false)).assertEqual('reject');
     });
 
     it('prepareUploadResponseTimeout_exceedsReceiverDecisionWindow', 0, () => {

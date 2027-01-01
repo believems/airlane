@@ -3,7 +3,7 @@
  * 加组 224.0.0.167:53317、TTL 255、loopback 开 + 注册表指纹自滤；
  * announce 定时自适应——无对端 5s / 有对端 30s（决策抽纯函数 host 可验）；
  * 对端 announce=true 时经注入的 sendRegister 回调回 POST /register
- * （出站真实实现归 TlsOutboundClient 接线；钉扎期望直传 announce 自述指纹，
+ * （出站由传输底座 exchange 承载；钉扎期望直传 announce 自述指纹，
  * 不经设备表地址反查）。
  * 发现 RX 事件 seam：入表成功（accepted=true）经注入 onDiscovered 回调
  * 通知装配侧发引擎事件——loopback 自 announce 被注册表自滤拒（accepted

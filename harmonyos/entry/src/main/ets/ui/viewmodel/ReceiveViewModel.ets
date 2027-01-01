@@ -7,7 +7,7 @@
 import { AppSnapshot, TransferView } from '../../runtime/Snapshot';
 import { HistoryEntryRecord } from '../../core/history/HistoryPrune';
 import { IncomingRequest, SavedFileSummary } from '../../policy/IncomingTransferHandler';
-import { progressSpeedBps } from './BatchViewModel';
+import { ProgressSpeedTracker } from './BatchViewModel';
 
 /** 冲突重命名对（原名→终名；Minor5 判定源 basename(finalPath)≠fileName）。 */
 export interface RenamedPair {
@@ -91,11 +91,6 @@ export function requestTotalBytes(request: IncomingRequest | null): number {
   return total;
 }
 
-interface SpeedSample {
-  percent: number;
-  ms: number;
-}
-
 @ObservedV2
 export class ReceiveViewModel {
   @Trace view: TransferView | null = null;
@@ -106,7 +101,7 @@ export class ReceiveViewModel {
   private fingerprint: string = '';
   private startMs: number = 0;
   private totalBytes: number = 0;
-  private sample: SpeedSample | null = null;
+  private tracker: ProgressSpeedTracker = new ProgressSpeedTracker();
   private wasActive: boolean = false;
   private waitTimer: number = -1;
 
@@ -118,7 +113,7 @@ export class ReceiveViewModel {
     this.view = null;
     this.terminal = null;
     this.speedBps = 0;
-    this.sample = null;
+    this.tracker = new ProgressSpeedTracker();
     this.wasActive = false;
     this.expired = false;
     // 接受-超时竞态死页兜底计时：等待窗届满仍无活跃无终态→过期回退（可取消）
@@ -170,12 +165,7 @@ export class ReceiveViewModel {
       if (this.fingerprint === '') {
         this.fingerprint = view.peerFingerprint;
       }
-      let speed: number = 0;
-      if (this.sample !== null) {
-        speed = progressSpeedBps(this.sample.percent, this.sample.ms, view.sessionProgress, now, this.totalBytes);
-      }
-      this.sample = { percent: view.sessionProgress, ms: now };
-      this.speedBps = speed;
+      this.speedBps = this.tracker.push(view.sessionProgress, now, this.totalBytes);
       this.view = view;
       return;
     }
