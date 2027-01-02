@@ -125,7 +125,9 @@ public sealed class OutgoingHistoryStoreTests
             (new OutgoingTransferResult.PinRequired(Guid.NewGuid(), InvalidPin: false), "pin"),
             (new OutgoingTransferResult.RateLimited(Guid.NewGuid()), "rate-limited"),
             (new OutgoingTransferResult.PeerBusy(Guid.NewGuid()), "peer-busy"),
-            (new OutgoingTransferResult.Declined(Guid.NewGuid()), "declined"),
+            (new OutgoingTransferResult.Declined(Guid.NewGuid(), TransferDeclineReason.Unspecified), "declined"),
+            (new OutgoingTransferResult.Declined(Guid.NewGuid(), TransferDeclineReason.Untrusted), "declined-untrusted"),
+            (new OutgoingTransferResult.Declined(Guid.NewGuid(), TransferDeclineReason.ReceivingOff), "declined-receiving-off"),
             (new OutgoingTransferResult.Failed(
                 Guid.NewGuid(), [], new TransferFailureInfo("failed", "boom", null)), "failed"),
         };

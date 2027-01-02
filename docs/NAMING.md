@@ -1014,8 +1014,8 @@ S07 完成页「完成」钮成功完成态承载 10 秒倒计时（文案逐秒
 | `SettingsServerRunningPort` / `SettingsServerRunningPortAlternate` | resw 键 | 设置页服务器状态行实际口展示（备选生效时 Alternate 区分标注） |
 | `NetworkStartFailedGuidance` | resw 键 | 启动失败 InfoBar 处置指引（关占用进程/重启/防火墙规则，含 Defender 首次监听授权弹窗属预期说明） |
 | `DragDropUacOffGuidance` | resw 键 | UAC 关闭环境拖拽已知限制的应用内引导（发送页顶部/设置页发送节 Warning InfoBar，docs/drag-drop-uac-limitation.md） |
-| `TrustedOnlyRejectionNotifier` | 服务 | TrustedOnly 档拒收非信任设备的通知节流器（会话级指纹去重＋Transfers 分类门控） |
-| `IsTrustedOnlyRejection` | 函数（public static） | 拒收判据纯函数（Reject 且 TrustedOnly，off/ask 不触发） |
+| `TrustedOnlyRejectionNotifier` → `ReceivePolicyRejectionNotifier` | 服务 | 策略拒收提示器（承接自 TrustedOnly 档拒收通知节流器）：每（大小写折叠指纹, 原因）10 分钟窗一次＋窗记录有界治理＋Transfers 分类门控＋处置动作钮 |
+| `IsTrustedOnlyRejection` → `IsPolicyRejection` | 函数（public static） | 拒收判据纯函数（Reject 且 mode ∈ {TrustedOnly, Off}——off 档同提示；承接自旧「仅 TrustedOnly」判据） |
 | `RemoveTrustConfirmDialog` | 组件 | 详情页取消信任确认对话框（正文说明 PIN 记忆保留与管理入口） |
 | `BalloonTipService` | 服务 | 托盘气泡通知通道（应用通知不可用时的降级链） |
 | `PeerPinNotice` | 服务 | 自动链路 PIN 拒收提示（10 分钟窗口节流） |
@@ -1211,3 +1211,18 @@ netstack、徽章/开关行/SaveButton 落 ui/pages；i18n 键随三文件齐平
 |---|---|---|
 | `onPolicyAdmission` / `setOnPolicyAdmission` | app · HTTPTransferServer 回调/方法 | PIN 前策略裁决回调（入参 `TransferRequest`，返回 `IncomingAdmission`；Web share 路径不经） |
 | `policyAdmission(_:)` | app · main.swift 方法 | PIN 前裁决接线（verdict + 拒绝反馈副作用） |
+## 策略拒绝原因反馈批命名（Windows 域）
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `TransferDeclineReason` | Windows Core 公开枚举 | 策略拒绝原因（`Unspecified` / `Untrusted` / `ReceivingOff`）与线上值互转（发出经 `TransferDeclineReasons.ToWireValue`，解析经 `Parse` 宽容口径） |
+| `X-AirLane-Decline-Reason` | 协议扩展头 | 策略自动拒绝的 prepare-upload 403 携带的原因标记（取值 `untrusted` / `receiving-off`；只此路径发出，其余 403/401/408 不带） |
+| `TransferDeclineReasons` | Windows Core 内部静态类 | 头名与两枚线上值单源＋互转纯函数（`HeaderName` / `ToWireValue` / `Parse`） |
+| `ReceivePolicyRejectionNotifier`（承接 `TrustedOnlyRejectionNotifier`） | Windows App 服务 | 策略拒收提示器：每（归一化指纹, 原因）10 分钟窗一次，Transfers 分类门控，通知带处置动作钮 |
+| `IsPolicyRejection` | Windows App 纯函数 | 拒收提示判据：门卫 `Reject` 且访问模式 ∈ {TrustedOnly, Off} |
+| `ReceiveAccessPolicy.DeclineReason` | Windows App 纯函数 | Reject 裁决的拒绝原因映射（`Off→ReceivingOff`，其余 `Reject→Untrusted`；403 头与提示器单源） |
+| `TransferPresentation.DeclineShortCode` | Windows App 纯函数 | 拒绝原因→失败短码单源（`declined` / `declined-untrusted` / `declined-receiving-off`；批次首因/逐台清单/历史行/操作日志四消费点统一取值） |
+| `SendDeclined` / `SendDeclinedUntrusted` / `SendDeclinedReceivingOff` | Windows i18n 键（六目录） | 发送端被拒文案（通用/对方仅受信任/对方关接收；`{device}` 占位） |
+| `ReceivingOffRejectionTitle` / `ReceivingOffRejectionMessage` | Windows i18n 键（六目录） | 接收端 off 档拒收提示标题/正文（`{device}` 占位） |
+| `EnableReceivingAction` | Windows i18n 键（六目录） | 拒收通知「开启接收」处置钮文案（直切 Ask 档） |
+| `OpenSettingsAction` | Windows i18n 键（六目录） | 拒收通知「打开设置」处置钮文案（主窗导航设置页；信任钮文案复用既有 `TrustAction`） |

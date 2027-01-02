@@ -238,6 +238,8 @@
   <data name="Share" xml:space="preserve"><value>Compartir</value></data>
   <data name="TrustDevicePrompt" xml:space="preserve"><value>Confiar en este dispositivo</value></data>
   <data name="TrustAction" xml:space="preserve"><value>Confiar en este dispositivo</value></data>
+  <data name="EnableReceivingAction" xml:space="preserve"><value>Activar la recepción</value></data>
+  <data name="OpenSettingsAction" xml:space="preserve"><value>Abrir configuración</value></data>
   <data name="RemoveDeviceAction" xml:space="preserve"><value>Quitar el dispositivo</value></data>
   <data name="RemoveDeviceConfirmTitle" xml:space="preserve"><value>Quitar el dispositivo</value></data>
   <data name="RemoveDeviceConfirmBody" xml:space="preserve"><value>¿Quitar «{device}»? Desaparecerá de la lista y volverá a aparecer cuando se detecte de nuevo.</value></data>
@@ -246,6 +248,8 @@
   <data name="RemoveTrustConfirmBody" xml:space="preserve"><value>Al quitar la confianza de «{device}», dejará de considerarse de confianza automáticamente. Su PIN recordado se conservará y podrá gestionarse en la configuración, en «Dispositivos con PIN recordado».</value></data>
   <data name="TrustedOnlyRejectionTitle" xml:space="preserve"><value>Transferencia rechazada</value></data>
   <data name="TrustedOnlyRejectionMessage" xml:space="preserve"><value>«{device}» no está en la lista de dispositivos de confianza; la transferencia fue rechazada. Añádelo como confiable desde su página de detalles.</value></data>
+  <data name="ReceivingOffRejectionTitle" xml:space="preserve"><value>Transferencia bloqueada</value></data>
+  <data name="ReceivingOffRejectionMessage" xml:space="preserve"><value>"{device}" intentó enviarte archivos, pero la recepción está desactivada en este dispositivo. Actívala en Configuración para recibir transferencias.</value></data>
   <data name="Undo" xml:space="preserve"><value>Deshacer</value></data>
   <data name="Redo" xml:space="preserve"><value>Rehacer</value></data>
   <data name="ShareFileFailed" xml:space="preserve"><value>No se pudo compartir este archivo con Windows</value></data>
@@ -558,6 +562,10 @@
   <data name="TransferQueued" xml:space="preserve"><value>En cola</value></data>
   <data name="TransferComplete" xml:space="preserve"><value>Transferencia completada</value></data>
   <data name="TransferFailed" xml:space="preserve"><value>Error de transferencia</value></data>
+  <data name="SendDeclined" xml:space="preserve"><value>“{device}” rechazó la transferencia.</value></data>
+  <data name="SendDeclinedUntrusted" xml:space="preserve"><value>“{device}” solo acepta transferencias de dispositivos de confianza. Pide a su propietario que añada este dispositivo a la lista de confianza y vuelve a enviar.</value></data>
+  <data name="SendDeclinedReceivingOff" xml:space="preserve"><value>La recepción está desactivada en "{device}". Pide a su propietario que la active y vuelve a enviar.</value></data>
+  <data name="TransferPeerBusy" xml:space="preserve"><value>El otro dispositivo está ocupado; inténtalo más tarde</value></data>
   <data name="TransferPreparing" xml:space="preserve"><value>Preparando</value></data>
   <data name="TransferTransferring" xml:space="preserve"><value>Transfiriendo</value></data>
   <data name="TransferWaiting" xml:space="preserve"><value>Esperando aceptación</value></data>

@@ -635,7 +635,7 @@ static class SendTransferHooks
                             .. outcome.Failures.Select(failure => new OutgoingBatchSummaryRow(
                                 failure.DisplayName,
                                 failure.Fingerprint,
-                                BatchFirstFailureText(t, failure.FailureCode) ?? failure.FailureCode))
+                                BatchFirstFailureText(t, failure.FailureCode, failure.DisplayName) ?? failure.FailureCode))
                         ],
                         (string[])[.. batch.Where(static item => !string.IsNullOrWhiteSpace(item.LocalPath))
                             .Select(static item => item.LocalPath!)]);

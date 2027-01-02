@@ -73,7 +73,10 @@ internal sealed class V2HttpClient(DeviceIdentity identity, LocalSendOptions opt
         if (response.StatusCode == HttpStatusCode.Conflict)
             throw new PeerBusyException();
         if (response.StatusCode == HttpStatusCode.Forbidden)
-            throw new TransferDeclinedException();
+            throw new TransferDeclinedException(TransferDeclineReasons.Parse(
+                response.Headers.TryGetValues(TransferDeclineReasons.HeaderName, out var values)
+                    ? values.FirstOrDefault()
+                    : null));
         if (response.StatusCode == HttpStatusCode.NoContent)
             return null;
         response.EnsureSuccessStatusCode();

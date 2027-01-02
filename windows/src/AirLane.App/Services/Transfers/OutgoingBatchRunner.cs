@@ -1,19 +1,20 @@
 using AirLane.Models;
 using LocalSendDotNet;
+using static AirLane.Services.Transfers.TransferPresentation;
 
 namespace AirLane.Services.Transfers;
 
 /// <summary>批次失败明细行（对齐 Mac SendBatchFailure 三字段形态）：重试入口的持久化输入。</summary>
 /// <param name="DisplayName">失败设备别名（行呈现）。</param>
 /// <param name="Fingerprint">失败设备指纹（共享重发的对端解析键）。</param>
-/// <param name="FailureCode">失败短码（pin / pin-rejected / rate-limited / peer-busy / declined / cancelled / failed=消息正文）。</param>
+/// <param name="FailureCode">失败短码（pin / pin-rejected / rate-limited / peer-busy / declined 族（-untrusted / -receiving-off）/ cancelled / failed=消息正文）。</param>
 sealed record OutgoingBatchFailure(
     string DisplayName,
     string Fingerprint,
     string FailureCode);
 
 /// <summary>多目标批次终态汇总（三态对齐 macOS SendBatchSummary：全成/部分成功/全败 + 失败全清单）。</summary>
-/// <param name="FirstError">失败首因短码：pin / pin-rejected（保存的 PIN 被拒）/ rate-limited / failed，或已本地化的消息正文。</param>
+/// <param name="FirstError">失败首因短码：pin / pin-rejected（保存的 PIN 被拒）/ rate-limited / declined / declined-untrusted / declined-receiving-off（拒绝原因族）/ failed，或已本地化的消息正文。</param>
 /// <param name="PinRejectedFingerprint">首因为 pin-rejected 时的对端指纹（引导文案的库存 PIN 判定与 {device} 槽位）。</param>
 /// <param name="PinRejectedAlias">首因为 pin-rejected 时的对端别名。</param>
 /// <param name="FailedTargets">失败全清单（逐台 displayName/fingerprint/failureCode——完整清单在发送页汇总区，通知正文只显前 3 台+「等 N 台」；null=空清单）。</param>
@@ -105,6 +106,7 @@ static class OutgoingBatchRunner
                     devices[index].Alias),
                 OutgoingTransferResult.PinRequired => ("pin", null, null),
                 OutgoingTransferResult.RateLimited => ("rate-limited", null, null),
+                OutgoingTransferResult.Declined declined => (DeclineShortCode(declined.Reason), null, null),
                 OutgoingTransferResult.Failed failed => (failed.Failure.Message, null, null),
                 _ => ("failed", null, null),
             };
@@ -115,8 +117,9 @@ static class OutgoingBatchRunner
 
     /// <summary>
     /// 逐台失败短码（全清单形态）：与首因同族，另补批次语境成员——
-    /// peer-busy/declined 与批内取消（cancelled）。Failed 用消息正文
-    /// （组装时已本地化，与 FirstError 同约定）。
+    /// peer-busy/declined 族与批内取消（cancelled）。declined 族经
+    /// <see cref="TransferPresentation.DeclineShortCode"/> 单源取值；Failed 用
+    /// 消息正文（组装时已本地化，与 FirstError 同约定）。
     /// </summary>
     internal static string FailureCode(OutgoingTransferResult result) => result switch
     {
@@ -124,7 +127,7 @@ static class OutgoingBatchRunner
         OutgoingTransferResult.PinRequired => "pin",
         OutgoingTransferResult.RateLimited => "rate-limited",
         OutgoingTransferResult.PeerBusy => "peer-busy",
-        OutgoingTransferResult.Declined => "declined",
+        OutgoingTransferResult.Declined declined => DeclineShortCode(declined.Reason),
         OutgoingTransferResult.Cancelled => "cancelled",
         OutgoingTransferResult.Failed failed => failed.Failure.Message,
         _ => "failed",

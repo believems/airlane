@@ -22,7 +22,7 @@ sealed record OutgoingHistoryEntry(
     long TotalBytes,
     DateTimeOffset SentAt) : IHistoryEntry
 {
-    /// <summary>失败短码（null=成功）：pin / pin-rejected / rate-limited / peer-busy / declined / failed。</summary>
+    /// <summary>失败短码（null=成功）：pin / pin-rejected / rate-limited / peer-busy / declined 族（-untrusted / -receiving-off）/ failed。</summary>
     public string? FailureCode { get; init; }
 
     /// <summary>失败消息正文（Failed 终态的本地化原因，发送行失败线展示用）。</summary>

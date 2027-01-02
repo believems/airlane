@@ -1,3 +1,5 @@
+using LocalSendDotNet;
+
 namespace AirLane.Models;
 
 sealed record TransferredContentItem(
@@ -27,7 +29,7 @@ union OutgoingTransferResult(
 
     public sealed record PeerBusy(Guid TransferId);
 
-    public sealed record Declined(Guid TransferId);
+    public sealed record Declined(Guid TransferId, TransferDeclineReason Reason);
 
     public sealed record Failed(
         Guid TransferId,

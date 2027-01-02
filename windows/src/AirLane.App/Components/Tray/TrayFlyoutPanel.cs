@@ -692,8 +692,10 @@ sealed class TrayFlyoutPanel : Component<TrayFlyoutPanelProps>
                         OutgoingTransferResult.Cancelled => new TrayDropStatus.Information(
                             t.Message(new("App", "TransferCancelled"))),
                         OutgoingTransferResult.Failed failed => new TrayDropStatus.Error(failed.Failure.Message),
-                        OutgoingTransferResult.PeerBusy or OutgoingTransferResult.Declined => new TrayDropStatus.Error(
-                            t.Message(new("App", "TransferFailed"))),
+                        OutgoingTransferResult.PeerBusy => new TrayDropStatus.Error(
+                            t.Message(new("App", "TransferPeerBusy"))),
+                        OutgoingTransferResult.Declined declined => new TrayDropStatus.Error(
+                            TransferPresentation.DeclinedMessage(t, declined.Reason, device.Alias)),
                     };
                     setDropStatus(status);
                     if (result is OutgoingTransferResult.PinRequired required)

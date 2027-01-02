@@ -28,6 +28,12 @@ internal static class OutcomeAssertions
         _ => throw new AssertFailedException($"Expected failed send outcome, got {outcome.GetType().Name}."),
     };
 
+    public static SendOutcome.Declined RequireDeclined(this SendOutcome outcome) => outcome switch
+    {
+        SendOutcome.Declined declined => declined,
+        _ => throw new AssertFailedException($"Expected declined send outcome, got {outcome.GetType().Name}."),
+    };
+
     public static ReceiveOutcome.Completed RequireCompleted(this ReceiveOutcome outcome) => outcome switch
     {
         ReceiveOutcome.Completed completed => completed,

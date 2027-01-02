@@ -3,7 +3,11 @@ using LocalSendDotNet.Protocol.V2;
 
 namespace LocalSendDotNet;
 
-internal sealed record IncomingDecision(bool Accepted, AcceptTransferOptions? Options);
+/// <summary>待决请求的宿主裁决；DeclineReason 仅在策略自动拒绝时非 Unspecified（手点拒绝不带原因头）。</summary>
+internal sealed record IncomingDecision(
+    bool Accepted,
+    AcceptTransferOptions? Options,
+    TransferDeclineReason DeclineReason = TransferDeclineReason.Unspecified);
 
 internal sealed class IncomingSession
 {

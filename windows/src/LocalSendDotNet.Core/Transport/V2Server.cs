@@ -18,7 +18,12 @@ using Microsoft.Extensions.Logging;
 
 namespace LocalSendDotNet;
 
-internal sealed record PrepareOutcome(HttpStatusCode StatusCode, PrepareUploadResponseDto? Response = null, string? Message = null);
+/// <summary>prepare 裁决结果；DeclineReason 仅在策略自动拒绝（403）时非 Unspecified（写出原因头）。</summary>
+internal sealed record PrepareOutcome(
+    HttpStatusCode StatusCode,
+    PrepareUploadResponseDto? Response = null,
+    string? Message = null,
+    TransferDeclineReason DeclineReason = TransferDeclineReason.Unspecified);
 
 internal sealed class V2Server(
     LocalSendOptions options,
@@ -283,6 +288,11 @@ internal sealed class V2Server(
 
         var outcome = await onPrepare(payload, remote, certFingerprint, false, true, context.RequestAborted).ConfigureAwait(false);
         context.Response.StatusCode = (int)outcome.StatusCode;
+        // 策略自动拒绝的原因头（AirLane 扩展，官方对端按 HTTP 语义忽略未知头）：
+        // 只在 prepare 拒绝终态且原因非 Unspecified 时写出；指纹不匹配 403、PIN 401、
+        // 决策超时 408 与手点拒绝均不带（对应路径不经 onPrepare 或携带 Unspecified）。
+        if (outcome.DeclineReason != TransferDeclineReason.Unspecified)
+            context.Response.Headers[TransferDeclineReasons.HeaderName] = TransferDeclineReasons.ToWireValue(outcome.DeclineReason);
         if (outcome.Response is not null)
             await context.Response.WriteAsJsonAsync(outcome.Response, V2JsonContext.Default.PrepareUploadResponseDto, contentType: null, context.RequestAborted).ConfigureAwait(false);
         else if (outcome.Message is not null)
@@ -298,6 +308,9 @@ internal sealed class V2Server(
             return;
         }
         var status = await onUpload(sessionId.ToString(), fileId.ToString(), token.ToString(), RemoteAddress(context), context.Request.Body, context.Request.ContentLength, context.RequestAborted).ConfigureAwait(false);
+        // 上传令牌 403 结构性不携带 X-AirLane-Decline-Reason：原因头只在
+        // PrepareUploadAsync 的 PrepareOutcome 写出（策略拒绝只发生在 prepare
+        // 裁决；上传阶段的 403 是凭证校验，无策略语义）。
         context.Response.StatusCode = (int)status;
     }
 

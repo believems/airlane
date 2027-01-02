@@ -192,8 +192,43 @@ static class ShellActivationHooks
                 HandleIncomingNotificationAsync("incoming-decline", requestId),
             AppNotificationActivation.OpenFile(var path) => Task.FromResult(ShellLauncher.Open(path)),
             AppNotificationActivation.ShowInFolder(var path) => Task.FromResult(ShellLauncher.Reveal(path)),
+            AppNotificationActivation.TrustDevice(var fingerprint, var alias) =>
+                Task.FromResult(TrustDeviceFromRejectionNotice(fingerprint, alias)),
+            AppNotificationActivation.EnableReceiving =>
+                Task.FromResult(EnableReceivingFromRejectionNotice()),
+            AppNotificationActivation.OpenSettings => OpenSettingsFromNotice(),
             AppNotificationActivation.Open => RestoreNotificationWindow(),
         };
+
+        bool TrustDeviceFromRejectionNotice(string fingerprint, string alias)
+        {
+            // 拒收通知「信任该设备」处置：复用既有信任写入路径（设备详情/确认卡
+            // 同源 TrustedDeviceStore.Trust；空别名回退指纹是 Trust 内建口径）。
+            // 信任即全局生效（接收门每请求实时查信任库），无需还原窗口。
+            TrustedDeviceStore.Trust(new TrustedDevice(fingerprint, alias));
+            AppDiagnostics.LogOperation("Device trusted from a policy rejection notice.");
+            return true;
+        }
+
+        bool EnableReceivingFromRejectionNotice()
+        {
+            // 拒收通知「开启接收」处置：Off 档直切 Ask（逐次确认档；无「上次
+            // 模式」持久化记录，按合同定档取默认确认语义，不新增设置项）。
+            // 接收门每请求实时读设置，即改即生效。已知边界：直写
+            // AppSettingsStore 不经壳层 settings reducer——设置页若正开着，其
+            // 分段控件不会即时回跳，重新进入设置页后显示新值（与 CLI
+            // receive-access set 同形态）。
+            AppSettingsStore.Save(AppSettingsStore.Load() with { ReceiveAccess = ReceiveAccessMode.Ask });
+            AppDiagnostics.LogOperation("Receiving re-enabled from a policy rejection notice.");
+            return true;
+        }
+
+        Task OpenSettingsFromNotice()
+        {
+            navigation.Navigate(AppRoute.Settings);
+            restoreWindow();
+            return Task.CompletedTask;
+        }
 
         async Task HandleIncomingNotificationAsync(string action, Guid requestId)
         {

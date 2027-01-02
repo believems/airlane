@@ -35,7 +35,9 @@ public union SendOutcome(
 
     /// <summary>The peer declined the outgoing offer.</summary>
     /// <param name="TransferId">The transfer identifier.</param>
-    public sealed record Declined(Guid TransferId);
+    /// <param name="Reason">Why the peer declined; <see cref="TransferDeclineReason.Unspecified"/>
+    /// when the peer did not attach the decline-reason header (official LocalSend peers, manual rejections).</param>
+    public sealed record Declined(Guid TransferId, TransferDeclineReason Reason);
 
     /// <summary>The transfer failed after zero or more items were sent.</summary>
     /// <param name="TransferId">The transfer identifier.</param>

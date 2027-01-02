@@ -80,6 +80,25 @@ public sealed class OutgoingBatchRunnerTests
     }
 
     [TestMethod]
+    public async Task DeclinedTargetsCarryTheReasonShortCodeForFirstErrorAndFailureList()
+    {
+        // 拒绝原因短码单源汇合点：批次首因与逐台失败清单同经
+        // DeclineShortCode 取值（declined-untrusted 等，区别于通用 declined）。
+        var declined = Device("FP-D", "Delta");
+        var devices = (LocalSendDevice[])[declined];
+
+        var outcome = await OutgoingBatchRunner.RunAsync(
+            devices,
+            _ => Task.FromResult<OutgoingTransferResult>(
+                new OutgoingTransferResult.Declined(Guid.NewGuid(), TransferDeclineReason.Untrusted)),
+            exception => exception.Message);
+
+        Assert.AreEqual("declined-untrusted", outcome.FirstError, "批次首因短码带拒绝原因。");
+        var failure = Assert.ContainsSingle(outcome.Failures);
+        Assert.AreEqual("declined-untrusted", failure.FailureCode, "逐台失败清单短码带拒绝原因。");
+    }
+
+    [TestMethod]
     public void BatchFailureBodyTruncatesAtThreeDevicesAndCountsTheRest()
     {
         var failures = (OutgoingBatchFailure[])

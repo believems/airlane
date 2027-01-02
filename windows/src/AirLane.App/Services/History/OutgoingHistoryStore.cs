@@ -87,7 +87,9 @@ static class OutgoingHistoryStore
     /// <summary>
     /// 终态→条目映射（纯函数，单测锚点）：取消终态返回 null（不入史）；
     /// 失败短码与批次全清单同族（pin / pin-rejected / rate-limited /
-    /// peer-busy / declined / failed+消息正文）；文件集带源路径（重发输入，
+    /// peer-busy / declined 族（-untrusted / -receiving-off，经
+    /// TransferPresentation.DeclineShortCode 单源）/ failed+消息正文）；
+    /// 文件集带源路径（重发输入，
     /// <paramref name="sourcePaths"/> 按位补流式项），纯文本会话文件集空、
     /// 正文入 PreviewText。
     /// </summary>
@@ -126,7 +128,7 @@ static class OutgoingHistoryStore
             OutgoingTransferResult.PinRequired => ("pin", (string?)null),
             OutgoingTransferResult.RateLimited => ("rate-limited", (string?)null),
             OutgoingTransferResult.PeerBusy => ("peer-busy", (string?)null),
-            OutgoingTransferResult.Declined => ("declined", (string?)null),
+            OutgoingTransferResult.Declined declined => (AirLane.Services.Transfers.TransferPresentation.DeclineShortCode(declined.Reason), (string?)null),
             OutgoingTransferResult.Failed failed => ("failed", failed.Failure.Message),
             _ => throw new InvalidOperationException($"Unknown outgoing terminal result: {result}."),
         };

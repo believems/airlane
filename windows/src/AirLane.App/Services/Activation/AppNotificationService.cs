@@ -1,3 +1,4 @@
+using LocalSendDotNet;
 using Microsoft.Extensions.Logging;
 using Microsoft.Windows.AppNotifications;
 using Microsoft.Windows.AppNotifications.Builder;
@@ -9,7 +10,10 @@ union AppNotificationActivation(
     AppNotificationActivation.IncomingAccept,
     AppNotificationActivation.IncomingDecline,
     AppNotificationActivation.OpenFile,
-    AppNotificationActivation.ShowInFolder)
+    AppNotificationActivation.ShowInFolder,
+    AppNotificationActivation.TrustDevice,
+    AppNotificationActivation.EnableReceiving,
+    AppNotificationActivation.OpenSettings)
 {
     public sealed record Open;
 
@@ -20,6 +24,15 @@ union AppNotificationActivation(
     public sealed record OpenFile(string Path);
 
     public sealed record ShowInFolder(string Path);
+
+    /// <summary>策略拒收通知的「信任该设备」处置：指纹经通知参数回传（信任写入走 TrustedDeviceStore）。</summary>
+    public sealed record TrustDevice(string Fingerprint, string Alias);
+
+    /// <summary>策略拒收通知的「开启接收」处置：接收档切回 Ask。</summary>
+    public sealed record EnableReceiving;
+
+    /// <summary>「打开设置」处置：主窗导航设置页。</summary>
+    public sealed record OpenSettings;
 }
 
 static class AppNotificationService
@@ -208,6 +221,78 @@ static class AppNotificationService
                 .AddArgument("requestId", requestIdText)));
     }
 
+    /// <summary>
+    /// 策略拒收通知是否给「信任该设备」钮：untrusted 原因且携带可用发送方
+    /// 指纹（空指纹无可信任对象，只留「打开设置」）。按钮形态判据的纯函数
+    /// （通知装配与路由测试共用）。
+    /// </summary>
+    internal static bool OffersTrustAction(TransferDeclineReason reason, string? fingerprint) =>
+        reason == TransferDeclineReason.Untrusted && !string.IsNullOrWhiteSpace(fingerprint);
+
+    /// <summary>
+    /// 策略拒收提示（带处置动作钮，接收访问策略两档的拒收告知）：
+    /// untrusted → 「信任该设备」＋「打开设置」（指纹为空时仅「打开设置」）；
+    /// receiving-off → 「开启接收」＋「打开设置」。默认点击＝还原主窗（与
+    /// 通用通知一致）；气泡降级无内联钮（处置仍可在设置页完成）。原因未
+    /// 指明（非策略路径）不出现——防御性退化为通用通知形态。
+    /// </summary>
+    public static bool ShowPolicyRejection(
+        string title,
+        string message,
+        string kind,
+        TransferDeclineReason reason,
+        string? fingerprint,
+        string deviceAlias,
+        string trustText,
+        string enableReceivingText,
+        string openSettingsText)
+    {
+        var sink = ShowSink;
+        if (sink is not null)
+        {
+            sink.Invoke(title, message, kind);
+            return true;
+        }
+
+        if (FallbackToBalloonTips)
+            return BalloonTipService.TryShow(title, message);
+
+        if (reason is not (TransferDeclineReason.Untrusted or TransferDeclineReason.ReceivingOff))
+            return TryShow(title, message, kind);
+
+        var trustable = OffersTrustAction(reason, fingerprint);
+        var builder = new AppNotificationBuilder()
+            .AddText(title)
+            .AddText(message)
+            .AddArgument("action", "open")
+            .AddArgument("kind", kind);
+        if (reason == TransferDeclineReason.Untrusted)
+        {
+            if (trustable)
+            {
+                var fingerprintText = fingerprint!.Trim();
+                builder.AddArgument("fingerprint", fingerprintText)
+                    .AddArgument("alias", deviceAlias)
+                    .AddButton(new AppNotificationButton(trustText)
+                        .AddArgument("action", "policy-trust-device")
+                        .AddArgument("kind", kind)
+                        .AddArgument("fingerprint", fingerprintText)
+                        .AddArgument("alias", deviceAlias));
+            }
+        }
+        else
+        {
+            builder.AddButton(new AppNotificationButton(enableReceivingText)
+                .AddArgument("action", "policy-enable-receiving")
+                .AddArgument("kind", kind));
+        }
+
+        builder.AddButton(new AppNotificationButton(openSettingsText)
+            .AddArgument("action", "open-settings")
+            .AddArgument("kind", kind));
+        return TryShowCore(builder);
+    }
+
     public static bool ShowTransferComplete(
         string title,
         string message,
@@ -367,22 +452,7 @@ static class AppNotificationService
         AppNotificationActivatedEventArgs args)
     {
         EventHandler? activated;
-        var arguments = args.Arguments;
-        arguments.TryGetValue("action", out var action);
-        arguments.TryGetValue("requestId", out var requestIdText);
-        arguments.TryGetValue("path", out var path);
-        AppNotificationActivation activation = action switch
-        {
-            "incoming-accept" when Guid.TryParse(requestIdText, out var requestId) =>
-                new AppNotificationActivation.IncomingAccept(requestId),
-            "incoming-decline" when Guid.TryParse(requestIdText, out var requestId) =>
-                new AppNotificationActivation.IncomingDecline(requestId),
-            "open-file" when !string.IsNullOrWhiteSpace(path) =>
-                new AppNotificationActivation.OpenFile(path),
-            "show-in-folder" when !string.IsNullOrWhiteSpace(path) =>
-                new AppNotificationActivation.ShowInFolder(path),
-            _ => new AppNotificationActivation.Open(),
-        };
+        var activation = ParseActivation(args.Arguments);
         lock (Gate)
         {
             PendingActivations.Enqueue(activation);
@@ -392,6 +462,37 @@ static class AppNotificationService
         }
 
         activated?.Invoke(null, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// 通知参数到激活语义的路由（纯函数，测试锚点）：按钮与默认点击的
+    /// AddArgument 集合在此收口——未知 action、缺必带参数（requestId/path/
+    /// fingerprint）一律退化为 Open（还原主窗），不产生半吊生载荷。
+    /// </summary>
+    internal static AppNotificationActivation ParseActivation(
+        IDictionary<string, string> arguments)
+    {
+        arguments.TryGetValue("action", out var action);
+        arguments.TryGetValue("requestId", out var requestIdText);
+        arguments.TryGetValue("path", out var path);
+        arguments.TryGetValue("fingerprint", out var fingerprint);
+        arguments.TryGetValue("alias", out var alias);
+        return action switch
+        {
+            "incoming-accept" when Guid.TryParse(requestIdText, out var requestId) =>
+                new AppNotificationActivation.IncomingAccept(requestId),
+            "incoming-decline" when Guid.TryParse(requestIdText, out var requestId) =>
+                new AppNotificationActivation.IncomingDecline(requestId),
+            "open-file" when !string.IsNullOrWhiteSpace(path) =>
+                new AppNotificationActivation.OpenFile(path),
+            "show-in-folder" when !string.IsNullOrWhiteSpace(path) =>
+                new AppNotificationActivation.ShowInFolder(path),
+            "policy-trust-device" when !string.IsNullOrWhiteSpace(fingerprint) =>
+                new AppNotificationActivation.TrustDevice(fingerprint, alias ?? string.Empty),
+            "policy-enable-receiving" => new AppNotificationActivation.EnableReceiving(),
+            "open-settings" => new AppNotificationActivation.OpenSettings(),
+            _ => new AppNotificationActivation.Open(),
+        };
     }
 
     private static void UnregisterCore()

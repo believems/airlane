@@ -17,7 +17,7 @@ static class CoreTransferOutcomeMapper
             required.InvalidPin),
         SendOutcome.RateLimited limited => new OutgoingTransferResult.RateLimited(limited.TransferId),
         SendOutcome.PeerBusy busy => new OutgoingTransferResult.PeerBusy(busy.TransferId),
-        SendOutcome.Declined declined => new OutgoingTransferResult.Declined(declined.TransferId),
+        SendOutcome.Declined declined => new OutgoingTransferResult.Declined(declined.TransferId, declined.Reason),
         SendOutcome.Failed failed => new OutgoingTransferResult.Failed(
             failed.TransferId,
             MapItems(failed.Items),

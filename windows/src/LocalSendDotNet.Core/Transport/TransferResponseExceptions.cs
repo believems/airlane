@@ -14,8 +14,17 @@ internal sealed class RateLimitedException()
 internal sealed class PeerBusyException()
     : LocalSendException(CoreText.TransferBusy);
 
-internal sealed class TransferDeclinedException()
-    : LocalSendException(CoreText.TransferDeclined);
+/// <summary>
+/// prepare-upload 403 的对端拒绝。分类靠类型不靠消息文本（沿用
+/// <see cref="IncomingContentException.Code"/> 的既有纪律）；<see cref="Reason"/>
+/// 是 403 扩展头的解析结果（无头/未知值＝Unspecified，走通用拒绝文案）。
+/// </summary>
+internal sealed class TransferDeclinedException(TransferDeclineReason reason)
+    : LocalSendException(CoreText.TransferDeclined)
+{
+    /// <summary>对端拒绝的原因；Unspecified＝对端未指明（官方 LocalSend 或手点拒绝）。</summary>
+    public TransferDeclineReason Reason { get; } = reason;
+}
 
 // Classification must survive translating the human-readable exception message.
 internal sealed class IncomingContentException(string code, string message) : LocalSendException(message)

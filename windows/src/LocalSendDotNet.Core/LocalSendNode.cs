@@ -560,9 +560,9 @@ public sealed class LocalSendNode : IAsyncDisposable
         {
             return new SendOutcome.PeerBusy(transferId);
         }
-        catch (TransferDeclinedException)
+        catch (TransferDeclinedException exception)
         {
-            return new SendOutcome.Declined(transferId);
+            return new SendOutcome.Declined(transferId, exception.Reason);
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested)
         {
@@ -647,13 +647,19 @@ public sealed class LocalSendNode : IAsyncDisposable
     /// <summary>Declines a pending incoming offer.</summary>
     /// <param name="requestId">The incoming request identifier.</param>
     /// <param name="cancellationToken">Cancels the local operation before the decision is applied.</param>
-    public Task DeclineAsync(Guid requestId, CancellationToken cancellationToken = default)
+    /// <param name="declineReason">Why the offer is declined; policy auto-rejections carry
+    /// <see cref="TransferDeclineReason.Untrusted"/> or <see cref="TransferDeclineReason.ReceivingOff"/>
+    /// (surfaced on the 403 response header), manual rejections leave it unspecified.</param>
+    public Task DeclineAsync(
+        Guid requestId,
+        CancellationToken cancellationToken = default,
+        TransferDeclineReason declineReason = TransferDeclineReason.Unspecified)
     {
         EnsureStarted();
         cancellationToken.ThrowIfCancellationRequested();
         if (!_pending.TryGetValue(requestId, out var session))
             throw new IncomingRequestMissingException(CoreText.RequestMissing);
-        session.Decision.TrySetResult(new(false, null));
+        session.Decision.TrySetResult(new(false, null, declineReason));
         return Task.CompletedTask;
     }
 
@@ -896,7 +902,7 @@ public sealed class LocalSendNode : IAsyncDisposable
         {
             _transferSlots.Release();
             session.Completion.TrySetResult(new ReceiveOutcome.Cancelled(transferId, []));
-            return new(HttpStatusCode.Forbidden, Message: CoreText.TransferDeclined);
+            return new(HttpStatusCode.Forbidden, Message: CoreText.TransferDeclined, DeclineReason: decision.DeclineReason);
         }
 
         var selected = decision.Options!.AcceptedItemIds is null

@@ -1,3 +1,5 @@
+using LocalSendDotNet;
+
 namespace AirLane.Services.Transfers;
 
 enum ReceiveAccessDecision
@@ -28,4 +30,9 @@ static class ReceiveAccessPolicy
         ReceiveAccessMode.FullAccess => ReceiveAccessDecision.Allow,
         _ => throw new InvalidOperationException($"Unknown receive access mode: {access}"),
     };
+
+    /// <summary>Reject 裁决的拒绝原因映射（403 扩展头与提示器的单源）：Off→ReceivingOff，其余 Reject 形态→Untrusted。</summary>
+    public static TransferDeclineReason DeclineReason(ReceiveAccessMode mode) => mode == ReceiveAccessMode.Off
+        ? TransferDeclineReason.ReceivingOff
+        : TransferDeclineReason.Untrusted;
 }

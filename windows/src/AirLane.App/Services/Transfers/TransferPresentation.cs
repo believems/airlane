@@ -75,6 +75,28 @@ static class TransferPresentation
         ? $"{FormatBytes(bytesTransferred)} / {FormatBytes(totalBytes)}"
         : FormatBytes(bytesTransferred);
 
+    /// <summary>
+    /// 拒绝原因→失败短码（单源）：declined（通用）/ declined-untrusted /
+    /// declined-receiving-off。批次首因（OutgoingBatchRunner）、逐台失败清单、
+    /// 历史行（OutgoingHistoryStore）与外发终态操作日志（OutgoingTransferService）
+    /// 四消费点统一取值；短码→文案键的映射只在 <see cref="BatchFirstFailureText"/>。
+    /// </summary>
+    public static string DeclineShortCode(TransferDeclineReason reason) => reason switch
+    {
+        TransferDeclineReason.Untrusted => "declined-untrusted",
+        TransferDeclineReason.ReceivingOff => "declined-receiving-off",
+        _ => "declined",
+    };
+
+    /// <summary>
+    /// 被拒终态文案（{device} 占位按目标别名填充）：untrusted 引导先被信任、
+    /// receiving-off 引导对端开启接收、未指明走通用拒绝（官方对端/手点拒绝）。
+    /// 原因→短码→文案键的映射单源于 <see cref="BatchFirstFailureText"/>（本
+    /// 函数只做转发）。
+    /// </summary>
+    public static string DeclinedMessage(IntlAccessor t, TransferDeclineReason reason, string deviceAlias) =>
+        BatchFirstFailureText(t, DeclineShortCode(reason), deviceAlias) ?? string.Empty;
+
     public static SendTransferStatus ResultState(
         IntlAccessor t,
         OutgoingTransferResult result,
@@ -105,29 +127,52 @@ static class TransferPresentation
             OutgoingTransferResult.RateLimited => new SendTransferStatus(
                 TransferState.Failed, deviceAlias, 0, requestedBytes,
                 t.Message(new("App", "RateLimited")), IsError: true),
-            OutgoingTransferResult.PinRequired or OutgoingTransferResult.PeerBusy or OutgoingTransferResult.Declined => new SendTransferStatus(
+            OutgoingTransferResult.PinRequired => new SendTransferStatus(
                 TransferState.Failed,
                 deviceAlias,
                 0,
                 requestedBytes,
-                t.Message(new("App", "TransferFailed")),
+                t.Message(new("App", "TargetRequiresPin")),
+                IsError: true),
+            OutgoingTransferResult.PeerBusy => new SendTransferStatus(
+                TransferState.Failed,
+                deviceAlias,
+                0,
+                requestedBytes,
+                t.Message(new("App", "TransferPeerBusy")),
+                IsError: true),
+            OutgoingTransferResult.Declined declined => new SendTransferStatus(
+                TransferState.Failed,
+                deviceAlias,
+                0,
+                requestedBytes,
+                DeclinedMessage(t, declined.Reason, deviceAlias),
                 IsError: true),
         };
 
     /// <summary>
     /// 批次失败首因/明细行呈现：短码（pin / pin-rejected / rate-limited /
-    /// peer-busy / declined / cancelled / failed）本地化，消息正文（执行
-    /// 异常、gate 超时等组装时已本地化的文本）原样返回。pin-rejected 区别
-    /// 于 pin 用被拒文案（携带的 PIN 被对端否定，非「要求 PIN」），保存的
-    /// PIN 被拒的引导文案由调用方按短码另行追加。
+    /// peer-busy / declined（-untrusted / -receiving-off）/ cancelled / failed）
+    /// 本地化，消息正文（执行异常、gate 超时等组装时已本地化的文本）原样返回。
+    /// peer-busy 与 declined 族各用对端正忙 / 对端拒绝文案（与
+    /// <see cref="ResultState"/> 终态文案同键，与 failed 的通用失败文案区分）；
+    /// declined 族三键均带 {device} 占位（拒绝原因总关联具体对端），
+    /// <paramref name="deviceAlias"/> 为该行对端别名；pin-rejected 区别于 pin
+    /// 用被拒文案（携带的 PIN 被对端否定，非「要求 PIN」），保存的 PIN 被拒的
+    /// 引导文案由调用方按短码另行追加。短码→文案键的映射唯此维护
+    /// （历史行经 <see cref="OutgoingFailureText"/> 自动同源）。
     /// </summary>
-    public static string? BatchFirstFailureText(IntlAccessor t, string? firstError) => firstError switch
+    public static string? BatchFirstFailureText(IntlAccessor t, string? firstError, string? deviceAlias = null) => firstError switch
     {
         null => null,
         "pin" => t.Message(new("App", "BroadcastFailurePin")),
         "pin-rejected" => t.Message(new("App", "BatchPinRejected")),
         "rate-limited" => t.Message(new("App", "RateLimited")),
-        "peer-busy" or "declined" or "failed" => t.Message(new("App", "TransferFailed")),
+        "peer-busy" => t.Message(new("App", "TransferPeerBusy")),
+        "declined" => t.Message(new("App", "SendDeclined"), ("device", deviceAlias ?? string.Empty)),
+        "declined-untrusted" => t.Message(new("App", "SendDeclinedUntrusted"), ("device", deviceAlias ?? string.Empty)),
+        "declined-receiving-off" => t.Message(new("App", "SendDeclinedReceivingOff"), ("device", deviceAlias ?? string.Empty)),
+        "failed" => t.Message(new("App", "TransferFailed")),
         "cancelled" => t.Message(new("App", "TransferCancelled")),
         _ => firstError,
     };
@@ -147,7 +192,7 @@ static class TransferPresentation
             builder.Append('\n').Append(
                 t.Message(new("App", "SendBroadcastFailureDetail"),
                     ("device", failure.DisplayName),
-                    ("reason", BatchFirstFailureText(t, failure.FailureCode) ?? string.Empty)));
+                    ("reason", BatchFirstFailureText(t, failure.FailureCode, failure.DisplayName) ?? string.Empty)));
         if (failures.Count > 3)
             builder.Append('\n').Append(
                 t.Message(new("App", "SendBroadcastFailureMore"), ("count", failures.Count - 3)));
@@ -156,7 +201,8 @@ static class TransferPresentation
 
     /// <summary>
     /// 发送历史行失败线文案：短码走 <see cref="BatchFirstFailureText"/> 同族
-    /// 本地化；failed 携带消息正文（终态时已本地化）优先直出。
+    /// 本地化（declined 族 {device} 取历史行对端别名）；failed 携带消息正文
+    /// （终态时已本地化）优先直出。
     /// </summary>
     public static string? OutgoingFailureText(IntlAccessor t, OutgoingHistoryEntry entry) => entry.FailureCode switch
     {
@@ -164,7 +210,7 @@ static class TransferPresentation
         "failed" => string.IsNullOrWhiteSpace(entry.FailureMessage)
             ? t.Message(new("App", "TransferFailed"))
             : entry.FailureMessage,
-        var code => BatchFirstFailureText(t, code),
+        var code => BatchFirstFailureText(t, code, entry.PeerAlias),
     };
 
     /// <summary>

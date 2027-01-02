@@ -57,7 +57,8 @@ sealed class IncomingTransferCoordinator(
             {
                 AppDiagnostics.Report("Could not process an incoming transfer request", exception);
                 // 故障请求按拒收收口（fail-closed）：发送方拿到即时 403 而非持留超时。
-                _ = DeclineSilentlyAsync(node, request, cancellationToken);
+                // 非策略裁决的拒收不带原因头（Unspecified 语义）。
+                _ = DeclineSilentlyAsync(node, request, TransferDeclineReason.Unspecified, cancellationToken);
             }
         }
     }
@@ -71,12 +72,15 @@ sealed class IncomingTransferCoordinator(
             TrustedDeviceStore.Contains(request.Sender.Fingerprint));
         if (access == ReceiveAccessDecision.Reject)
         {
-            // off 档是用户明确全关保持静默；trusted_only 档的非信任拒收发每设备
-            // 每会话一次的提示（Notifier 内节流与 Transfers 分类门控）。
-            if (TrustedOnlyRejectionNotifier.IsTrustedOnlyRejection(access, settings.ReceiveAccess))
-                TrustedOnlyRejectionNotifier.NotifyOnce(
-                    getIntl, settings, request.Sender.Fingerprint, request.Sender.Alias);
-            _ = DeclineSilentlyAsync(node, request, cancellationToken);
+            // 策略自动拒收（trusted_only 非信任 / off 全关）：原因经 DeclineAsync
+            // 带到 403 扩展头（对端 AirLane 发送端专用引导文案）；本机提示对两档
+            // 统一发出（ReceivePolicyRejectionNotifier 内每（指纹, 原因）10 分钟窗
+            // 节流与 Transfers 分类门控——off 档同提示是双端统一口径）。
+            var declineReason = ReceiveAccessPolicy.DeclineReason(settings.ReceiveAccess);
+            if (ReceivePolicyRejectionNotifier.IsPolicyRejection(access, settings.ReceiveAccess))
+                ReceivePolicyRejectionNotifier.NotifyOnce(
+                    getIntl, settings, request.Sender.Fingerprint, request.Sender.Alias, declineReason);
+            _ = DeclineSilentlyAsync(node, request, declineReason, cancellationToken);
             return;
         }
 
@@ -512,13 +516,16 @@ sealed class IncomingTransferCoordinator(
     private static async Task DeclineSilentlyAsync(
         LocalSendNode node,
         IncomingTransferRequest request,
+        TransferDeclineReason declineReason,
         CancellationToken cancellationToken)
     {
         try
         {
-            await node.DeclineAsync(request.RequestId, cancellationToken).ConfigureAwait(false);
-            // 接收裁决留痕（操作日志面，字段口径不含发送方设备名）。
-            AppDiagnostics.LogOperation("Incoming transfer declined by receive access policy.");
+            await node.DeclineAsync(request.RequestId, cancellationToken, declineReason).ConfigureAwait(false);
+            // 接收裁决留痕（操作日志面，字段口径不含发送方设备名；原因走
+            // DeclineShortCode 短码，非秘密）。
+            AppDiagnostics.LogOperation(
+                $"Incoming transfer declined by receive access policy (reason: {TransferPresentation.DeclineShortCode(declineReason)}).");
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

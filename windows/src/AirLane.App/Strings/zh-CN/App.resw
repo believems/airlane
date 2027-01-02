@@ -242,6 +242,8 @@
   <data name="Share" xml:space="preserve"><value>分享</value></data>
   <data name="TrustDevicePrompt" xml:space="preserve"><value>信任此设备</value></data>
   <data name="TrustAction" xml:space="preserve"><value>信任此设备</value></data>
+  <data name="EnableReceivingAction" xml:space="preserve"><value>开启接收</value></data>
+  <data name="OpenSettingsAction" xml:space="preserve"><value>打开设置</value></data>
   <data name="RemoveDeviceAction" xml:space="preserve"><value>移除设备</value></data>
   <data name="RemoveDeviceConfirmTitle" xml:space="preserve"><value>移除设备</value></data>
   <data name="RemoveDeviceConfirmBody" xml:space="preserve"><value>确定移除“{device}”吗？移除后该设备将从列表消失，下次发现时会重新出现。</value></data>
@@ -250,6 +252,8 @@
   <data name="RemoveTrustConfirmBody" xml:space="preserve"><value>取消信任“{device}”后，该设备将不再被自动信任。其 PIN 记忆将保留，可在设置的「已记住 PIN 的设备」中管理。</value></data>
   <data name="TrustedOnlyRejectionTitle" xml:space="preserve"><value>传输已拒收</value></data>
   <data name="TrustedOnlyRejectionMessage" xml:space="preserve"><value>“{device}”不在信任列表，已拒绝该传输。可在其设备详情页将其加入信任。</value></data>
+  <data name="ReceivingOffRejectionTitle" xml:space="preserve"><value>已拦截传输</value></data>
+  <data name="ReceivingOffRejectionMessage" xml:space="preserve"><value>“{device}”尝试向你发送文件，但本机已关闭接收。请在设置中开启接收后再试。</value></data>
   <data name="Undo" xml:space="preserve"><value>撤回</value></data>
   <data name="Redo" xml:space="preserve"><value>重做</value></data>
   <data name="ShareFileFailed" xml:space="preserve"><value>无法通过 Windows 分享此文件</value></data>
@@ -562,6 +566,10 @@
   <data name="TransferQueued" xml:space="preserve"><value>排队中</value></data>
   <data name="TransferComplete" xml:space="preserve"><value>传输完成</value></data>
   <data name="TransferFailed" xml:space="preserve"><value>传输失败</value></data>
+  <data name="SendDeclined" xml:space="preserve"><value>对方设备“{device}”拒绝了本次传输。</value></data>
+  <data name="SendDeclinedUntrusted" xml:space="preserve"><value>对方设备“{device}”仅接受受信任设备的传输，请先在对方设备上把本机加入信任列表后再发送。</value></data>
+  <data name="SendDeclinedReceivingOff" xml:space="preserve"><value>对方设备“{device}”已关闭接收，请对方开启接收后再发送。</value></data>
+  <data name="TransferPeerBusy" xml:space="preserve"><value>对方正忙，请稍后重试</value></data>
   <data name="TransferPreparing" xml:space="preserve"><value>正在准备</value></data>
   <data name="TransferTransferring" xml:space="preserve"><value>正在传输</value></data>
   <data name="TransferWaiting" xml:space="preserve"><value>等待接受</value></data>
