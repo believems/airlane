@@ -1172,3 +1172,42 @@ netstack、徽章/开关行/SaveButton 落 ui/pages；i18n 键随三文件齐平
 | `settings_gallery_autosave` / `_hint` / `_denied` | i18n 键（三目录） | 设置页图库自动保存开关行名/副行/拒授引导副行 |
 | `settings_gallery_keep_download` / `_hint` | i18n 键（三目录） | 设置页下载副本保留开关行名/副行（关态语义「关闭后图片/视频只存入图库」） |
 | `gallery_permission_reason` | i18n 键（三目录） | module.json5 WRITE_IMAGEVIDEO reason 字符串 |
+
+## 接收策略拒绝反馈批命名（macOS 域）
+
+接收策略自动拒绝的可解释性反馈（策略拒绝 403 携原因标记、接收端通知与
+控制台活动、发送端引导文案）新增命名，全部为技术标识（英文直白），无航
+空隐喻词；Windows 域同族命名由 Windows 席位登记。
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `X-AirLane-Decline-Reason` | 协议扩展头 | 策略拒绝 403 的原因标记（只在策略自动拒绝的 prepare-upload 403 上发出；PIN 401、指纹不匹配 403、ask 档手点拒绝 403 均不带） |
+| `PolicyDeclineReason` | RuntimeCore 枚举 | 策略拒绝原因（rawValue 显式钉为线上值 `untrusted` / `receiving-off`；`headerName` 常量与 `init?(wireValue:)` 宽容解析：修剪空白→小写→全字匹配，未知按无头处理） |
+| `IncomingAdmission` | RuntimeCore 枚举 | 入向准入三态裁决（accepted / declined(PolicyDeclineReason) / needsConfirmation，替代 AppDelegate 入向裁决的 `Bool?`） |
+| `IncomingAdmissionPolicy.verdict` | RuntimeCore 纯函数 | 四档接收策略 × 信任态的裁决矩阵单源（矩阵语义与四档档位不变） |
+| `PolicyDeclineNoticeThrottle` / `policyDeclineNoticeInterval` | RuntimeCore 纯值类型 / 常量 | 策略拒绝通知节流（键=归一化指纹+原因，空指纹哨兵键；600 秒窗口内同键只通知一次，含等号边界；惰性清理过期键；字典上限 256 淘汰最旧；进程内内存态） |
+| `TransferAdmission` | app 枚举 | 接收决策回调返回值（accepted / declined(PolicyDeclineReason?)；nil 为 ask 档手点拒绝无标记，非 nil 为策略拒绝带标记） |
+| `HTTPRawResponse.headers` | app 字段 | 附加响应头（默认空字典；serialize 在 `Server:` 行后逐行输出，空字典输出零变化） |
+| `PeerRefusal.untrustedCode` / `receivingOffCode` | RuntimeCore 常量 | `peer_declined_untrusted` / `peer_declined_receiving_off` 失败码（`failureCode(message:declineReason:)` 有原因优先落码） |
+| `FailureReasonPresentation.untrustedKey` / `receivingOffKey` | RuntimeCore 常量 | 发送端引导文案键（两新失败码到文案键的归类单源） |
+| `AirLanePolicyDeclineUntrusted` / `AirLanePolicyDeclineUntrustedNoFingerprint` / `AirLanePolicyDeclineReceivingOff` | 通知 category 标识 | 策略拒绝通知三 category（未受信任带「信任该设备」/ 未受信任空指纹仅「打开设置」防空串入信任集 / 接收已关闭带「开启接收」） |
+| `trustFingerprint(_:)` | app 方法 | 按指纹合并进信任集并持久化的共享助手（不依赖设备分组） |
+
+### D1 实施核对补录
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `PeerRefusal.failureCode(message:declineReason:)` | RuntimeCore 公开函数 | 403 拒绝归类（发送端与历史持久化共用）：带策略拒绝标记头优先落原因码，无标记回落 message 文案判定 |
+| `NotificationService.postPolicyDecline` | app 方法 | 策略拒绝拦截通知单发（category 由调用方按原因与指纹有无选择，userInfo 携带发送方指纹） |
+| `NotificationService.onPolicyTrust` / `onPolicyTurnOnReceiving` / `onPolicyOpenSettings` | app 回调 | 拦截通知处置动作的装配接线（信任该设备 / 开启接收 / 打开设置） |
+| `AirLaneTransferSummary.failureCode` | app 行模型字段 | 历史行失败码投影（自 record.failure?.code）：行呈现经 FailureReasonPresentation 单源取归类文案 |
+
+## 准入前置批命名（macOS 域）
+
+接收策略裁决先于 PIN 门（策略必拒者不校验 PIN、不建记录、不进确认流
+程）新增命名；Windows 域同族命名由 Windows 席位登记。
+
+| 名称 | 类别 | 语义 |
+|---|---|---|
+| `onPolicyAdmission` / `setOnPolicyAdmission` | app · HTTPTransferServer 回调/方法 | PIN 前策略裁决回调（入参 `TransferRequest`，返回 `IncomingAdmission`；Web share 路径不经） |
+| `policyAdmission(_:)` | app · main.swift 方法 | PIN 前裁决接线（verdict + 拒绝反馈副作用） |

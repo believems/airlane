@@ -3979,6 +3979,15 @@ private struct SettingsTransferRow: View {
                         .foregroundStyle(AirLaneSettingsTextTone.secondary)
                 }
                 .frame(height: 25, alignment: .top)
+            } else if let failureCode = transfer.failureCode, !failureCode.isEmpty {
+                // 历史行失败文案单源取自失败码归类（与失败通知同源）：
+                // 策略拒绝两码呈现引导文案，未知码回落通用短语。
+                AirLaneText(AirLaneLocalization.localized(
+                    FailureReasonPresentation.messageKey(code: failureCode, message: transfer.failureMessage)
+                ))
+                    .font(.caption2)
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+                    .lineLimit(2)
             } else if let failure = transfer.failureMessage, !failure.isEmpty {
                 AirLaneText(failure)
                     .font(.caption2)

@@ -66,6 +66,8 @@ public enum OutboundClientIdentity {
 public enum PeerRefusal {
     public static let fingerprintMismatchCode = "client_fingerprint_mismatch"
     public static let declinedCode = "peer_declined"
+    public static let untrustedCode = "peer_declined_untrusted"
+    public static let receivingOffCode = "peer_declined_receiving_off"
 
     private static let fingerprintMismatchMessages: Set<String> = [
         // LocalSendDotNet.Resources: ClientFingerprintMismatch / ClientCertificateRequired.
@@ -102,6 +104,17 @@ public enum PeerRefusal {
             ? fingerprintMismatchCode
             : declinedCode
     }
+
+    /// A 403 carrying the peer's decline marker classifies by that reason
+    /// first (the marker is structured metadata, not prose to be matched);
+    /// a marker-less refusal keeps the message-wording classification.
+    public static func failureCode(message: String?, declineReason: PolicyDeclineReason?) -> String {
+        switch declineReason {
+        case .untrusted: return untrustedCode
+        case .receivingOff: return receivingOffCode
+        case nil: return failureCode(message: message)
+        }
+    }
 }
 
 /// Failure-cause presentation: maps a persisted failure code (with the raw
@@ -111,6 +124,8 @@ public enum PeerRefusal {
 public enum FailureReasonPresentation {
     public static let fingerprintMismatchKey = "The peer could not verify this Mac's identity"
     public static let declinedKey = "The peer declined the transfer"
+    public static let untrustedKey = "The peer only accepts transfers from trusted devices"
+    public static let receivingOffKey = "Receiving is turned off on the peer"
     public static let pinKey = "The peer rejected the submitted PIN"
     public static let networkKey = "Could not connect to the peer"
     public static let certificateKey = "The peer's certificate is not trusted"
@@ -123,6 +138,10 @@ public enum FailureReasonPresentation {
             return fingerprintMismatchKey
         case PeerRefusal.declinedCode:
             return declinedKey
+        case PeerRefusal.untrustedCode:
+            return untrustedKey
+        case PeerRefusal.receivingOffCode:
+            return receivingOffKey
         case "pin_rejected":
             return pinKey
         case "network_unavailable":
@@ -146,6 +165,14 @@ public enum FailureReasonPresentation {
             default:
                 break
             }
+        }
+        // An unmatched code keeps its own message: structured failure codes
+        // beyond the mapped set (receiver-side size/prepare/save failures,
+        // send-side error details) carry specifics the mapped phrases cannot
+        // express; only a code without any message falls to the generic
+        // phrase.
+        if let message, !message.isEmpty {
+            return message
         }
         return unknownKey
     }

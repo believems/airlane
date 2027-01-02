@@ -80,6 +80,12 @@ enum AirLaneLocalization {
             let target = value.dropFirst("Sent to ".count)
             return "已发送至 \(target)"
         }
+        if value.hasPrefix("Device not trusted · ") {
+            return "设备未受信任 · " + value.dropFirst("Device not trusted · ".count)
+        }
+        if value.hasPrefix("Receiving is off · ") {
+            return "接收已关闭 · " + value.dropFirst("Receiving is off · ".count)
+        }
         if value == "just now" {
             return "刚刚"
         }
@@ -560,6 +566,18 @@ enum AirLaneLocalization {
         "Remembered PIN cleared": "已记住的 PIN 已清除",
         "The peer could not verify this Mac's identity": "对方无法验证本 Mac 的身份",
         "The peer declined the transfer": "对方拒绝了本次传输",
+        "The peer only accepts transfers from trusted devices": "对方仅接受受信任设备的传输，请先在对方设备上信任本机后再发送",
+        "Receiving is turned off on the peer": "对方已关闭接收，请对方开启接收后再发送",
+        "Transfer blocked: device not trusted": "已拦截传输：设备未受信任",
+        "Transfer blocked: receiving is off": "已拦截传输：接收已关闭",
+        "“\\(sender)” tried to send you \\(items). Your receive policy only allows trusted devices.": "“\\(sender)” 尝试向你发送 \\(items)内容。当前接收策略仅允许受信任设备。",
+        "“\\(sender)” tried to send you \\(items). Receiving is turned off on this Mac.": "“\\(sender)” 尝试向你发送 \\(items)内容。本机接收已关闭。",
+        "Transfer blocked": "已拦截传输",
+        "Blocked: Trusted Devices Only": "被拦截：对方仅接受受信任设备",
+        "Blocked: Receiving Is Off": "被拦截：对方已关闭接收",
+        "Trust This Device": "信任该设备",
+        "Open Settings": "打开设置",
+        "Turn On Receiving": "开启接收",
         "The peer rejected the submitted PIN": "对方拒绝了提交的 PIN",
         "Could not connect to the peer": "无法连接对方设备",
         "The peer's certificate is not trusted": "无法信任对方证书",

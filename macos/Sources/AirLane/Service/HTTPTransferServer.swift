@@ -28,6 +28,14 @@ struct TransferRequest: Sendable {
     let totalSize: Int64
 }
 
+/// 接收决策回调的裁决结果：`accepted` 放行进入接收管线；`declined`
+/// 拒绝——携带原因（策略自动拒绝，403 带原因标记头）或 nil（ask 档手
+/// 点拒绝，无标记头走通用拒绝文案）。
+enum TransferAdmission: Sendable {
+    case accepted
+    case declined(PolicyDeclineReason?)
+}
+
 /// 接收会话完成回调载荷：通知面所需的会话摘要。Web share
 /// auto-accept 短路准入的会话不驱动接收决策回调（app 层无
 /// TransferRequest 记录），其完成通知的文案与揭示路径由本载荷提供；
@@ -165,13 +173,18 @@ actor HTTPTransferServer {
     private var onHealthChanged: (@Sendable (TransferServerHealthSnapshot) -> Void)?
     
     // Receiver Interception Callbacks
-    var onTransferRequest: (@Sendable (TransferRequest) async -> Bool)?
+    var onTransferRequest: (@Sendable (TransferRequest) async -> TransferAdmission)?
     var getSaveDirectory: (@Sendable (FileDto) -> URL)?
-    // PIN gate: runs inside handlePrepareUpload before the request is parsed
-    // or registered, so a rejected sender (wrong or missing ?pin=) gets 401
-    // and never reaches the receive decision callback — ask-policy
-    // notifications only fire for senders that cleared the gate.
+    // PIN gate: a rejected sender (wrong or missing ?pin=) gets 401 and never
+    // reaches the receive decision callback — ask-policy notifications only
+    // fire for senders that cleared the gate.
     var onPinValidation: (@Sendable (String?) async -> Bool)?
+    // Pre-PIN policy admission: a policy-mandatory refusal answers 403 with
+    // the decline marker before the PIN gate, without validating or prompting
+    // the PIN, without a transfer record, and without waking the receive
+    // decision callback (Web share has its own access control and never
+    // consults this hook).
+    var onPolicyAdmission: (@Sendable (TransferRequest) async -> IncomingAdmission)?
     private var listenerState = "stopped"
 
     // Receiver Progress Callbacks
@@ -182,12 +195,16 @@ actor HTTPTransferServer {
         self.onDeviceRegistered = callback
     }
     
-    func setOnTransferRequest(_ callback: @escaping @Sendable (TransferRequest) async -> Bool) {
+    func setOnTransferRequest(_ callback: @escaping @Sendable (TransferRequest) async -> TransferAdmission) {
         self.onTransferRequest = callback
     }
 
     func setOnPinValidation(_ callback: (@Sendable (String?) async -> Bool)?) {
         self.onPinValidation = callback
+    }
+
+    func setOnPolicyAdmission(_ callback: (@Sendable (TransferRequest) async -> IncomingAdmission)?) {
+        self.onPolicyAdmission = callback
     }
     
     func setGetSaveDirectory(_ callback: @escaping @Sendable (FileDto) -> URL) {
@@ -1278,20 +1295,83 @@ actor HTTPTransferServer {
         return ip
     }
     
-    private func handlePrepareUpload(request: HTTPRawRequest) async -> HTTPRawResponse {
-        // PIN gate runs before parsing or registering the request: a rejected
-        // sender answers 401 without a transfer record, without staging, and
-        // without waking the receive decision callback.
-        if let validatePin = onPinValidation {
-            let submittedPin = request.queryParams["pin"]
-            guard await validatePin(submittedPin) else {
-                logTransfer("🔐 PIN rejected for prepare-upload from \(request.queryParams["pin"] == nil ? "peer without pin" : "peer with wrong pin").")
-                return HTTPRawResponse(statusCode: 401, body: "Unauthorized".data(using: .utf8)!)
-            }
+    /// 请求级校验（413）与请求摘要构造：位于解码之后、策略裁决与 PIN
+    /// 门之前——非法请求以 413 回绝且不带标记头；合法请求构造统一的
+    /// `TransferRequest` 供准入前置与接纳流程消费。
+    private enum PrepareValidationFailure: Error {
+        case invalidFileCount
+        case invalidFileMetadata
+        case transferTooLarge
+    }
+
+    private func buildTransferRequest(dto: PrepareUploadRequestDto) -> Result<TransferRequest, PrepareValidationFailure> {
+        guard !dto.files.isEmpty, dto.files.count <= 512 else {
+            return .failure(.invalidFileCount)
         }
+        guard dto.files.values.allSatisfy({ $0.size >= 0 && $0.fileName.utf8.count <= 1_024 }) else {
+            return .failure(.invalidFileMetadata)
+        }
+        let fileCount = dto.files.count
+        let totalSize = dto.files.values.reduce(0) { $0 + $1.size }
+        guard totalSize >= 0, totalSize <= 4 * 1_024 * 1_024 * 1_024 * 1_024 else {
+            return .failure(.transferTooLarge)
+        }
+        let fileNames = dto.files.values.map(\.fileName).sorted()
+        return .success(
+            TransferRequest(
+                sessionId: UUID().uuidString,
+                senderAlias: dto.info.alias,
+                senderFingerprint: dto.info.fingerprint,
+                fileCount: fileCount,
+                fileNames: fileNames,
+                totalSize: totalSize
+            )
+        )
+    }
+
+    private func prepareValidationResponse(_ failure: PrepareValidationFailure) -> HTTPRawResponse {
+        switch failure {
+        case .invalidFileCount:
+            return HTTPRawResponse(statusCode: 413, body: "Invalid file count".data(using: .utf8)!)
+        case .invalidFileMetadata:
+            return HTTPRawResponse(statusCode: 413, body: "Invalid file metadata".data(using: .utf8)!)
+        case .transferTooLarge:
+            return HTTPRawResponse(statusCode: 413, body: "Transfer too large".data(using: .utf8)!)
+        }
+    }
+
+    private func handlePrepareUpload(request: HTTPRawRequest) async -> HTTPRawResponse {
         do {
             let dto = try JSONDecoder().decode(PrepareUploadRequestDto.self, from: request.body)
-            return await admitUpload(dto: dto, autoAccepted: false)
+            let transferRequest: TransferRequest
+            switch buildTransferRequest(dto: dto) {
+            case .success(let request):
+                transferRequest = request
+            case .failure(let failure):
+                return prepareValidationResponse(failure)
+            }
+            // 准入前置：策略裁决先于 PIN 门——策略必拒者不校验、不提
+            // 示 PIN，不建传输记录，不进确认流程，直接 403 + 原因标记。
+            if let policyAdmission = onPolicyAdmission {
+                let verdict = await policyAdmission(transferRequest)
+                if case .declined(let reason) = verdict {
+                    logTransfer("🚫 Transfer declined from \(transferRequest.senderAlias) (policy: \(reason.rawValue)).")
+                    return HTTPRawResponse(
+                        statusCode: 403,
+                        body: "Forbidden".data(using: .utf8)!,
+                        headers: [PolicyDeclineReason.headerName: reason.rawValue]
+                    )
+                }
+            }
+            // PIN gate：在策略裁决之后（策略必拒者不再被要求输入 PIN）。
+            if let validatePin = onPinValidation {
+                let submittedPin = request.queryParams["pin"]
+                guard await validatePin(submittedPin) else {
+                    logTransfer("🔐 PIN rejected for prepare-upload from \(request.queryParams["pin"] == nil ? "peer without pin" : "peer with wrong pin").")
+                    return HTTPRawResponse(statusCode: 401, body: "Unauthorized".data(using: .utf8)!)
+                }
+            }
+            return await admitUpload(dto: dto, transferRequest: transferRequest, autoAccepted: false)
         } catch {
             return HTTPRawResponse(statusCode: 400, body: "Bad Request".data(using: .utf8)!)
         }
@@ -1300,30 +1380,33 @@ actor HTTPTransferServer {
     /// Web share upload admission: the browser's PIN already cleared the web
     /// share PIN gate, so this path goes straight into the shared admission
     /// flow — same validation, host confirmation, staging, and tokens as a
-    /// peer upload. `autoAccepted` mirrors the web share auto-accept switch:
-    /// when enabled the request never wakes the receive decision callback.
+    /// peer upload, but never consults the pre-PIN policy admission (web
+    /// share has its own access control). `autoAccepted` mirrors the web
+    /// share auto-accept switch: when enabled the request never wakes the
+    /// receive decision callback.
     func prepareUploadForWebShare(dto: PrepareUploadRequestDto, remoteIP: String, autoAccepted: Bool) async -> HTTPRawResponse {
         _ = remoteIP // The synthetic web peer identity carries the address.
-        return await admitUpload(dto: dto, autoAccepted: autoAccepted)
+        let transferRequest: TransferRequest
+        switch buildTransferRequest(dto: dto) {
+        case .success(let request):
+            transferRequest = request
+        case .failure(let failure):
+            return prepareValidationResponse(failure)
+        }
+        return await admitUpload(dto: dto, transferRequest: transferRequest, autoAccepted: autoAccepted)
     }
 
-    private func admitUpload(dto: PrepareUploadRequestDto, autoAccepted: Bool) async -> HTTPRawResponse {
+    private func admitUpload(
+        dto: PrepareUploadRequestDto,
+        transferRequest: TransferRequest,
+        autoAccepted: Bool
+    ) async -> HTTPRawResponse {
         do {
-            guard !dto.files.isEmpty, dto.files.count <= 512 else {
-                return HTTPRawResponse(statusCode: 413, body: "Invalid file count".data(using: .utf8)!)
+            let senderAlias = transferRequest.senderAlias
+            let sessionId = transferRequest.sessionId
+            guard let transferID = UUID(uuidString: sessionId) else {
+                return HTTPRawResponse(statusCode: 400, body: "Bad Request".data(using: .utf8)!)
             }
-            guard dto.files.values.allSatisfy({ $0.size >= 0 && $0.fileName.utf8.count <= 1_024 }) else {
-                return HTTPRawResponse(statusCode: 413, body: "Invalid file metadata".data(using: .utf8)!)
-            }
-            let senderAlias = dto.info.alias
-            let fileCount = dto.files.count
-            let totalSize = dto.files.values.reduce(0) { $0 + $1.size }
-            guard totalSize >= 0, totalSize <= 4 * 1_024 * 1_024 * 1_024 * 1_024 else {
-                return HTTPRawResponse(statusCode: 413, body: "Transfer too large".data(using: .utf8)!)
-            }
-            let fileNames = dto.files.values.map(\.fileName).sorted()
-            let transferID = UUID()
-            let sessionId = transferID.uuidString
             let senderFingerprint = dto.info.fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
             let peer = PeerIdentity(
                 id: dto.info.fingerprint.isEmpty ? "incoming-\(sessionId)" : dto.info.fingerprint,
@@ -1348,27 +1431,22 @@ actor HTTPTransferServer {
                 previewText: dto.files.count == 1 ? dto.files.values.first?.preview : nil
             )
 
-            let allowed: Bool
+            let admission: TransferAdmission
             if autoAccepted {
                 logTransfer("✅ Transfer auto-accepted from \(senderAlias) (web share auto-accept).")
-                allowed = true
+                admission = .accepted
             } else {
-                let transferRequest = TransferRequest(
-                    sessionId: sessionId,
-                    senderAlias: senderAlias,
-                    senderFingerprint: dto.info.fingerprint,
-                    fileCount: fileCount,
-                    fileNames: fileNames,
-                    totalSize: totalSize
-                )
-
                 logTransfer("🛑 Intercepting transfer request from \(senderAlias)...")
-                allowed = await onTransferRequest?(transferRequest) ?? false
+                admission = await onTransferRequest?(transferRequest) ?? .declined(nil)
             }
-            if !allowed {
-                logTransfer("🚫 Transfer declined from \(senderAlias).")
+            if case .declined(let reason) = admission {
+                logTransfer("🚫 Transfer declined from \(senderAlias)\(reason.map { " (policy: \($0.rawValue))" } ?? "").")
                 _ = try? await transferCoordinator.finishDeclined(id: transferID)
-                return HTTPRawResponse(statusCode: 403, body: "Forbidden".data(using: .utf8)!)
+                return HTTPRawResponse(
+                    statusCode: 403,
+                    body: "Forbidden".data(using: .utf8)!,
+                    headers: reason.map { [PolicyDeclineReason.headerName: $0.rawValue] } ?? [:]
+                )
             }
             logTransfer("✅ Transfer accepted from \(senderAlias).")
 
@@ -2079,17 +2157,24 @@ struct HTTPRawRequest {
 struct HTTPRawResponse {
     let statusCode: Int
     let body: Data
-    
+    /// 附加响应头（如策略拒绝 403 的原因标记）：默认空字典，serialize
+    /// 在 `Server:` 行后逐行输出；空字典时输出与既有字节零变化，对不
+    /// 解析自定义头的客户端（官方 LocalSend）零影响。
+    var headers: [String: String] = [:]
+
     var shouldKeepAlive: Bool = false
-    
+
     func serialize() -> Data {
         var str = "HTTP/1.1 \(statusCode) \(statusPhrase)\r\n"
         str += "Content-Length: \(body.count)\r\n"
         str += "Content-Type: application/json\r\n"
         str += "Server: HeadlessLocalSend-macOS\r\n"
+        for (name, value) in headers {
+            str += "\(name): \(value)\r\n"
+        }
         str += "Connection: \(shouldKeepAlive ? "keep-alive" : "close")\r\n"
         str += "\r\n"
-        
+
         var data = str.data(using: .utf8)!
         data.append(body)
         return data

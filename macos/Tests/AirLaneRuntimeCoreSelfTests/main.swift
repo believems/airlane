@@ -63,6 +63,11 @@ struct AirLaneRuntimeCoreSelfTests {
         try await testClientIdentityHeldBackWhenServerDoesNotRequireCertificate()
         try testPeerRefusalClassification()
         try testFailureReasonPresentation()
+        try testPolicyDeclineReasonWireParsing()
+        try testIncomingAdmissionVerdict()
+        try testPeerRefusalFailureCodeWithDeclineReason()
+        try testFailureReasonPresentationPolicyDecline()
+        try testPolicyDeclineNoticeThrottle()
         try testCapabilityContract()
         try testReceivePolicyMenuStatusPresentation()
         try testClipboardImagePayloadRules()
@@ -2386,8 +2391,13 @@ struct AirLaneRuntimeCoreSelfTests {
         )
         try expect(
             FailureReasonPresentation.messageKey(code: "send_failed", message: "boom")
+                == "boom",
+            "a send-side failure with its own wording must present that wording verbatim"
+        )
+        try expect(
+            FailureReasonPresentation.messageKey(code: "send_failed", message: "")
                 == FailureReasonPresentation.unknownKey,
-            "an unmatched code must fall back to the generic phrase"
+            "an unmatched code with no message must fall back to the generic phrase"
         )
         try expect(
             FailureReasonPresentation.messageKey(code: nil, message: nil)
@@ -2408,8 +2418,295 @@ struct AirLaneRuntimeCoreSelfTests {
         )
         try expect(
             FailureReasonPresentation.messageKey(code: "send_failed", message: "Declined by recipient")
+                == "Declined by recipient",
+            "a present non-refusal code must suppress wording reclassification yet still present the raw message"
+        )
+        // 接收侧结构化失败码与默认拒绝码的归类钉住：未知码保留原文
+        // （对端/接收侧描述携带映射短语无法覆盖的细节）；接收侧默认
+        // 拒绝码不入映射表——「Declined by recipient」从接收方视角描述
+        // 本机用户的拒绝动作，直显原文而非改判成发送方视角的拒绝短
+        // 语。
+        try expect(
+            FailureReasonPresentation.messageKey(
+                code: "size_mismatch",
+                message: "Declared upload size does not match prepared file size"
+            ) == "Declared upload size does not match prepared file size",
+            "an unmatched receiver-side code must keep its own message"
+        )
+        try expect(
+            FailureReasonPresentation.messageKey(
+                code: "declined",
+                message: "Declined by recipient"
+            ) == "Declined by recipient",
+            "the receiver-side default declined code must present its own wording verbatim"
+        )
+        try expect(
+            FailureReasonPresentation.messageKey(code: "declined", message: nil)
                 == FailureReasonPresentation.unknownKey,
-            "a present non-refusal code must win over message wording"
+            "the receiver-side default declined code without a message must fall back to the generic phrase"
+        )
+        try expect(
+            FailureReasonPresentation.messageKey(code: "whatever", message: nil)
+                == FailureReasonPresentation.unknownKey,
+            "an unknown code without a message must fall back to the generic phrase"
+        )
+    }
+
+    /// 策略拒绝原因线上值与解析口径：rawValue 以字符串字面量钉死两枚
+    /// kebab-case 线上值（枚举名派生不得偏离）；解析宽容口径——修剪首
+    /// 尾空白、大小写不敏感、全字匹配，nil/空/未知值一律按无头处理。
+    private static func testPolicyDeclineReasonWireParsing() throws {
+        try expect(
+            PolicyDeclineReason.untrusted.rawValue == "untrusted",
+            "the untrusted raw value must be pinned to its wire literal"
+        )
+        try expect(
+            PolicyDeclineReason.receivingOff.rawValue == "receiving-off",
+            "the receiving-off raw value must be pinned to its kebab-case wire literal"
+        )
+        try expect(
+            PolicyDeclineReason.headerName == "X-AirLane-Decline-Reason",
+            "the decline-reason header name must be pinned to its literal"
+        )
+        try expect(
+            PolicyDeclineReason(wireValue: "untrusted") == .untrusted,
+            "an exact untrusted wire value must parse"
+        )
+        try expect(
+            PolicyDeclineReason(wireValue: "  Untrusted \n") == .untrusted,
+            "case and surrounding whitespace must not defeat parsing"
+        )
+        try expect(
+            PolicyDeclineReason(wireValue: "RECEIVING-OFF") == .receivingOff,
+            "an uppercase receiving-off wire value must parse"
+        )
+        try expect(
+            PolicyDeclineReason(wireValue: " receiving-off ") == .receivingOff,
+            "whitespace around receiving-off must not defeat parsing"
+        )
+        try expect(PolicyDeclineReason(wireValue: nil) == nil, "a missing header must not parse")
+        try expect(PolicyDeclineReason(wireValue: "") == nil, "an empty header must not parse")
+        try expect(PolicyDeclineReason(wireValue: "   ") == nil, "a blank header must not parse")
+        try expect(
+            PolicyDeclineReason(wireValue: "receivingoff") == nil,
+            "a value missing the hyphen is unknown and reads as no header"
+        )
+        try expect(
+            PolicyDeclineReason(wireValue: "untrusted, receiving-off") == nil,
+            "a compound value is unknown and reads as no header"
+        )
+        try expect(
+            PolicyDeclineReason(wireValue: "not-a-reason") == nil,
+            "an unrelated value reads as no header"
+        )
+    }
+
+    /// 四档接收策略 × {空指纹, 未信任, 信任} 全组合的裁决矩阵：矩阵语义
+    /// 与档位定义不变，三态输出替代既有 Bool?（declined 携带原因码）。
+    private static func testIncomingAdmissionVerdict() throws {
+        let matrix: [(policy: ReceivePolicy, fingerprint: String, isTrusted: Bool, expected: IncomingAdmission)] = [
+            (.fullAccess, "", false, .accepted),
+            (.fullAccess, "aabbcc", false, .accepted),
+            (.fullAccess, "aabbcc", true, .accepted),
+            (.off, "", false, .declined(.receivingOff)),
+            (.off, "aabbcc", false, .declined(.receivingOff)),
+            (.off, "aabbcc", true, .declined(.receivingOff)),
+            (.trustedOnly, "", false, .declined(.untrusted)),
+            (.trustedOnly, "aabbcc", false, .declined(.untrusted)),
+            (.trustedOnly, "aabbcc", true, .accepted),
+            (.ask, "", false, .needsConfirmation),
+            (.ask, "aabbcc", false, .needsConfirmation),
+            (.ask, "aabbcc", true, .accepted),
+        ]
+        for entry in matrix {
+            try expect(
+                IncomingAdmissionPolicy.verdict(
+                    policy: entry.policy,
+                    senderFingerprint: entry.fingerprint,
+                    isTrusted: entry.isTrusted
+                ) == entry.expected,
+                "verdict matrix mismatch for \(entry.policy) with fingerprint '\(entry.fingerprint)' trusted=\(entry.isTrusted)"
+            )
+        }
+    }
+
+    /// 有原因优先落原因码、无原因回落既有 message 判定（指纹不匹配文
+    /// 案仍命中）、原无原因形态保持等价。
+    private static func testPeerRefusalFailureCodeWithDeclineReason() throws {
+        try expect(
+            PeerRefusal.failureCode(message: "Declined by recipient", declineReason: .untrusted)
+                == PeerRefusal.untrustedCode,
+            "a present decline reason must win over message wording"
+        )
+        try expect(
+            PeerRefusal.failureCode(message: nil, declineReason: .receivingOff)
+                == PeerRefusal.receivingOffCode,
+            "a body-less refusal with a reason must carry the reason code"
+        )
+        try expect(
+            PeerRefusal.failureCode(message: "The client certificate fingerprint does not match.", declineReason: .untrusted)
+                == PeerRefusal.untrustedCode,
+            "the decline reason outranks a fingerprint-mismatch message"
+        )
+        try expect(
+            PeerRefusal.failureCode(message: "The client certificate fingerprint does not match.", declineReason: nil)
+                == PeerRefusal.fingerprintMismatchCode,
+            "a reason-less refusal must still classify by message wording"
+        )
+        try expect(
+            PeerRefusal.failureCode(message: "Declined by recipient", declineReason: nil)
+                == PeerRefusal.declinedCode,
+            "a reason-less ordinary decline keeps its plain decline code"
+        )
+        try expect(
+            PeerRefusal.failureCode(message: nil, declineReason: nil) == PeerRefusal.declinedCode,
+            "a fully unspecified refusal stays a plain decline"
+        )
+        try expect(
+            PeerRefusal.failureCode(message: "Declined by recipient") == PeerRefusal.declinedCode,
+            "the message-only entry point keeps its existing behavior"
+        )
+        try expect(
+            PeerRefusal.untrustedCode == "peer_declined_untrusted",
+            "the untrusted failure code must be pinned to its literal"
+        )
+        try expect(
+            PeerRefusal.receivingOffCode == "peer_declined_receiving_off",
+            "the receiving-off failure code must be pinned to its literal"
+        )
+    }
+
+    /// 两新失败码到发送端引导文案键的归类（含裸字符串字面量钉住），
+    /// 既有码归类不受影响。
+    private static func testFailureReasonPresentationPolicyDecline() throws {
+        try expect(
+            FailureReasonPresentation.messageKey(code: PeerRefusal.untrustedCode, message: nil)
+                == FailureReasonPresentation.untrustedKey,
+            "an untrusted refusal must map to the trusted-devices guidance phrase"
+        )
+        try expect(
+            FailureReasonPresentation.messageKey(code: PeerRefusal.receivingOffCode, message: nil)
+                == FailureReasonPresentation.receivingOffKey,
+            "a receiving-off refusal must map to the receiving-turned-off guidance phrase"
+        )
+        try expect(
+            FailureReasonPresentation.messageKey(code: "peer_declined_untrusted", message: nil)
+                == FailureReasonPresentation.untrustedKey,
+            "the persisted untrusted failure code must map by its literal value"
+        )
+        try expect(
+            FailureReasonPresentation.messageKey(code: "peer_declined_receiving_off", message: nil)
+                == FailureReasonPresentation.receivingOffKey,
+            "the persisted receiving-off failure code must map by its literal value"
+        )
+        try expect(
+            FailureReasonPresentation.messageKey(code: PeerRefusal.declinedCode, message: nil)
+                == FailureReasonPresentation.declinedKey,
+            "the generic declined code must keep its existing phrase"
+        )
+    }
+
+    /// 策略拒绝通知节流：同键（归一化指纹+原因）600 秒窗内只通知一次
+    /// （恰 600 秒边界放行、含等号）、跨窗再放行、异原因独立计数、空
+    /// 指纹哨兵键、门控关闭不记账、字典上限 256 淘汰最旧键。
+    private static func testPolicyDeclineNoticeThrottle() throws {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+
+        var throttle = PolicyDeclineNoticeThrottle()
+        try expect(
+            throttle.shouldNotify(fingerprint: "aabbcc", reason: .untrusted, notificationsEnabled: true, now: start),
+            "the first refusal for a key must notify"
+        )
+        try expect(
+            !throttle.shouldNotify(fingerprint: "aabbcc", reason: .untrusted, notificationsEnabled: true, now: start.addingTimeInterval(599)),
+            "a second refusal within the window must be suppressed"
+        )
+        try expect(
+            throttle.shouldNotify(fingerprint: "aabbcc", reason: .untrusted, notificationsEnabled: true, now: start.addingTimeInterval(600)),
+            "a refusal exactly 600 seconds after the last notice must notify"
+        )
+        try expect(
+            !throttle.shouldNotify(fingerprint: "aabbcc", reason: .untrusted, notificationsEnabled: true, now: start.addingTimeInterval(600).addingTimeInterval(1)),
+            "the window restarts from the latest notice"
+        )
+        try expect(
+            throttle.shouldNotify(fingerprint: "aabbcc", reason: .untrusted, notificationsEnabled: true, now: start.addingTimeInterval(2_000)),
+            "a refusal past the window must notify again"
+        )
+
+        // 异原因独立计数：同一指纹的另一原因首见即放行。
+        try expect(
+            throttle.shouldNotify(fingerprint: "aabbcc", reason: .receivingOff, notificationsEnabled: true, now: start.addingTimeInterval(2_001)),
+            "a different reason counts on its own key"
+        )
+        try expect(
+            !throttle.shouldNotify(fingerprint: "aabbcc", reason: .receivingOff, notificationsEnabled: true, now: start.addingTimeInterval(2_002)),
+            "the second reason must be throttled independently"
+        )
+
+        // 空指纹哨兵键：空串与纯空白归一化后同键。
+        try expect(
+            throttle.shouldNotify(fingerprint: "", reason: .untrusted, notificationsEnabled: true, now: start),
+            "an empty fingerprint must notify through the sentinel key"
+        )
+        try expect(
+            !throttle.shouldNotify(fingerprint: "   ", reason: .untrusted, notificationsEnabled: true, now: start.addingTimeInterval(1)),
+            "a blank fingerprint shares the sentinel key with the empty one"
+        )
+
+        // 门控关闭不记账：关闭期不占用通知名额，重开后首见即放行。
+        try expect(
+            !throttle.shouldNotify(fingerprint: "112233", reason: .untrusted, notificationsEnabled: false, now: start),
+            "a gated-off call must not notify"
+        )
+        try expect(
+            throttle.shouldNotify(fingerprint: "112233", reason: .untrusted, notificationsEnabled: true, now: start.addingTimeInterval(1)),
+            "a gated-off call must not consume the window slot"
+        )
+
+        // 字典上限 256：写入 256 个键后，第 257 个键写入时淘汰最旧键；
+        // 被淘汰键的窗内状态随之消失（再查即放行），最新键仍受窗约束。
+        var capped = PolicyDeclineNoticeThrottle()
+        capped.shouldNotify(fingerprint: "000001", reason: .untrusted, notificationsEnabled: true, now: start)
+        for index in 2...256 {
+            try expect(
+                capped.shouldNotify(
+                    fingerprint: String(format: "%06d", index),
+                    reason: .untrusted,
+                    notificationsEnabled: true,
+                    now: start
+                ),
+                "key \(index) within the cap must notify"
+            )
+        }
+        try expect(
+            !capped.shouldNotify(fingerprint: "000001", reason: .untrusted, notificationsEnabled: true, now: start.addingTimeInterval(1)),
+            "the oldest key must still be tracked before the cap overflows"
+        )
+        try expect(
+            capped.shouldNotify(fingerprint: "000257", reason: .untrusted, notificationsEnabled: true, now: start),
+            "a key beyond the cap must notify"
+        )
+        try expect(
+            capped.shouldNotify(fingerprint: "000001", reason: .untrusted, notificationsEnabled: true, now: start.addingTimeInterval(2)),
+            "the overflow must evict the oldest key so its window state is gone"
+        )
+        try expect(
+            !capped.shouldNotify(fingerprint: "000256", reason: .untrusted, notificationsEnabled: true, now: start.addingTimeInterval(3)),
+            "the most recent keys must keep their window state"
+        )
+
+        // 过期键在访问时惰性清理：单键窗口过期后放行（前文已证），此处
+        // 验证淘汰判定与过期判定同边界（≥ 600 秒）。
+        var stale = PolicyDeclineNoticeThrottle()
+        stale.shouldNotify(fingerprint: "abcdef", reason: .receivingOff, notificationsEnabled: true, now: start)
+        try expect(
+            stale.shouldNotify(fingerprint: "abcdef", reason: .receivingOff, notificationsEnabled: true, now: start.addingTimeInterval(599.9)) == false,
+            "just inside the window stays suppressed"
+        )
+        try expect(
+            stale.shouldNotify(fingerprint: "abcdef", reason: .receivingOff, notificationsEnabled: true, now: start.addingTimeInterval(600)),
+            "at the 600-second boundary the key is expired and notifies"
         )
     }
 

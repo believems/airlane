@@ -61,13 +61,25 @@ final class IncomingTransferDecisionChannel {
 final class NotificationService: NSObject, @preconcurrency UNUserNotificationCenterDelegate {
     static let incomingCategoryIdentifier = "AirLaneIncomingTransfer"
     static let transferCompletedCategoryIdentifier = "AirLaneTransferCompleted"
+    static let policyDeclineUntrustedCategoryIdentifier = "AirLanePolicyDeclineUntrusted"
+    static let policyDeclineUntrustedNoFingerprintCategoryIdentifier = "AirLanePolicyDeclineUntrustedNoFingerprint"
+    static let policyDeclineReceivingOffCategoryIdentifier = "AirLanePolicyDeclineReceivingOff"
     static let acceptActionIdentifier = "AirLaneAcceptAction"
     static let declineActionIdentifier = "AirLaneDeclineAction"
     static let showInFinderActionIdentifier = "AirLaneShowInFinderAction"
+    static let policyTrustActionIdentifier = "AirLanePolicyTrustAction"
+    static let policyTurnOnReceivingActionIdentifier = "AirLanePolicyTurnOnReceivingAction"
+    static let policyOpenSettingsActionIdentifier = "AirLanePolicyOpenSettingsAction"
     private static let revealPathsKey = "revealPaths"
+    private static let policyFingerprintKey = "fingerprint"
 
     private let isAvailable: Bool
     private var incomingChannel: IncomingTransferDecisionChannel?
+    /// 策略拒绝通知的处置动作接线（装配层注入）：信任该设备（携带发送
+    /// 方指纹）/ 开启接收 / 打开设置。
+    var onPolicyTrust: (@Sendable (String) -> Void)?
+    var onPolicyTurnOnReceiving: (@Sendable () -> Void)?
+    var onPolicyOpenSettings: (@Sendable () -> Void)?
     /// category 注册串行队列：setNotificationCategories 迁后台执行
     /// （主线程同步 XPC 是启动秒内 Security 告警最强嫌疑）；串行 FIFO
     /// 保证快速连续重注册（语言切换）按派发顺序落地——最新一轮恒为
@@ -227,6 +239,35 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
         }
     }
 
+    /// 场景五：接收策略拦截通知（含处置动作）。category 由调用方按原
+    /// 因与发送方指纹有无选择——空指纹走 NoFingerprint 变体，其动作集
+    /// 不含「信任该设备」（空串不得写进信任集）；userInfo 携带发送方
+    /// 指纹供处置动作消费。
+    func postPolicyDecline(
+        title: String,
+        body: String,
+        categoryIdentifier: String,
+        fingerprint: String
+    ) {
+        guard isAvailable else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.categoryIdentifier = categoryIdentifier
+        content.sound = .default
+        content.userInfo = [Self.policyFingerprintKey: fingerprint]
+        let request = UNNotificationRequest(
+            identifier: "policy-decline-\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error {
+                FileLogger.log("⚠️ Policy decline notification post failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
     // MARK: - UNUserNotificationCenterDelegate
 
     func userNotificationCenter(
@@ -256,6 +297,17 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
             incomingChannel?.notificationAction(false)
         case Self.showInFinderActionIdentifier:
             revealInFinder(response.notification.request.content.userInfo)
+        case Self.policyTrustActionIdentifier:
+            // 空指纹防御：该动作只出现在非空指纹 category 上，缺参或空
+            // 串一律不触发信任写路径。
+            if let fingerprint = response.notification.request.content.userInfo[Self.policyFingerprintKey] as? String,
+               !fingerprint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                onPolicyTrust?(fingerprint)
+            }
+        case Self.policyTurnOnReceivingActionIdentifier:
+            onPolicyTurnOnReceiving?()
+        case Self.policyOpenSettingsActionIdentifier:
+            onPolicyOpenSettings?()
         case UNNotificationDefaultActionIdentifier:
             // 点击横幅正文分派：incoming＝聚焦确认弹窗；transferCompleted
             // ＝Finder 揭示——与点「Show in Finder」按钮同一路径（系统通
@@ -286,7 +338,8 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
     }
 
     /// 当前语言下的通知 category 构造（incoming 裁决动作 + completed
-    /// 的 Finder 动作）。internal 供自测断言语言切换后的标题输出。
+    /// 的 Finder 动作 + 策略拒绝三 category 的处置动作）。internal 供
+    /// 自测断言语言切换后的标题输出。
     func notificationCategories() -> Set<UNNotificationCategory> {
         let incoming = UNNotificationCategory(
             identifier: Self.incomingCategoryIdentifier,
@@ -312,6 +365,53 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
             ],
             intentIdentifiers: []
         )
-        return [incoming, completed]
+        let policyTrustActions = [
+            UNNotificationAction(
+                identifier: Self.policyTrustActionIdentifier,
+                title: AirLaneLocalization.localized("Trust This Device")
+            ),
+            UNNotificationAction(
+                identifier: Self.policyOpenSettingsActionIdentifier,
+                title: AirLaneLocalization.localized("Open Settings")
+            ),
+        ]
+        let policyDeclineUntrusted = UNNotificationCategory(
+            identifier: Self.policyDeclineUntrustedCategoryIdentifier,
+            actions: policyTrustActions,
+            intentIdentifiers: []
+        )
+        // 空指纹变体：仅「打开设置」——空串指纹不得经通知动作写进信
+        // 任集，故不注册「信任该设备」。
+        let policyDeclineUntrustedNoFingerprint = UNNotificationCategory(
+            identifier: Self.policyDeclineUntrustedNoFingerprintCategoryIdentifier,
+            actions: [
+                UNNotificationAction(
+                    identifier: Self.policyOpenSettingsActionIdentifier,
+                    title: AirLaneLocalization.localized("Open Settings")
+                ),
+            ],
+            intentIdentifiers: []
+        )
+        let policyDeclineReceivingOff = UNNotificationCategory(
+            identifier: Self.policyDeclineReceivingOffCategoryIdentifier,
+            actions: [
+                UNNotificationAction(
+                    identifier: Self.policyTurnOnReceivingActionIdentifier,
+                    title: AirLaneLocalization.localized("Turn On Receiving")
+                ),
+                UNNotificationAction(
+                    identifier: Self.policyOpenSettingsActionIdentifier,
+                    title: AirLaneLocalization.localized("Open Settings")
+                ),
+            ],
+            intentIdentifiers: []
+        )
+        return [
+            incoming,
+            completed,
+            policyDeclineUntrusted,
+            policyDeclineUntrustedNoFingerprint,
+            policyDeclineReceivingOff,
+        ]
     }
 }

@@ -85,12 +85,21 @@ actor FileSender {
     private struct HTTPResult: Sendable {
         let statusCode: Int
         let body: Data
+        /// 响应头（头名小写折叠）：403 策略拒绝标记等结构化元数据经
+        /// `HTTPURLResponse.allHeaderFields` 折叠而来。
+        let headers: [String: String]
+
+        init(statusCode: Int, body: Data, headers: [String: String] = [:]) {
+            self.statusCode = statusCode
+            self.body = body
+            self.headers = headers
+        }
     }
 
     private enum SenderError: LocalizedError, Sendable {
         case invalidURL
         case noFiles
-        case declined(Int, String?)
+        case declined(Int, String?, PolicyDeclineReason?)
         case pinRejected
         case unexpectedStatus(Int, String)
         case malformedResponse(String)
@@ -102,7 +111,7 @@ actor FileSender {
                 return "The peer address is invalid"
             case .noFiles:
                 return "No readable files were selected"
-            case let .declined(_, message):
+            case let .declined(_, message, _):
                 return message.map { "The receiver declined the transfer: \($0)" }
                     ?? "The receiver declined the transfer"
             case .pinRejected:
@@ -685,8 +694,14 @@ actor FileSender {
         }
         if result.statusCode == 403 {
             let peerMessage = PeerRefusal.message(fromResponseBody: result.body)
-            logTransfer("🚫 [FileSender] Peer \(device.alias) answered HTTP 403\(peerMessage.map { ": \($0)" } ?? "")")
-            throw SenderError.declined(result.statusCode, peerMessage)
+            // 策略拒绝标记头宽容解析（修剪空白→小写→全字匹配）：读到
+            // 标记按原因落码走引导文案，读不到（ask 手点拒绝、官方
+            // LocalSend、旧版对端）维持通用拒绝归类。
+            let declineReason = PolicyDeclineReason(
+                wireValue: result.headers[PolicyDeclineReason.headerName.lowercased()]
+            )
+            logTransfer("🚫 [FileSender] Peer \(device.alias) answered HTTP 403\(peerMessage.map { ": \($0)" } ?? "")\(declineReason.map { " (policy: \($0.rawValue))" } ?? "")")
+            throw SenderError.declined(result.statusCode, peerMessage, declineReason)
         }
         guard result.statusCode == 200 || result.statusCode == 204 else {
             throw SenderError.unexpectedStatus(
@@ -867,7 +882,11 @@ actor FileSender {
             session.finishTasksAndInvalidate()
         }
         let (data, response) = try await session.data(for: request)
-        return HTTPResult(statusCode: (response as? HTTPURLResponse)?.statusCode ?? -1, body: data)
+        return HTTPResult(
+            statusCode: (response as? HTTPURLResponse)?.statusCode ?? -1,
+            body: data,
+            headers: Self.foldedHeaderFields(of: response as? HTTPURLResponse)
+        )
     }
 
     private func performUpload(
@@ -900,7 +919,24 @@ actor FileSender {
             session.finishTasksAndInvalidate()
         }
         let (data, response) = try await session.upload(for: request, fromFile: fileURL)
-        return HTTPResult(statusCode: (response as? HTTPURLResponse)?.statusCode ?? -1, body: data)
+        return HTTPResult(
+            statusCode: (response as? HTTPURLResponse)?.statusCode ?? -1,
+            body: data,
+            headers: Self.foldedHeaderFields(of: response as? HTTPURLResponse)
+        )
+    }
+
+    /// 响应头折叠（头名小写）：`allHeaderFields` 的键大小写不定，
+    /// 统一小写后按头名取值，避免对端大小写差异把可识别的拒绝降级成
+    /// 通用文案。
+    private static func foldedHeaderFields(of response: HTTPURLResponse?) -> [String: String] {
+        guard let response else { return [:] }
+        var folded: [String: String] = [:]
+        for (name, value) in response.allHeaderFields {
+            guard let name = name as? String, let value = value as? String else { continue }
+            folded[name.lowercased()] = value
+        }
+        return folded
     }
 
     private func makeSession(delegate: SessionDelegate, timeout: TimeInterval) -> URLSession {
@@ -989,18 +1025,18 @@ actor FileSender {
         return false
     }
 
-    /// A 403 answer is persisted with its distinct cause — a client-identity
-    /// rejection is not an ordinary decline — so history reflects what the
-    /// peer actually refused.
+    /// A 403 answer is persisted with its distinct cause — the peer's policy
+    /// decline marker first, a client-identity rejection second — so history
+    /// reflects what the peer actually refused.
     private func declineFailureCode(for error: Error) -> String {
-        if case let SenderError.declined(_, message) = error {
-            return PeerRefusal.failureCode(message: message)
+        if case let SenderError.declined(_, message, declineReason) = error {
+            return PeerRefusal.failureCode(message: message, declineReason: declineReason)
         }
         return PeerRefusal.declinedCode
     }
 
     private func declineMessage(for error: Error) -> String? {
-        if case let SenderError.declined(_, message) = error { return message }
+        if case let SenderError.declined(_, message, _) = error { return message }
         return nil
     }
 
@@ -1044,15 +1080,15 @@ actor FileSender {
     /// Persisted failure code for a send attempt — the same code transfer
     /// history stores, exposed so notification surfaces can present a
     /// readable cause instead of the raw error text. A 403 refusal
-    /// classifies by the peer's message here too, so notifications and
-    /// history agree on decline versus fingerprint-mismatch causes.
+    /// classifies by the peer's policy decline marker first, then by its
+    /// message wording, so notifications and history agree on the cause.
     static func failureCode(from error: Error) -> String {
         if isCertificateFailure(error) { return "certificate_mismatch" }
         if Self.isPinRejection(error) { return "pin_rejected" }
         if isRetryable(error) { return "network_unavailable" }
         if case SenderError.malformedResponse = error { return "invalid_peer_response" }
-        if case let SenderError.declined(_, message) = error {
-            return PeerRefusal.failureCode(message: message)
+        if case let SenderError.declined(_, message, declineReason) = error {
+            return PeerRefusal.failureCode(message: message, declineReason: declineReason)
         }
         return "send_failed"
     }

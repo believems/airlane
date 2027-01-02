@@ -16,6 +16,61 @@ public enum ReceivePolicy: String, Codable, Sendable, CaseIterable {
     case off
 }
 
+/// Why a receive policy automatically refused an incoming prepare-upload.
+/// The raw values are pinned to the on-the-wire decline marker so the
+/// receiver's 403 header and the sender's classification share one spelling
+/// (kebab-case is explicit, not derived from the case name). Parsing is
+/// deliberately forgiving — trim, case-insensitive, whole-word — because
+/// both peers implement it independently and a case or whitespace drift
+/// must not demote a recognizable decline to the generic wording; a
+/// missing, empty, or unknown value reads as no header at all.
+public enum PolicyDeclineReason: String, Sendable {
+    case untrusted = "untrusted"
+    case receivingOff = "receiving-off"
+
+    /// Response header carrying the decline marker on a policy-refused 403.
+    public static let headerName = "X-AirLane-Decline-Reason"
+
+    public init?(wireValue: String?) {
+        guard let wireValue else { return nil }
+        let normalized = wireValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.init(rawValue: normalized)
+    }
+}
+
+/// Three-way verdict for an incoming prepare-upload under the active
+/// receive policy: `accepted` and `declined` decide outright (the decline
+/// carries its cause), `needsConfirmation` defers to the confirmation flow.
+public enum IncomingAdmission: Equatable, Sendable {
+    case accepted
+    case declined(PolicyDeclineReason)
+    case needsConfirmation
+}
+
+/// Receive-policy adjudication core (single source of the tier matrix).
+/// `off` refuses everyone with the receiving-off cause; `trustedOnly`
+/// refuses an empty or untrusted sender fingerprint with the untrusted
+/// cause and admits a trusted one; `ask` passes a trusted sender straight
+/// through and defers everyone else; `fullAccess` admits everyone.
+public enum IncomingAdmissionPolicy {
+    public static func verdict(
+        policy: ReceivePolicy,
+        senderFingerprint: String,
+        isTrusted: Bool
+    ) -> IncomingAdmission {
+        switch policy {
+        case .fullAccess:
+            return .accepted
+        case .off:
+            return .declined(.receivingOff)
+        case .trustedOnly:
+            return senderFingerprint.isEmpty || !isTrusted ? .declined(.untrusted) : .accepted
+        case .ask:
+            return isTrusted ? .accepted : .needsConfirmation
+        }
+    }
+}
+
 /// Semantic tint of the menu capsule that states the receive status. The
 /// AppKit color lookup stays in the view layer; this enum carries only the
 /// pure data mapping.

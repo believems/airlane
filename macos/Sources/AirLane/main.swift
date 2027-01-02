@@ -44,6 +44,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     /// 内存态（不进快照不进配置）；同键会话内只提醒一次，该设备任一
     /// 发送成功后清除可再提醒。
     private var peerPinNoticeDebounce = PeerPinNoticeDebounce()
+    /// 策略拒绝通知的节流状态：键=（归一化指纹, 原因），内存态（不进
+    /// 快照不进配置）；同键 600 秒窗内只通知一次（含等号边界），空指
+    /// 纹走哨兵键；PIN 门前后两次拒绝共用同一节流器不双通知。
+    private var policyDeclineNoticeThrottleState = PolicyDeclineNoticeThrottle()
     /// 无人值守自动同步的目标级退避闸（键=设备组键）：同一目标连续失
     /// 败达阈值后暂停自动同步（剪贴板文本/图片、截图文件），成功或用
     /// 户手动发送（sendToSelectedGroups 非无人值守路径）即解除。内存态，
@@ -181,6 +185,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
     /// 活动列表被同一警示刷屏。
     private let pinStatusConsoleActivityTitles: Set<String> = [
         "PIN storage unavailable",
+    ]
+    /// 策略拒绝警示的去重集合：策略必拒的发送方一轮重试内可能反复到
+    /// 达，同题（Transfer blocked）同细目（原因+发送方）替换置顶只保
+    /// 一条，通知节流窗与活动去重同语义。
+    private let policyDeclineConsoleActivityTitles: Set<String> = [
+        "Transfer blocked",
     ]
     /// 终止序列已启动标志：置位与 quit 行落盘同点发生（菜单 quit() 先
     /// 置位后落盘，兜底路径经 recordQuitActionIfTerminationNotStarted
@@ -746,6 +756,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             savedPaths: record.files.compactMap(\.savedPath),
             previewText: record.previewText,
             failureMessage: record.failure?.message,
+            failureCode: record.failure?.code,
             canCancel: !record.status.isTerminal,
             canRetry: record.isRetryable,
             hasAvailableFiles: !transferURLs(for: record).isEmpty,
@@ -891,6 +902,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         if pinStatusConsoleActivityTitles.contains(title),
            let existingIndex = recentConsoleActivities.firstIndex(where: {
                pinStatusConsoleActivityTitles.contains($0.title) && $0.detail == detail
+           }) {
+            recentConsoleActivities.remove(at: existingIndex)
+        }
+        if policyDeclineConsoleActivityTitles.contains(title),
+           let existingIndex = recentConsoleActivities.firstIndex(where: {
+               policyDeclineConsoleActivityTitles.contains($0.title) && $0.detail == detail
            }) {
             recentConsoleActivities.remove(at: existingIndex)
         }
@@ -3147,41 +3164,133 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         refreshSettingsWindowIfNeeded()
     }
 
-    /// Adjudication core for incoming requests under the active receive
-    /// policy. A trusted sender passes ask-mode straight through (Windows
-    /// access control parity); nil means the confirmation flow decides.
-    nonisolated static func incomingRequestAdmission(
-        policy: ReceivePolicy,
-        senderFingerprint: String,
-        isTrusted: Bool
-    ) -> Bool? {
-        switch policy {
-        case .fullAccess:
-            return true
-        case .off:
-            return false
-        case .trustedOnly:
-            return senderFingerprint.isEmpty ? false : isTrusted
-        case .ask:
-            return isTrusted ? true : nil
-        }
-    }
-
-    private func shouldAcceptIncomingTransfer(_ request: TransferRequest) async -> Bool {
-        let admission = Self.incomingRequestAdmission(
+    /// PIN 门前的准入裁决接线（verdict 单源 + 拒绝反馈副作用）：
+    /// declined 携原因返回（接收端 403 带标记头，策略必拒者不碰 PIN、
+    /// 不建记录、不进确认流程）。
+    private func policyAdmission(_ request: TransferRequest) async -> IncomingAdmission {
+        let verdict = IncomingAdmissionPolicy.verdict(
             policy: runtimeConfiguration.receivePolicy,
             senderFingerprint: request.senderFingerprint,
             isTrusted: !request.senderFingerprint.isEmpty
                 && isTrustedFingerprint(request.senderFingerprint)
         )
-        switch admission {
-        case .some(true):
-            return true
-        case .some(false):
-            return false
-        case .none:
-            return await requestIncomingTransferDecision(request)
+        if case .declined(let reason) = verdict {
+            notifyPolicyDeclined(request, reason)
         }
+        return verdict
+    }
+
+    /// PIN 门后的接收策略再裁决：矩阵单源在 RuntimeCore
+    /// （IncomingAdmissionPolicy.verdict），策略拒绝（declined 携原
+    /// 因）触发用户可见反馈后带原因返回，ask 档未受信任发送方经确认
+    /// 流程裁决（手点拒绝为无原因 403）。与 PIN 前裁决共用同一节流
+    /// 器——PIN 门前后两次拒绝不双通知（裁决时序竞态的兜底）。
+    private func shouldAcceptIncomingTransfer(_ request: TransferRequest) async -> TransferAdmission {
+        let verdict = IncomingAdmissionPolicy.verdict(
+            policy: runtimeConfiguration.receivePolicy,
+            senderFingerprint: request.senderFingerprint,
+            isTrusted: !request.senderFingerprint.isEmpty
+                && isTrustedFingerprint(request.senderFingerprint)
+        )
+        switch verdict {
+        case .accepted:
+            return .accepted
+        case .needsConfirmation:
+            return await requestIncomingTransferDecision(request) ? .accepted : .declined(nil)
+        case .declined(let reason):
+            notifyPolicyDeclined(request, reason)
+            return .declined(reason)
+        }
+    }
+
+    /// 策略拒绝的用户可见反馈：控制台活动行（无门控，同题同细目去重
+    /// 置顶）与系统通知（经 600 秒节流器——键=归一化指纹+原因，分类
+    /// 门控钉死 transferResult，门控关闭时不通知也不记账）。通知处
+    /// 置动作按原因与发送方指纹有无选 category：空指纹走无「信任该
+    /// 设备」动作的变体，防空串写进信任集。数据源只有别名、项数与
+    /// 原因码，结构上无法携带 PIN。
+    private func notifyPolicyDeclined(_ request: TransferRequest, _ reason: PolicyDeclineReason) {
+        recordConsoleActivity(
+            title: "Transfer blocked",
+            detail: reason == .untrusted
+                ? "Device not trusted · \(request.senderAlias)"
+                : "Receiving is off · \(request.senderAlias)",
+            symbolName: "hand.raised.fill",
+            tone: .warning
+        )
+        let notificationsEnabled = runtimeConfiguration.isNotificationEnabled(.transferResult)
+        guard policyDeclineNoticeThrottleState.shouldNotify(
+            fingerprint: request.senderFingerprint,
+            reason: reason,
+            notificationsEnabled: notificationsEnabled,
+            now: Date()
+        ) else { return }
+        let itemCount = AirLaneLocalization.currentLanguage == .simplifiedChinese
+            ? "\(request.fileCount) 项"
+            : "\(request.fileCount) item\(request.fileCount == 1 ? "" : "s")"
+        let templateKey = reason == .untrusted
+            ? "“\\(sender)” tried to send you \\(items). Your receive policy only allows trusted devices."
+            : "“\\(sender)” tried to send you \\(items). Receiving is turned off on this Mac."
+        let body = AirLaneLocalization.localized(templateKey)
+            .replacingOccurrences(of: "\\(sender)", with: request.senderAlias)
+            .replacingOccurrences(of: "\\(items)", with: itemCount)
+        let categoryIdentifier: String
+        switch reason {
+        case .untrusted:
+            categoryIdentifier = request.senderFingerprint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? NotificationService.policyDeclineUntrustedNoFingerprintCategoryIdentifier
+                : NotificationService.policyDeclineUntrustedCategoryIdentifier
+        case .receivingOff:
+            categoryIdentifier = NotificationService.policyDeclineReceivingOffCategoryIdentifier
+        }
+        notificationService.postPolicyDecline(
+            title: AirLaneLocalization.localized(
+                reason == .untrusted
+                    ? "Transfer blocked: device not trusted"
+                    : "Transfer blocked: receiving is off"
+            ),
+            body: body,
+            categoryIdentifier: categoryIdentifier,
+            fingerprint: request.senderFingerprint
+        )
+    }
+
+    /// 策略拒绝通知处置动作的装配接线（启动期一次）：信任该设备 → 按
+    /// 指纹合并进信任集；开启接收 → 策略切回 ask；打开设置 → 打开设
+    /// 置窗。动作处理不新增设置项。
+    private func wirePolicyDeclineNotificationActions() {
+        notificationService.onPolicyTrust = { [weak self] fingerprint in
+            // 通知动作携带的指纹来自对端载荷自述（不可信输入面）：仅
+            // 证书指纹形态（64 位 hex）可写入信任集，其余留痕忽略。
+            // 闸设在通知入口而非 trustFingerprint 本体——设备行菜单等
+            // 内部路径的信任写入输入（HTTP 对端随机指纹、手动设备指
+            // 纹）合法包含非证书形态。
+            guard Self.isCertificateFingerprintShape(fingerprint) else {
+                logTransfer("⚠️ Trust notification action ignored: the sender fingerprint is not a certificate fingerprint.")
+                return
+            }
+            Task { @MainActor in
+                self?.trustFingerprint(fingerprint)
+            }
+        }
+        notificationService.onPolicyTurnOnReceiving = { [weak self] in
+            Task { @MainActor in
+                self?.setReceivePolicy(ReceivePolicy.ask.rawValue)
+            }
+        }
+        notificationService.onPolicyOpenSettings = { [weak self] in
+            Task { @MainActor in
+                self?.openSettingsWindow(nil)
+            }
+        }
+    }
+
+    /// 证书指纹形态判据（信任通知动作的防御闸）：SHA-256 hex 恰 64 字
+    /// 符（trim 后小写全 hex）。仓内既有指纹工具只有归一化与等值比
+    /// 较（PeerFingerprintNormalization），无形态校验，故此处最小实现。
+    nonisolated private static func isCertificateFingerprintShape(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.count == 64 && trimmed.allSatisfy(\.isHexDigit)
     }
 
     /// ask 档双通道裁决：系统通知快捷动作与确认弹窗共享同一决策
@@ -3535,17 +3644,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         )
     }
 
-    /// 失败通知：原因走 FailureReasonPresentation 的可读文案而非技术
-    /// 原文或错误码；无法归类时保留一段技术摘要便于定位。
+    /// 失败通知：原因文案与历史行同源（FailureReasonPresentation）——
+    /// 已归类的失败取归类短语；未归类失败的原始描述（对端或接收侧自
+    /// 己的措辞）直显正文，无描述时回落通用短语。
     /// 分类门控（传输结果类，来源：传输失败终态——接收失败与文件发送
     /// 失败两个调用方都属传输结果类）。
     private func postTransferFailedNotification(title: String, code: String? = nil, detail: String) {
         guard runtimeConfiguration.isNotificationEnabled(.transferResult) else { return }
-        let key = FailureReasonPresentation.messageKey(code: code, message: detail)
-        var body = AirLaneLocalization.localized(key)
-        if key == FailureReasonPresentation.unknownKey, !detail.isEmpty {
-            body += "\n\(String(detail.prefix(120)))"
-        }
+        let body = AirLaneLocalization.localized(
+            FailureReasonPresentation.messageKey(code: code, message: detail)
+        )
         notificationService.postTransferFailed(
             title: AirLaneLocalization.localized(title),
             body: body
@@ -3567,6 +3675,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         FileLogger.bootstrap()
         installTerminationSignalLogSources()
         notificationService.activate()
+        wirePolicyDeclineNotificationActions()
         refreshNotificationAuthorizationStatus()
         refreshLaunchAtLoginStatusCache()
 
@@ -3826,14 +3935,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
 
     /// 全败面板文案（归码映射，拖放与菜单两入口共用）：批次结果只有
     /// 归码无原始错误文案，按 failureCode 落用户向桶——网络类 →
-    /// Device Offline、拒绝/PIN → Declined by Peer、其余 →
-    /// Transfer Failed。
+    /// Device Offline、拒绝/PIN → Declined by Peer、策略拒绝两码 →
+    /// 被拦截引导标题、其余 → Transfer Failed。
     private func sendBatchFailureHeadline(_ summary: SendBatchSummary) -> String {
         switch summary.failedTargets.first?.failureCode {
         case "network_unavailable":
             return "Device Offline"
         case "peer_declined", "pin_rejected":
             return "Declined by Peer"
+        case PeerRefusal.untrustedCode:
+            return "Blocked: Trusted Devices Only"
+        case PeerRefusal.receivingOffCode:
+            return "Blocked: Receiving Is Off"
         default:
             return "Transfer Failed"
         }
@@ -4602,15 +4715,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             logTransfer("🛑 [App] Incoming receiver session cancelled: \(sessionID)")
         }
         
+        // 准入前置接线：策略裁决先于 PIN 门（self 已释放等价于未注入
+        // 钩子——回到 PIN 门后再裁决的兜底路径，不因释放误拒）。
+        await transferServer.setOnPolicyAdmission { [weak self] request in
+            await self?.policyAdmission(request) ?? .accepted
+        }
+
         await transferServer.setOnTransferRequest { [weak self] request in
             logTransfer("📥 [App] Incoming transfer request from \(request.senderAlias) (\(request.fileCount) files, \(request.totalSize) bytes)")
-            guard let self else { return false }
-            let accepted = await self.shouldAcceptIncomingTransfer(request)
-            if accepted {
+            guard let self else { return .declined(nil) }
+            let admission = await self.shouldAcceptIncomingTransfer(request)
+            if case .accepted = admission {
                 await self.rememberIncomingRequest(request)
                 await self.showIncomingTransferStarted(request)
             }
-            return accepted
+            return admission
         }
 
         // 接收进度链（其二：transferServer 直回调）：逐事件直发 HUD。
@@ -6165,17 +6284,29 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
             )
             return
         }
-        var values = runtimeConfiguration.trustedPeerFingerprints
         if trusted {
-            for value in fingerprints where !values.contains(where: { DiscoveryIdentity.fingerprintsMatch($0, value) }) {
-                values.append(value)
+            for value in fingerprints {
+                trustFingerprint(value)
             }
         } else {
-            values.removeAll { existing in
+            runtimeConfiguration.trustedPeerFingerprints.removeAll { existing in
                 fingerprints.contains { DiscoveryIdentity.fingerprintsMatch(existing, $0) }
             }
+            persistRuntimeConfiguration()
+            refreshSettingsWindowIfNeeded()
         }
-        runtimeConfiguration.trustedPeerFingerprints = values
+    }
+
+    /// 按指纹合并进信任集并持久化（单指纹粒度）：设备行菜单与策略拒
+    /// 绝通知的「信任该设备」动作共用，不依赖设备分组；等值指纹（归
+    /// 一化口径）已在集内时不重复写入。
+    private func trustFingerprint(_ fingerprint: String) {
+        let trimmed = fingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard !runtimeConfiguration.trustedPeerFingerprints.contains(where: {
+            DiscoveryIdentity.fingerprintsMatch($0, trimmed)
+        }) else { return }
+        runtimeConfiguration.trustedPeerFingerprints.append(trimmed)
         persistRuntimeConfiguration()
         refreshSettingsWindowIfNeeded()
     }
@@ -6349,6 +6480,343 @@ class AppDelegate: NSObject, NSApplicationDelegate, DropTargetViewDelegate, NSMe
         }
         try await peerPinStore.deletePin(fingerprint: probeFingerprint)
         await refreshRememberedPinSummaries()
+    }
+
+    /// 层二 loopback 自证：策略拒绝反馈面——declined 路径产生的控制
+    /// 台活动行（标题 / 细目 / 图标 / 置顶去重）与通知节流的 600 秒窗
+    /// 语义（窗内重试不重复记账、异原因独立）。通知投递本体与处置按
+    /// 钮归活体验证清单（无 bundle 进程通知框架不可达）。
+    func runPolicyDeclineFeedbackSelfTest() async throws {
+        let request = TransferRequest(
+            sessionId: UUID().uuidString,
+            senderAlias: "Policy Decline SelfTest Sender",
+            senderFingerprint: "policy-decline-selftest-fingerprint",
+            fileCount: 2,
+            fileNames: ["first.bin", "second.bin"],
+            totalSize: 64
+        )
+        recentConsoleActivities = []
+        policyDeclineNoticeThrottleState = PolicyDeclineNoticeThrottle()
+
+        notifyPolicyDeclined(request, .untrusted)
+        guard recentConsoleActivities.count == 1,
+              recentConsoleActivities.first?.title == "Transfer blocked",
+              recentConsoleActivities.first?.detail == "Device not trusted · Policy Decline SelfTest Sender",
+              recentConsoleActivities.first?.symbolName == "hand.raised.fill" else {
+            throw SelfTestRunner.selfTestError(
+                280,
+                "an untrusted refusal must record one blocked console activity row with the untrusted detail"
+            )
+        }
+
+        // 节流窗内第二次拒绝：控制台行同题同细目去重仍一行（置顶），通
+        // 知不重复记账。
+        notifyPolicyDeclined(request, .untrusted)
+        guard recentConsoleActivities.count == 1 else {
+            throw SelfTestRunner.selfTestError(
+                281,
+                "a repeat refusal within the throttle window must deduplicate the console row"
+            )
+        }
+
+        // 异原因独立计数：控制台行按细目区分新增一条置顶。
+        notifyPolicyDeclined(request, .receivingOff)
+        guard recentConsoleActivities.count == 2,
+              recentConsoleActivities.first?.detail == "Receiving is off · Policy Decline SelfTest Sender" else {
+            throw SelfTestRunner.selfTestError(
+                282,
+                "a different reason must add its own console row on top"
+            )
+        }
+
+        // 节流窗口钉死 600 秒（窗口语义单元级由 RuntimeCoreSelfTests 覆
+        // 盖）。
+        guard policyDeclineNoticeInterval == 600 else {
+            throw SelfTestRunner.selfTestError(
+                285,
+                "the policy decline notice interval must stay pinned to the 600-second window"
+            )
+        }
+    }
+
+    /// 层二 loopback 自证：PIN 前准入接线——`policyAdmission` 在四档策
+    /// 略与信任态上返回与 verdict 单源一致的裁决，declined 路径产生拒
+    /// 绝反馈副作用（控制台活动行）。生产闭包接线（self 释放等价未注
+    /// 入钩子）归活体验证。
+    func runPolicyAdmissionWiringSelfTest() async throws {
+        let request = TransferRequest(
+            sessionId: UUID().uuidString,
+            senderAlias: "Admission Wiring SelfTest Sender",
+            senderFingerprint: "admission-wiring-selftest-fingerprint",
+            fileCount: 1,
+            fileNames: ["wiring.bin"],
+            totalSize: 16
+        )
+        let emptyFingerprintRequest = TransferRequest(
+            sessionId: UUID().uuidString,
+            senderAlias: "Admission Wiring SelfTest Sender",
+            senderFingerprint: "",
+            fileCount: 1,
+            fileNames: ["wiring.bin"],
+            totalSize: 16
+        )
+        let originalPolicy = runtimeConfiguration.receivePolicy
+        let originalTrusted = runtimeConfiguration.trustedPeerFingerprints
+        defer {
+            runtimeConfiguration.receivePolicy = originalPolicy
+            runtimeConfiguration.trustedPeerFingerprints = originalTrusted
+        }
+        recentConsoleActivities = []
+        policyDeclineNoticeThrottleState = PolicyDeclineNoticeThrottle()
+
+        runtimeConfiguration.receivePolicy = .trustedOnly
+        runtimeConfiguration.trustedPeerFingerprints = []
+        guard await policyAdmission(request) == .declined(.untrusted) else {
+            throw SelfTestRunner.selfTestError(
+                320,
+                "trusted-only with an untrusted sender must decline with the untrusted cause"
+            )
+        }
+        guard recentConsoleActivities.count == 1 else {
+            throw SelfTestRunner.selfTestError(
+                321,
+                "a pre-PIN policy refusal must produce the blocked console feedback row"
+            )
+        }
+
+        runtimeConfiguration.trustedPeerFingerprints = [request.senderFingerprint]
+        guard await policyAdmission(request) == .accepted else {
+            throw SelfTestRunner.selfTestError(
+                322,
+                "trusted-only with a trusted sender must admit"
+            )
+        }
+
+        runtimeConfiguration.receivePolicy = .off
+        guard await policyAdmission(request) == .declined(.receivingOff) else {
+            throw SelfTestRunner.selfTestError(
+                323,
+                "off must decline with the receiving-off cause"
+            )
+        }
+
+        runtimeConfiguration.receivePolicy = .ask
+        runtimeConfiguration.trustedPeerFingerprints = []
+        guard await policyAdmission(request) == .needsConfirmation else {
+            throw SelfTestRunner.selfTestError(
+                324,
+                "ask with an untrusted sender must defer to the confirmation flow"
+            )
+        }
+
+        runtimeConfiguration.receivePolicy = .trustedOnly
+        guard await policyAdmission(emptyFingerprintRequest) == .declined(.untrusted) else {
+            throw SelfTestRunner.selfTestError(
+                325,
+                "an empty fingerprint counts as untrusted in the pre-PIN admission"
+            )
+        }
+    }
+
+    /// 层二 loopback 自证：生产形态闭包挂到 HTTPTransferServer 后的整合
+    /// 路径——与 applicationDidFinishLaunching 相同的接线形态（weak
+    /// self + ?? .accepted）驱动真实 policyAdmission，断言门序（策略必
+    /// 拒者不碰 PIN、无记录）与反馈副作用在整合后成立；self 已释放的
+    /// 闭包等价于未注入钩子（回 .accepted 走 PIN 门兜底）。
+    func runPolicyAdmissionIntegrationSelfTest(
+        receiver: HTTPTransferServer,
+        port: UInt16
+    ) async throws {
+        let request = TransferRequest(
+            sessionId: UUID().uuidString,
+            senderAlias: "Integration Gate Sender",
+            senderFingerprint: "integration-gate-sender-fingerprint",
+            fileCount: 1,
+            fileNames: ["integration.bin"],
+            totalSize: 16
+        )
+        let originalPolicy = runtimeConfiguration.receivePolicy
+        let originalTrusted = runtimeConfiguration.trustedPeerFingerprints
+        defer {
+            runtimeConfiguration.receivePolicy = originalPolicy
+            runtimeConfiguration.trustedPeerFingerprints = originalTrusted
+        }
+        recentConsoleActivities = []
+        policyDeclineNoticeThrottleState = PolicyDeclineNoticeThrottle()
+
+        let integrationPins = SelfTestPinCapture()
+        await receiver.setOnPinValidation { submitted in
+            integrationPins.append(submitted)
+            return submitted == "2468"
+        }
+        await receiver.setOnPolicyAdmission { [weak self] incoming in
+            await self?.policyAdmission(incoming) ?? .accepted
+        }
+
+        func prepareBody(fingerprint: String) throws -> Data {
+            let fileID = "integration-file"
+            let dto = PrepareUploadRequestDto(
+                info: RegisterDto(
+                    alias: "Integration Gate Sender",
+                    version: "selftest",
+                    deviceModel: "macOS",
+                    deviceType: DeviceType.desktop.rawValue,
+                    fingerprint: fingerprint,
+                    macAddress: nil,
+                    port: nil,
+                    protocolType: ProtocolType.http.rawValue,
+                    download: true
+                ),
+                files: [
+                    fileID: FileDto(
+                        id: fileID,
+                        fileName: "integration.bin",
+                        size: 16,
+                        fileType: "application/octet-stream",
+                        sha256: nil,
+                        preview: nil
+                    ),
+                ]
+            )
+            return try JSONEncoder().encode(dto)
+        }
+
+        func send(fingerprint: String) async throws -> SelfTestHTTPResponse {
+            try await SelfTestRunner.sendLoopbackRequest(
+                port: port,
+                method: "POST",
+                path: "/api/localsend/v2/prepare-upload",
+                queryItems: [URLQueryItem(name: "pin", value: "2468")],
+                body: try prepareBody(fingerprint: fingerprint),
+                contentType: "application/json"
+            )
+        }
+
+        // off 档 + 对 PIN：真实接线闭包先拒——403 带标记头、PIN 不被
+        // 校验、反馈活动行落地。
+        runtimeConfiguration.receivePolicy = .off
+        var response = try await send(fingerprint: request.senderFingerprint)
+        guard response.statusCode == 403,
+              response.headers["x-airlane-decline-reason"] == "receiving-off",
+              integrationPins.values.isEmpty else {
+            throw SelfTestRunner.selfTestError(
+                328,
+                "the production wiring must refuse off-mode senders before the PIN gate with the marker header"
+            )
+        }
+        guard recentConsoleActivities.contains(where: { $0.title == "Transfer blocked" }) else {
+            throw SelfTestRunner.selfTestError(
+                329,
+                "the production wiring must produce the blocked feedback row on a pre-PIN refusal"
+            )
+        }
+
+        // trustedOnly + 未信任 + 对 PIN：403 untrusted，PIN 不被校验。
+        runtimeConfiguration.receivePolicy = .trustedOnly
+        runtimeConfiguration.trustedPeerFingerprints = []
+        response = try await send(fingerprint: request.senderFingerprint)
+        guard response.statusCode == 403,
+              response.headers["x-airlane-decline-reason"] == "untrusted",
+              integrationPins.values.isEmpty else {
+            throw SelfTestRunner.selfTestError(
+                330,
+                "the production wiring must refuse untrusted senders before the PIN gate"
+            )
+        }
+
+        // trustedOnly + 受信任 + 对 PIN：放行过 PIN 门 → 决策回调 → 200。
+        runtimeConfiguration.trustedPeerFingerprints = [request.senderFingerprint]
+        response = try await send(fingerprint: request.senderFingerprint)
+        guard response.statusCode == 200,
+              integrationPins.values.count == 1 else {
+            throw SelfTestRunner.selfTestError(
+                331,
+                "the production wiring must admit a trusted sender through the PIN gate exactly once"
+            )
+        }
+
+        // self 已释放的闭包等价于未注入钩子：生产形态的 weak-self + ??
+        // 回落在 delegate 不可达时返回 .accepted（走 PIN 门与决策兜
+        // 底，不因释放误拒）。
+        let releasedWiring: @Sendable (TransferRequest) async -> IncomingAdmission = { incoming in
+            await (nil as AppDelegate?)?.policyAdmission(incoming) ?? .accepted
+        }
+        guard await releasedWiring(request) == .accepted else {
+            throw SelfTestRunner.selfTestError(
+                332,
+                "a released delegate wiring must fall back to .accepted like an unset hook"
+            )
+        }
+
+        await receiver.setOnPolicyAdmission(nil)
+        await receiver.setOnPinValidation(nil)
+    }
+
+    /// 层二 loopback 自证：信任通知动作的指纹形态闸——通知携带的指纹
+    /// 来自对端载荷自述（不可信输入面），非证书指纹形态（64 位 hex）
+    /// 的值不写入信任集并留痕；合法形态经生产信任路径写入（含持久
+    /// 化——production runtime-config.json 先备份后恢复，与 Keychain 探
+    /// 针同范式不留副作用）。
+    func runTrustNotificationGateSelfTest() async throws {
+        let configurationURL = RuntimeConfigurationStore.defaultFileURL()
+        let configurationExisted = FileManager.default.fileExists(atPath: configurationURL.path)
+        let originalConfigurationData: Data? = configurationExisted
+            ? try Data(contentsOf: configurationURL)
+            : nil
+        let originalTrusted = runtimeConfiguration.trustedPeerFingerprints
+
+        let invalidFingerprint = "not-a-certificate-fingerprint"
+        let validFingerprint = String(repeating: "ab", count: 32)
+
+        wirePolicyDeclineNotificationActions()
+
+        var failure: Error?
+        do {
+            // 非法形态：有界静默期后仍不得入集（派发的处置任务即使执
+            // 行也须被形态闸拦截）。
+            notificationService.onPolicyTrust?(invalidFingerprint)
+            let settleDeadline = Date().addingTimeInterval(0.5)
+            while Date() < settleDeadline {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            guard !runtimeConfiguration.trustedPeerFingerprints.contains(where: {
+                DiscoveryIdentity.fingerprintsMatch($0, invalidFingerprint)
+            }) else {
+                throw SelfTestRunner.selfTestError(
+                    334,
+                    "a non-certificate-shaped fingerprint must not enter the trust set"
+                )
+            }
+
+            // 合法形态（64 位 hex）：经通知动作写入信任集。
+            notificationService.onPolicyTrust?(validFingerprint)
+            let deadline = Date().addingTimeInterval(5)
+            while !runtimeConfiguration.trustedPeerFingerprints.contains(where: {
+                DiscoveryIdentity.fingerprintsMatch($0, validFingerprint)
+            }) {
+                guard Date() < deadline else {
+                    throw SelfTestRunner.selfTestError(
+                        335,
+                        "a certificate-shaped fingerprint must be trusted via the notification action"
+                    )
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        } catch {
+            failure = error
+        }
+
+        // 恢复：内存信任集复位，持久任务落盘完成后写回原配置快照（备
+        // 份不存在时移除测试写出的文件）。
+        runtimeConfiguration.trustedPeerFingerprints = originalTrusted
+        await runtimeConfigurationSaveTask?.value
+        if let originalConfigurationData {
+            try originalConfigurationData.write(to: configurationURL, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configurationURL.path)
+        } else {
+            try? FileManager.default.removeItem(at: configurationURL)
+        }
+        if let failure { throw failure }
     }
 
     /// 层二 loopback 自证：删除手动设备联动清除信任指纹——
@@ -7668,6 +8136,14 @@ private struct SelfTestCaseResult {
 private struct SelfTestHTTPResponse: Sendable {
     let statusCode: Int
     let body: Data
+    /// 响应头（头名小写折叠）：门序矩阵断言 403 标记头用。
+    let headers: [String: String]
+
+    init(statusCode: Int, body: Data, headers: [String: String] = [:]) {
+        self.statusCode = statusCode
+        self.body = body
+        self.headers = headers
+    }
 }
 
 private struct SelfTestPreparedUpload: Sendable {
@@ -8250,6 +8726,135 @@ private enum SelfTestRunner {
             throw selfTestError(106, "NOTIFICATION_CATEGORY_LANGUAGE failed: \(notificationLanguageCase.errorDescription ?? "nil")")
         }
 
+        // 策略拒绝 403 的响应头承载：附加头经 HTTPRawResponse.headers 输
+        // 出（Server 行后逐行）；空字典输出与既有字节完全一致（对官方
+        // LocalSend 零变化），Content-Length 仍只计 body。
+        let declineHeaderCase = await runCase("POLICY_DECLINE_RESPONSE_HEADER") {
+            let declined = HTTPRawResponse(
+                statusCode: 403,
+                body: "Forbidden".data(using: .utf8)!,
+                headers: [PolicyDeclineReason.headerName: PolicyDeclineReason.untrusted.rawValue]
+            )
+            let serialized = String(data: declined.serialize(), encoding: .utf8)!
+            guard serialized.contains("X-AirLane-Decline-Reason: untrusted\r\n") else {
+                throw selfTestError(270, "the decline marker header line must be serialized")
+            }
+            guard serialized.range(of: "X-AirLane-Decline-Reason: untrusted\r\n")!.lowerBound
+                > serialized.range(of: "Server: HeadlessLocalSend-macOS\r\n")!.lowerBound else {
+                throw selfTestError(271, "additional header lines must follow the Server line")
+            }
+            guard serialized.contains("Content-Length: 9\r\n") else {
+                throw selfTestError(272, "Content-Length must keep counting only the body")
+            }
+            let headerless = HTTPRawResponse(statusCode: 403, body: "Forbidden".data(using: .utf8)!)
+            let emptyHeaders = HTTPRawResponse(
+                statusCode: 403,
+                body: "Forbidden".data(using: .utf8)!,
+                headers: [:]
+            )
+            guard headerless.serialize() == emptyHeaders.serialize() else {
+                throw selfTestError(273, "an empty header dictionary must serialize to identical bytes")
+            }
+        }
+        guard declineHeaderCase.success else {
+            throw selfTestError(274, "POLICY_DECLINE_RESPONSE_HEADER failed: \(declineHeaderCase.errorDescription ?? "nil")")
+        }
+
+        // 策略拒绝通知三 category：动作集在注册时固定——untrusted 带
+        // 「信任该设备」+「打开设置」、空指纹变体仅「打开设置」（空串
+        // 不得经通知动作写进信任集）、receivingOff 带「开启接收」+「打
+        // 开设置」；无 bundle 进程直接断言构造输出，不触达通知框架。
+        let policyDeclineCategoryCase = await runCase("POLICY_DECLINE_CATEGORIES") {
+            let service = await NotificationService()
+            try await MainActor.run {
+                let categories = service.notificationCategories()
+                func actionIdentifiers(of identifier: String) -> [String] {
+                    categories.first { $0.identifier == identifier }?.actions.map(\.identifier) ?? []
+                }
+                guard actionIdentifiers(of: NotificationService.policyDeclineUntrustedCategoryIdentifier)
+                    == [NotificationService.policyTrustActionIdentifier, NotificationService.policyOpenSettingsActionIdentifier] else {
+                    throw selfTestError(275, "the untrusted category must carry the trust and settings actions")
+                }
+                guard actionIdentifiers(of: NotificationService.policyDeclineUntrustedNoFingerprintCategoryIdentifier)
+                    == [NotificationService.policyOpenSettingsActionIdentifier] else {
+                    throw selfTestError(276, "the no-fingerprint variant must not offer the trust action")
+                }
+                guard actionIdentifiers(of: NotificationService.policyDeclineReceivingOffCategoryIdentifier)
+                    == [NotificationService.policyTurnOnReceivingActionIdentifier, NotificationService.policyOpenSettingsActionIdentifier] else {
+                    throw selfTestError(277, "the receiving-off category must carry the turn-on-receiving and settings actions")
+                }
+                guard actionIdentifiers(of: NotificationService.policyDeclineUntrustedCategoryIdentifier).count == 2,
+                      actionIdentifiers(of: NotificationService.policyDeclineUntrustedNoFingerprintCategoryIdentifier).count == 1 else {
+                    throw selfTestError(278, "policy decline categories must register exactly their fixed action sets")
+                }
+            }
+        }
+        guard policyDeclineCategoryCase.success else {
+            throw selfTestError(283, "POLICY_DECLINE_CATEGORIES failed: \(policyDeclineCategoryCase.errorDescription ?? "nil")")
+        }
+
+        // 策略拒绝反馈面的本地化词条：接收端通知标题/正文（模板占位替
+        // 换）、控制台标题与细目前缀、发送端引导正文、批全败标题与通
+        // 知动作标题——简体中文取词典值，英文回落键本身。
+        let policyDeclineLocalizationCase = await runCase("POLICY_DECLINE_LOCALIZATION") {
+            let original = UserDefaults.standard.object(forKey: AirLaneLocalization.preferenceKey)
+            defer {
+                if let original {
+                    UserDefaults.standard.set(original, forKey: AirLaneLocalization.preferenceKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: AirLaneLocalization.preferenceKey)
+                }
+            }
+            try await MainActor.run {
+                AirLaneLocalization.setCurrentLanguage(AirLaneLanguage.simplifiedChinese.rawValue)
+                guard AirLaneLocalization.localized("Transfer blocked: device not trusted") == "已拦截传输：设备未受信任",
+                      AirLaneLocalization.localized("Transfer blocked: receiving is off") == "已拦截传输：接收已关闭" else {
+                    throw selfTestError(290, "the policy decline notification titles must localize to Chinese")
+                }
+                let untrustedBody = AirLaneLocalization
+                    .localized("“\\(sender)” tried to send you \\(items). Your receive policy only allows trusted devices.")
+                    .replacingOccurrences(of: "\\(sender)", with: "客厅手机")
+                    .replacingOccurrences(of: "\\(items)", with: "2 项")
+                guard untrustedBody == "“客厅手机” 尝试向你发送 2 项内容。当前接收策略仅允许受信任设备。" else {
+                    throw selfTestError(291, "the untrusted notification body template must localize with placeholders replaced")
+                }
+                let offBody = AirLaneLocalization
+                    .localized("“\\(sender)” tried to send you \\(items). Receiving is turned off on this Mac.")
+                    .replacingOccurrences(of: "\\(sender)", with: "客厅手机")
+                    .replacingOccurrences(of: "\\(items)", with: "1 项")
+                guard offBody == "“客厅手机” 尝试向你发送 1 项内容。本机接收已关闭。" else {
+                    throw selfTestError(292, "the receiving-off notification body template must localize with placeholders replaced")
+                }
+                guard AirLaneLocalization.localized("Transfer blocked") == "已拦截传输",
+                      AirLaneLocalization.localized("Device not trusted · 客厅手机") == "设备未受信任 · 客厅手机",
+                      AirLaneLocalization.localized("Receiving is off · 客厅手机") == "接收已关闭 · 客厅手机" else {
+                    throw selfTestError(293, "the console activity title and detail lines must localize to Chinese")
+                }
+                guard AirLaneLocalization.localized(FailureReasonPresentation.untrustedKey)
+                        == "对方仅接受受信任设备的传输，请先在对方设备上信任本机后再发送",
+                      AirLaneLocalization.localized(FailureReasonPresentation.receivingOffKey)
+                        == "对方已关闭接收，请对方开启接收后再发送" else {
+                    throw selfTestError(294, "the sender-side guidance phrases must localize to Chinese")
+                }
+                guard AirLaneLocalization.localized("Blocked: Trusted Devices Only") == "被拦截：对方仅接受受信任设备",
+                      AirLaneLocalization.localized("Blocked: Receiving Is Off") == "被拦截：对方已关闭接收",
+                      AirLaneLocalization.localized("Trust This Device") == "信任该设备",
+                      AirLaneLocalization.localized("Open Settings") == "打开设置",
+                      AirLaneLocalization.localized("Turn On Receiving") == "开启接收" else {
+                    throw selfTestError(295, "the batch failure headlines and action titles must localize to Chinese")
+                }
+
+                AirLaneLocalization.setCurrentLanguage(AirLaneLanguage.english.rawValue)
+                guard AirLaneLocalization.localized("Transfer blocked: device not trusted") == "Transfer blocked: device not trusted",
+                      AirLaneLocalization.localized("Device not trusted · 客厅手机") == "Device not trusted · 客厅手机" else {
+                    throw selfTestError(296, "English must fall back to the key itself")
+                }
+            }
+        }
+        guard policyDeclineLocalizationCase.success else {
+            throw selfTestError(297, "POLICY_DECLINE_LOCALIZATION failed: \(policyDeclineLocalizationCase.errorDescription ?? "nil")")
+        }
+
         // Menu bar badge semantics: two-count mix — incoming in-flight file
         // count (pending confirmation included, preview-text deliveries
         // excluded) plus outgoing in-flight session count (every
@@ -8514,28 +9119,30 @@ private enum SelfTestRunner {
             throw selfTestError(47, "STATUS_BADGE_COUNT failed: \(badgeCase.errorDescription ?? "nil")")
         }
 
-        // Ask-mode admission parity with the Windows access control: trusted
-        // senders pass straight through, untrusted senders still prompt.
+        // Receive-policy admission verdicts (matrix source in RuntimeCore,
+        // Windows access-control parity): trusted senders pass ask-mode
+        // straight through, untrusted senders still prompt, and automatic
+        // refusals carry their policy decline cause.
         let admissionCase = await runCase("ASK_TRUSTED_ADMISSION") {
-            guard AppDelegate.incomingRequestAdmission(policy: .ask, senderFingerprint: "aabbcc", isTrusted: true) == .some(true) else {
+            guard IncomingAdmissionPolicy.verdict(policy: .ask, senderFingerprint: "aabbcc", isTrusted: true) == .accepted else {
                 throw selfTestError(48, "ask + trusted sender must pass without a prompt")
             }
-            guard AppDelegate.incomingRequestAdmission(policy: .ask, senderFingerprint: "aabbcc", isTrusted: false) == nil else {
+            guard IncomingAdmissionPolicy.verdict(policy: .ask, senderFingerprint: "aabbcc", isTrusted: false) == .needsConfirmation else {
                 throw selfTestError(49, "ask + untrusted sender must go through the confirmation flow")
             }
-            guard AppDelegate.incomingRequestAdmission(policy: .ask, senderFingerprint: "", isTrusted: false) == nil else {
+            guard IncomingAdmissionPolicy.verdict(policy: .ask, senderFingerprint: "", isTrusted: false) == .needsConfirmation else {
                 throw selfTestError(50, "ask + empty fingerprint must go through the confirmation flow")
             }
-            guard AppDelegate.incomingRequestAdmission(policy: .fullAccess, senderFingerprint: "", isTrusted: false) == .some(true) else {
+            guard IncomingAdmissionPolicy.verdict(policy: .fullAccess, senderFingerprint: "", isTrusted: false) == .accepted else {
                 throw selfTestError(51, "full access must admit everyone")
             }
-            guard AppDelegate.incomingRequestAdmission(policy: .off, senderFingerprint: "aabbcc", isTrusted: true) == .some(false) else {
-                throw selfTestError(52, "off must reject everyone")
+            guard IncomingAdmissionPolicy.verdict(policy: .off, senderFingerprint: "aabbcc", isTrusted: true) == .declined(.receivingOff) else {
+                throw selfTestError(52, "off must reject everyone with the receiving-off cause")
             }
-            guard AppDelegate.incomingRequestAdmission(policy: .trustedOnly, senderFingerprint: "", isTrusted: false) == .some(false) else {
-                throw selfTestError(53, "trusted-only must reject an empty fingerprint")
+            guard IncomingAdmissionPolicy.verdict(policy: .trustedOnly, senderFingerprint: "", isTrusted: false) == .declined(.untrusted) else {
+                throw selfTestError(53, "trusted-only must reject an empty fingerprint with the untrusted cause")
             }
-            guard AppDelegate.incomingRequestAdmission(policy: .trustedOnly, senderFingerprint: "aabbcc", isTrusted: true) == .some(true) else {
+            guard IncomingAdmissionPolicy.verdict(policy: .trustedOnly, senderFingerprint: "aabbcc", isTrusted: true) == .accepted else {
                 throw selfTestError(54, "trusted-only must admit a trusted sender")
             }
         }
@@ -8554,7 +9161,7 @@ private enum SelfTestRunner {
         let decisionCounter = SelfTestDecisionCounter()
         await receiver.setOnTransferRequest { _ in
             decisionCounter.increment()
-            return true
+            return .accepted
         }
         await receiver.setGetSaveDirectory { _ in destination }
         await receiver.setOnTextReceived { text in clipboardCapture.store(text) }
@@ -8712,6 +9319,238 @@ private enum SelfTestRunner {
                 senderCoordinator: senderCoordinator
             )
 
+            // 策略拒绝 403 的发送端解析（全链路）：接收端裁决返回
+            // .declined(.untrusted) → 403 携 X-AirLane-Decline-Reason 标
+            // 记 → 发送端按标记落 peer_declined_untrusted 失败码（引导
+            // 文案键与历史持久化同源）。
+            let declineParseCase = await runCase("POLICY_DECLINE_SENDER_PARSE") {
+                await receiver.setOnTransferRequest { _ in
+                    decisionCounter.increment()
+                    return .declined(.untrusted)
+                }
+                do {
+                    _ = try await sender.sendFiles([firstFile], to: device)
+                    throw selfTestError(286, "a policy-refused upload must fail the send")
+                } catch {
+                    let code = FileSender.failureCode(from: error)
+                    guard code == PeerRefusal.untrustedCode else {
+                        throw selfTestError(287, "the decline marker must classify the failure as untrusted (got \(code))")
+                    }
+                    guard FailureReasonPresentation.messageKey(code: code, message: nil)
+                        == FailureReasonPresentation.untrustedKey else {
+                        throw selfTestError(289, "the untrusted failure code must map to the guidance phrase")
+                    }
+                }
+            }
+            guard declineParseCase.success else {
+                throw selfTestError(288, "POLICY_DECLINE_SENDER_PARSE failed: \(declineParseCase.errorDescription ?? "nil")")
+            }
+            await receiver.setOnTransferRequest { _ in
+                decisionCounter.increment()
+                return .accepted
+            }
+
+            // 准入前置门序矩阵（策略裁决先于 PIN 门）：逐案断言状态码、
+            // 标记头、PIN 捕获序列（策略必拒者不碰 PIN）、决策回调与传
+            // 输记录（必拒路径零记录）。钩子注入裁决值，真实矩阵判定由
+            // P2 接线与 verdict 单测覆盖。
+            let admissionGateCase = await runCase("POLICY_ADMISSION_GATE_ORDER") {
+                let pinOrder = SelfTestPinCapture()
+                await receiver.setOnPinValidation { submitted in
+                    pinOrder.append(submitted)
+                    return submitted == "2468"
+                }
+                let recordsBefore = await receiverCoordinator.list().count
+                let decisionsBefore = decisionCounter.count
+
+                func prepareBody(fingerprint: String, fileCount: Int = 1, fileSize: Int64 = 8) throws -> Data {
+                    var files: [String: FileDto] = [:]
+                    for index in 0..<fileCount {
+                        let fileID = "gate-file-\(index)"
+                        files[fileID] = FileDto(
+                            id: fileID,
+                            fileName: "gate-\(index).bin",
+                            size: fileSize,
+                            fileType: "application/octet-stream",
+                            sha256: nil,
+                            preview: nil
+                        )
+                    }
+                    let dto = PrepareUploadRequestDto(
+                        info: RegisterDto(
+                            alias: "Gate Order Sender",
+                            version: "selftest",
+                            deviceModel: "macOS",
+                            deviceType: DeviceType.desktop.rawValue,
+                            fingerprint: fingerprint,
+                            macAddress: nil,
+                            port: nil,
+                            protocolType: ProtocolType.http.rawValue,
+                            download: true
+                        ),
+                        files: files
+                    )
+                    return try JSONEncoder().encode(dto)
+                }
+
+                func send(body: Data, pin: String) async throws -> SelfTestHTTPResponse {
+                    try await sendLoopbackRequest(
+                        port: port,
+                        method: "POST",
+                        path: "/api/localsend/v2/prepare-upload",
+                        queryItems: [URLQueryItem(name: "pin", value: pin)],
+                        body: body,
+                        contentType: "application/json"
+                    )
+                }
+
+                func recordCount() async -> Int {
+                    await receiverCoordinator.list().count
+                }
+
+                let untrustedBody = try prepareBody(fingerprint: "untrusted-gate-sender")
+                let trustedBody = try prepareBody(fingerprint: "aabbcc")
+                let emptyFingerprintBody = try prepareBody(fingerprint: "")
+
+                // 案 1：trustedOnly 未受信任 + 错 PIN——策略先拒，PIN 门
+                // 未到达（捕获零次），无记录、无决策。
+                await receiver.setOnPolicyAdmission { _ in .declined(.untrusted) }
+                var response = try await send(body: untrustedBody, pin: "1357")
+                guard response.statusCode == 403,
+                      response.headers["x-airlane-decline-reason"] == "untrusted" else {
+                    throw selfTestError(300, "untrusted + wrong PIN must answer 403 with the untrusted marker")
+                }
+                guard pinOrder.values.isEmpty,
+                      await recordCount() == recordsBefore,
+                      decisionCounter.count == decisionsBefore else {
+                    throw selfTestError(301, "a pre-PIN policy refusal must leave the PIN gate, records, and decisions untouched")
+                }
+
+                // 案 2：未受信任 + 对 PIN——仍 403 untrusted，PIN 不被校验。
+                response = try await send(body: untrustedBody, pin: "2468")
+                guard response.statusCode == 403,
+                      response.headers["x-airlane-decline-reason"] == "untrusted",
+                      pinOrder.values.isEmpty else {
+                    throw selfTestError(302, "a pre-PIN policy refusal must skip the PIN gate even with a correct PIN")
+                }
+
+                // 案 3：受信任 + 错 PIN——401 无标记头，PIN 捕获 1 次。
+                await receiver.setOnPolicyAdmission { _ in .accepted }
+                response = try await send(body: trustedBody, pin: "1357")
+                guard response.statusCode == 401,
+                      response.headers["x-airlane-decline-reason"] == nil,
+                      pinOrder.values.count == 1 else {
+                    throw selfTestError(303, "a trusted sender with a wrong PIN must answer 401 without the marker")
+                }
+
+                // 案 4：受信任 + 对 PIN——200，PIN 捕获累计 2 次，记录与
+                // 决策各增 1。
+                response = try await send(body: trustedBody, pin: "2468")
+                guard response.statusCode == 200,
+                      pinOrder.values.count == 2,
+                      await recordCount() == recordsBefore + 1,
+                      decisionCounter.count == decisionsBefore + 1 else {
+                    throw selfTestError(304, "a trusted sender with a correct PIN must be admitted with one record and one decision")
+                }
+
+                // 案 5：ask + 错 PIN——401 无头，无决策回调。
+                await receiver.setOnPolicyAdmission { _ in .needsConfirmation }
+                response = try await send(body: untrustedBody, pin: "1357")
+                guard response.statusCode == 401,
+                      response.headers["x-airlane-decline-reason"] == nil,
+                      decisionCounter.count == decisionsBefore + 1 else {
+                    throw selfTestError(305, "ask + wrong PIN must answer 401 without reaching the decision callback")
+                }
+
+                // 案 6：ask + 对 PIN——决策回调 1 次（确认流程被唤醒）。
+                response = try await send(body: untrustedBody, pin: "2468")
+                guard response.statusCode == 200,
+                      decisionCounter.count == decisionsBefore + 2 else {
+                    throw selfTestError(306, "ask + correct PIN must wake the receive decision callback exactly once")
+                }
+
+                // 案 7：off 任意指纹/PIN——403 receiving-off，PIN 不被校验。
+                await receiver.setOnPolicyAdmission { _ in .declined(.receivingOff) }
+                response = try await send(body: trustedBody, pin: "2468")
+                guard response.statusCode == 403,
+                      response.headers["x-airlane-decline-reason"] == "receiving-off",
+                      pinOrder.values.count == 4 else {
+                    throw selfTestError(307, "off must answer 403 with the receiving-off marker before the PIN gate")
+                }
+
+                // 案 8：trustedOnly 空指纹——403 untrusted，PIN 不被校验。
+                await receiver.setOnPolicyAdmission { _ in .declined(.untrusted) }
+                response = try await send(body: emptyFingerprintBody, pin: "2468")
+                guard response.statusCode == 403,
+                      response.headers["x-airlane-decline-reason"] == "untrusted",
+                      pinOrder.values.count == 4 else {
+                    throw selfTestError(308, "an empty fingerprint must be refused with the untrusted marker before the PIN gate")
+                }
+
+                // 案 9：坏请求体（设 PIN）——400 无头，PIN 不被校验（解码
+                // 先于 PIN 门）。
+                response = try await send(body: Data("not json".utf8), pin: "2468")
+                guard response.statusCode == 400,
+                      response.headers["x-airlane-decline-reason"] == nil,
+                      pinOrder.values.count == 4 else {
+                    throw selfTestError(309, "a malformed body must answer 400 without waking the PIN gate")
+                }
+
+                // 案 10：非法元数据（0 文件）+ 策略必拒——413 无头（413 先
+                // 于策略裁决），无记录（此前仅案 4/6 的两条 200 记录）。
+                let emptyFilesBody = try prepareBody(fingerprint: "", fileCount: 0)
+                response = try await send(body: emptyFilesBody, pin: "2468")
+                guard response.statusCode == 413,
+                      response.headers["x-airlane-decline-reason"] == nil,
+                      pinOrder.values.count == 4,
+                      await recordCount() == recordsBefore + 2 else {
+                    throw selfTestError(310, "invalid metadata must answer 413 before the policy admission runs")
+                }
+
+                // 案 10b：超大 totalSize + 策略必拒——413 无头无记录
+                // （413 校验先于策略裁决，超大形态与 0 文件形态同门）。
+                let oversizedBody = try prepareBody(
+                    fingerprint: "",
+                    fileSize: 5 * 1_024 * 1_024 * 1_024 * 1_024
+                )
+                response = try await send(body: oversizedBody, pin: "2468")
+                guard response.statusCode == 413,
+                      response.headers["x-airlane-decline-reason"] == nil,
+                      pinOrder.values.count == 4,
+                      await recordCount() == recordsBefore + 2 else {
+                    throw selfTestError(327, "an oversized transfer must answer 413 before the policy admission runs")
+                }
+
+                // 案 11：钩子未注入——回到 PIN 门 → 策略门（合流后行为）：
+                // 错 PIN 401，对 PIN 过 PIN 门后由决策回调拒绝 403 带头。
+                await receiver.setOnPolicyAdmission(nil)
+                response = try await send(body: untrustedBody, pin: "1357")
+                guard response.statusCode == 401,
+                      response.headers["x-airlane-decline-reason"] == nil else {
+                    throw selfTestError(311, "without the hook a wrong PIN must still answer 401")
+                }
+                await receiver.setOnTransferRequest { _ in
+                    decisionCounter.increment()
+                    return .declined(.untrusted)
+                }
+                response = try await send(body: untrustedBody, pin: "2468")
+                guard response.statusCode == 403,
+                      response.headers["x-airlane-decline-reason"] == "untrusted" else {
+                    throw selfTestError(312, "without the hook a correct PIN must reach the policy gate and answer 403 with the marker")
+                }
+                await receiver.setOnTransferRequest { _ in
+                    decisionCounter.increment()
+                    return .accepted
+                }
+                await receiver.setOnPinValidation { submitted in
+                    pinCapture.append(submitted)
+                    return submitted == "2468"
+                }
+            }
+            guard admissionGateCase.success else {
+                throw selfTestError(313, "POLICY_ADMISSION_GATE_ORDER failed: \(admissionGateCase.errorDescription ?? "nil")")
+            }
+
             // 记忆装载链的 Keychain 实证：selftest 进程
             // 无 AppDelegate 生命周期，构造独立实例驱动与生产同形态的
             // refreshRememberedPinSummaries 装载与 makeSettingsSnapshot 快
@@ -8750,6 +9589,60 @@ private enum SelfTestRunner {
                 throw selfTestError(
                     201,
                     "DEVICE_GROUP_KEY_MIGRATION failed: \(deviceGroupKeyMigration.errorDescription ?? "nil")"
+                )
+            }
+
+            // 策略拒绝反馈面（同一独立 AppDelegate 实例驱动生产路径）：
+            // declined 路径的控制台活动行与通知节流的 600 秒窗语义、
+            // 空指纹变体投递。通知投递本体无 bundle 进程静默，投递动作
+            // 与按钮处置归活体验证清单。
+            let policyDeclineFeedbackCase = await runCase("POLICY_DECLINE_NOTICE_FEEDBACK") {
+                try await appDelegate.runPolicyDeclineFeedbackSelfTest()
+            }
+            guard policyDeclineFeedbackCase.success else {
+                throw selfTestError(
+                    284,
+                    "POLICY_DECLINE_NOTICE_FEEDBACK failed: \(policyDeclineFeedbackCase.errorDescription ?? "nil")"
+                )
+            }
+
+            // PIN 前准入接线（同一独立 AppDelegate 实例驱动）：四档 × 信
+            // 任态的裁决一致性与 declined 反馈副作用。
+            let policyAdmissionWiringCase = await runCase("POLICY_ADMISSION_WIRING") {
+                try await appDelegate.runPolicyAdmissionWiringSelfTest()
+            }
+            guard policyAdmissionWiringCase.success else {
+                throw selfTestError(
+                    326,
+                    "POLICY_ADMISSION_WIRING failed: \(policyAdmissionWiringCase.errorDescription ?? "nil")"
+                )
+            }
+
+            // 生产形态闭包挂到 HTTPTransferServer 的整合路径：真实
+            // policyAdmission（weak self + ?? .accepted 接线形态）驱动
+            // 门序与反馈副作用；delegate 不可达时等价未注入钩子。
+            let policyAdmissionIntegrationCase = await runCase("POLICY_ADMISSION_INTEGRATION") {
+                try await appDelegate.runPolicyAdmissionIntegrationSelfTest(
+                    receiver: receiver,
+                    port: port
+                )
+            }
+            guard policyAdmissionIntegrationCase.success else {
+                throw selfTestError(
+                    333,
+                    "POLICY_ADMISSION_INTEGRATION failed: \(policyAdmissionIntegrationCase.errorDescription ?? "nil")"
+                )
+            }
+
+            // 信任通知动作的指纹形态闸：非法形态不入信任集、合法形态
+            // 经生产路径写入（配置文件备份恢复）。
+            let trustGateCase = await runCase("TRUST_NOTIFICATION_FINGERPRINT_GATE") {
+                try await appDelegate.runTrustNotificationGateSelfTest()
+            }
+            guard trustGateCase.success else {
+                throw selfTestError(
+                    336,
+                    "TRUST_NOTIFICATION_FINGERPRINT_GATE failed: \(trustGateCase.errorDescription ?? "nil")"
                 )
             }
 
@@ -9089,7 +9982,7 @@ private enum SelfTestRunner {
         let decisionCounter = SelfTestDecisionCounter()
         await transferServer.setOnTransferRequest { _ in
             decisionCounter.increment()
-            return true
+            return .accepted
         }
         try await transferServer.start()
         defer { Task { await transferServer.stop() } }
@@ -9917,7 +10810,12 @@ private enum SelfTestRunner {
         guard let response = rawResponse as? HTTPURLResponse else {
             throw selfTestError(33, "Loopback response was not HTTP")
         }
-        return SelfTestHTTPResponse(statusCode: response.statusCode, body: responseBody)
+        var foldedHeaders: [String: String] = [:]
+        for (name, value) in response.allHeaderFields {
+            guard let name = name as? String, let value = value as? String else { continue }
+            foldedHeaders[name.lowercased()] = value
+        }
+        return SelfTestHTTPResponse(statusCode: response.statusCode, body: responseBody, headers: foldedHeaders)
     }
 
     static func sendTruncatedLoopbackUpload(

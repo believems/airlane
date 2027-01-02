@@ -98,6 +98,10 @@ struct AirLaneTransferSummary: Identifiable, Hashable {
     let savedPaths: [String]
     let previewText: String?
     let failureMessage: String?
+    /// 持久化失败码（同点自 record.failure?.code）：历史行经
+    /// FailureReasonPresentation 按码取归类文案；nil 时（无码记录）
+    /// 直显 failureMessage。
+    let failureCode: String?
     let canCancel: Bool
     let canRetry: Bool
     let hasAvailableFiles: Bool
